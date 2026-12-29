@@ -312,5 +312,5 @@ test('下載匯入範本：檔名與表頭正確，Excel 可直接開', async ()
   assert.equal(download.suggestedFilename(), '商品匯入範本.csv');
   const bytes = await readFile(await download.path());
   assert.deepEqual(Array.from(bytes.slice(0, 3)), [0xEF, 0xBB, 0xBF]);
-  assert.equal(bytes.toString('utf8').slice(1).split('\r\n')[0], '條碼,品名,售價,分類,庫存');
+  assert.equal(bytes.toString('utf8').slice(1).split('\r\n')[0], '條碼,品名,售價,分類,庫存,優惠');
 });

@@ -1,6 +1,7 @@
 // 商品表單：新增與修改共用。收銀頁刷到沒建檔的條碼、商品頁新增與編輯都用它。
 
 import { validateProduct, findDuplicateBarcode, categoriesOf, makeInternalBarcode, uid } from './core.js';
+import { describePromo } from './promo.js';
 import { $, h, clear, toast, openDialog, closeDialog, confirmBox, isSubmitEnter } from './ui.js';
 
 export function initProductForm(ctx) {
@@ -10,6 +11,7 @@ export function initProductForm(ctx) {
   const fPrice = $('#pfPrice');
   const fStock = $('#pfStock');
   const fCategory = $('#pfCategory');
+  const fPromo = $('#pfPromo');
   const order = [fBarcode, fName, fPrice, fStock, fCategory];
 
   let editing = null;
@@ -41,6 +43,19 @@ export function initProductForm(ctx) {
     });
   }
 
+  // 「優惠」欄：這個商品參加哪一個優惠。還沒建立任何優惠時整欄不顯示。
+  function renderPromoOptions(selectedId) {
+    const promos = ctx.state.promos;
+    clear(fPromo);
+    fPromo.appendChild(h('option', { value: '', text: '不參加' }));
+    promos.forEach(function (p) {
+      const text = describePromo(p);
+      fPromo.appendChild(h('option', { value: p.id, text: p.name === text ? p.name : p.name + '（' + text + '）' }));
+    });
+    fPromo.value = promos.some(function (p) { return p.id === selectedId; }) ? selectedId : '';
+    $('#pfPromoField').hidden = promos.length === 0;
+  }
+
   // options：{ product }（修改）或 { barcode, note, onSaved }（新增）
   function open(options) {
     const opts = options || {};
@@ -59,6 +74,7 @@ export function initProductForm(ctx) {
     $('#pfDelete').hidden = !editing;
     $('#pfSave').disabled = false;
     renderCategoryChips();
+    renderPromoOptions(editing ? editing.promoId : null);
     openDialog(dlg, editing ? null : fName);
   }
 
@@ -85,9 +101,11 @@ export function initProductForm(ctx) {
     saving = true;
     $('#pfSave').disabled = true;
     const now = Date.now();
+    // 沒有任何優惠時「優惠」欄沒顯示，商品原本的標記就不去動它。
+    const mark = ctx.state.promos.length > 0 ? { promoId: fPromo.value || null } : {};
     const record = editing
-      ? Object.assign({}, editing, checked.value, { updatedAt: now })
-      : Object.assign({ id: uid(), createdAt: now, updatedAt: now }, checked.value);
+      ? Object.assign({}, editing, checked.value, mark, { updatedAt: now })
+      : Object.assign({ id: uid(), createdAt: now, updatedAt: now }, checked.value, mark);
     try {
       await ctx.store.putProduct(record);
       await ctx.reloadProducts();

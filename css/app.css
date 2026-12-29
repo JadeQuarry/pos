@@ -740,6 +740,37 @@ html:not([data-ready]) #app { visibility: hidden; }
 .help ul { margin: 0 0 12px; padding-left: 22px; font-size: 16px; }
 .help li { margin-bottom: 6px; }
 
+/* ---------- 優惠 ---------- */
+
+.sheet-head { display: flex; align-items: center; margin-bottom: 8px; }
+.sheet-head .sheet-title { flex: 1; min-width: 0; margin-bottom: 0; }
+.sheet-head .btn { flex: none; margin-left: 8px; }
+
+.promo-list { margin: 10px 0 -14px; padding: 0; list-style: none; }
+.promo-row { display: flex; align-items: center; border-top: 1px dashed var(--rule); }
+.promo-row .switch { flex: 1; min-width: 0; border-top: 0; }
+.promo-row .btn { flex: none; margin-left: 8px; }
+.promo-name { display: block; font-weight: 500; word-break: break-word; }
+
+.field-label { display: block; margin-bottom: 4px; font-size: 14px; color: var(--ink-soft); }
+.field .segments { margin: 0 0 6px; }
+.field .hint { font-size: 14px; }
+.promo-cond .switch { padding-top: 0; border-top: 0; }
+.cond-error { margin: -6px 0 12px; }
+
+/* 優惠貼紙：開著的是實心黃色；優惠沒開時是空心的。 */
+.row-promo {
+  padding: 0 8px;
+  border: 1px solid var(--sticker-press);
+  border-radius: 3px;
+  background: var(--sticker);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+.row-promo.off { border: 1px dashed var(--ink-soft); background: none; color: var(--ink-soft); font-weight: 500; }
+.row-cat + .row-promo { margin-left: 8px; }
+
 /* ---------- 寬螢幕（平板橫式） ---------- */
 
 @media (min-width: 900px) {

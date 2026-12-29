@@ -21,6 +21,12 @@ export const TOTE = { id: 'a', barcode: '4710000000001', name: '帆布提袋', c
 export const POUCH = { id: 'b', barcode: '4710000000002', name: '束口收納袋', category: '收納', price: 880, stock: null, createdAt: 2, updatedAt: 2 };
 export const COASTER = { id: 'c', barcode: '', name: '木質杯墊', category: '餐桌', price: 150, stock: 12, createdAt: 3, updatedAt: 3 };
 
+export const B2G1 = { id: 'p1', name: '買二送一', type: 'bxgy', scope: 'marked', buy: 2, free: 1, createdAt: 10, updatedAt: 10 };
+export const NINETY = { id: 'p2', name: '全館 9 折', type: 'percent', scope: 'all', pay: 90, createdAt: 20, updatedAt: 20 };
+
+// 商品標記成參加某個優惠。
+export const marked = (product, promoId) => Object.assign({}, product, { promoId: promoId });
+
 export async function startHarness() {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const server = await startServer(root, 0);
@@ -41,13 +47,17 @@ export async function startHarness() {
     // 每次呼叫都是全新的瀏覽器環境（資料庫是空的），可預先放入商品。
     async open(viewport, products, options) {
       const opts = options || {};
-      const context = await browser.newContext({
+      const settings = {
         viewport: viewport,
         locale: 'zh-TW',
         timezoneId: 'Asia/Taipei',
         acceptDownloads: true,
         serviceWorkers: opts.serviceWorkers || 'block'
-      });
+      };
+      // 定位：geolocation 是假裝的所在位置；permissions 給 ['geolocation'] 才算使用者允許。
+      if (opts.geolocation) settings.geolocation = opts.geolocation;
+      if (opts.permissions) settings.permissions = opts.permissions;
+      const context = await browser.newContext(settings);
       contexts.push(context);
       if (opts.initScript) await context.addInitScript(opts.initScript);
       const page = await context.newPage();
@@ -118,6 +128,24 @@ export async function seedSales(page, entries) {
   }, entries);
   await page.reload();
   await ready(page);
+}
+
+// 直接寫入優惠（可指定開著哪一個），再重新載入頁面。
+export async function seedPromos(page, promos, activeId) {
+  await page.evaluate(async function (args) {
+    const store = await (await import('./js/store.js')).openStore();
+    for (const p of args.promos) await store.savePromo(p);
+    if (args.activeId) await store.setActivePromo(args.activeId);
+  }, { promos: promos, activeId: activeId || null });
+  await page.reload();
+  await ready(page);
+}
+
+export function dbPromos(page) {
+  return page.evaluate(async function () {
+    const m = await import('./js/store.js');
+    return (await m.openStore()).getPromos();
+  });
 }
 
 export function dbMeta(page, key) {

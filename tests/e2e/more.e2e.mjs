@@ -55,7 +55,7 @@ test('下載商品清單：Excel 可直接開，13 碼條碼受保護', async ()
   assert.match(file.name, /^商品清單_\d{8}\.csv$/);
   assert.equal(file.text.charAt(0), BOM);
   const rows = lines(file.text);
-  assert.equal(rows[0], '條碼,品名,售價,分類,庫存,建立時間,更新時間');
+  assert.equal(rows[0], '條碼,品名,售價,分類,庫存,建立時間,更新時間,優惠');
   assert.equal(rows.length, 4);
   assert.ok(rows.some(r => r.indexOf('"=""4710000000001""",帆布提袋,350,提袋,5,') === 0), rows.join('\n'));
   assert.ok(rows.some(r => r.indexOf(',木質杯墊,150,餐桌,12,') === 0));
@@ -68,10 +68,11 @@ test('下載銷售明細（全部）：每個品項一列，作廢交易標示�
   const file = await download(page, '[data-export="detail"]');
   assert.equal(file.name, '銷售明細_全部.csv');
   const rows = lines(file.text);
-  assert.equal(rows[0], '單號,日期,時間,狀態,付款方式,條碼,品名,分類,單價,數量,小計');
+  assert.equal(rows[0], '單號,日期,時間,狀態,付款方式,條碼,品名,分類,單價,數量,小計,折扣,折後小計,優惠,緯度,經度,定位誤差(公尺)');
   assert.equal(rows.length, 1 + 4);
   assert.equal(rows.filter(r => r.split(',')[3] === '作廢').length, 1);
-  assert.ok(rows.some(r => /,正常,現金,,木質杯墊,餐桌,150,1,150$/.test(r)));
+  // 沒開優惠、沒開 GPS：折扣 0、折後小計等於小計，優惠與位置留空。
+  assert.ok(rows.some(r => /,正常,現金,,木質杯墊,餐桌,150,1,150,0,150,,,,$/.test(r)), rows.join('\n'));
 });
 
 test('預設期間是今天：只匯出今天的交易', async () => {
@@ -79,7 +80,7 @@ test('預設期間是今天：只匯出今天的交易', async () => {
   const file = await download(page, '[data-export="list"]');
   assert.match(file.name, /^交易清單_\d{8}\.csv$/);
   const rows = lines(file.text);
-  assert.equal(rows[0], '單號,日期,時間,狀態,付款方式,品項數,件數,合計,實收,找零');
+  assert.equal(rows[0], '單號,日期,時間,狀態,付款方式,品項數,件數,合計,實收,找零,原價合計,折扣,優惠,緯度,經度,定位誤差(公尺)');
   assert.equal(rows.length, 1 + 2);
 });
 
@@ -89,10 +90,10 @@ test('每日彙總（全部）：每天一列，作廢不計入營業額', async
   const file = await download(page, '[data-export="daily"]');
   assert.equal(file.name, '每日彙總_全部.csv');
   const rows = lines(file.text);
-  assert.equal(rows[0], '日期,交易筆數,銷售件數,營業額,現金,轉帳,行動支付,信用卡,其他,作廢筆數,作廢金額');
+  assert.equal(rows[0], '日期,交易筆數,銷售件數,營業額,現金,轉帳,行動支付,信用卡,其他,作廢筆數,作廢金額,折扣合計');
   assert.equal(rows.length, 1 + 2);
-  assert.match(rows[1], /^\d{4}-\d{2}-\d{2},1,1,880,880,0,0,0,0,0,0$/);
-  assert.match(rows[2], /^\d{4}-\d{2}-\d{2},1,3,850,850,0,0,0,0,1,350$/);
+  assert.match(rows[1], /^\d{4}-\d{2}-\d{2},1,1,880,880,0,0,0,0,0,0,0$/);
+  assert.match(rows[2], /^\d{4}-\d{2}-\d{2},1,3,850,850,0,0,0,0,1,350,0$/);
 });
 
 test('自訂期間：只匯出起迄日之間的交易', async () => {

@@ -99,6 +99,16 @@
     <section id="view-more" class="view sheet-view" aria-label="更多" hidden>
 
       <div class="sheet">
+        <div class="sheet-head">
+          <h2 class="sheet-title">優惠</h2>
+          <button id="btnPromoAdd" type="button" class="btn primary">新增優惠</button>
+        </div>
+        <p id="promoEmpty" class="hint">還沒有優惠。按「新增優惠」設定買二送一、第二件半價這類活動，開著的時候結帳會自動計算。</p>
+        <p id="promoHint" class="hint" hidden>一次只能開一個。開著的優惠在結帳時自動計算，送的、打折的都挑最便宜的。</p>
+        <ul id="promoList" class="promo-list"></ul>
+      </div>
+
+      <div class="sheet">
         <h2 class="sheet-title">匯出 CSV</h2>
         <div id="exportRange" class="segments" role="group" aria-label="匯出期間">
           <button type="button" data-range="today">今天</button>
@@ -351,11 +361,103 @@
     <input id="pfCategory" type="text" maxlength="20" autocomplete="off" placeholder="例如：文具">
     <div id="pfCats" class="chips" role="group" aria-label="既有分類"></div>
   </div>
+  <div id="pfPromoField" class="field" hidden>
+    <label for="pfPromo">優惠</label>
+    <select id="pfPromo"></select>
+  </div>
   <div class="dlg-actions">
     <button id="pfDelete" type="button" class="btn danger" hidden>刪除</button>
     <span class="spacer"></span>
     <button id="pfCancel" type="button" class="btn">取消</button>
     <button id="pfSave" type="button" class="btn primary">儲存</button>
+  </div>
+</dialog>
+
+<!-- 優惠表單 -->
+<dialog id="dlgPromo" class="dlg" tabindex="-1" aria-labelledby="prTitle">
+  <h2 id="prTitle" class="dlg-title">新增優惠</h2>
+  <div class="field">
+    <label for="prType">種類</label>
+    <select id="prType"></select>
+  </div>
+  <div class="promo-cond" data-for="bxgy">
+    <div class="field-row">
+      <div class="field">
+        <label for="prBuy">買幾件</label>
+        <input id="prBuy" type="text" inputmode="numeric" autocomplete="off" maxlength="2">
+      </div>
+      <div class="field">
+        <label for="prFree">送幾件</label>
+        <input id="prFree" type="text" inputmode="numeric" autocomplete="off" maxlength="2">
+      </div>
+    </div>
+  </div>
+  <div class="promo-cond" data-for="nth" hidden>
+    <div class="field-row">
+      <div class="field">
+        <label for="prNth">第幾件</label>
+        <input id="prNth" type="text" inputmode="numeric" autocomplete="off" maxlength="2">
+      </div>
+      <div class="field">
+        <label for="prNthFold">打幾折</label>
+        <input id="prNthFold" type="text" inputmode="decimal" autocomplete="off" maxlength="3" placeholder="5 是 5 折">
+      </div>
+    </div>
+  </div>
+  <div class="promo-cond" data-for="threshold" hidden>
+    <div class="field-row">
+      <div class="field">
+        <label for="prMin">滿多少元</label>
+        <input id="prMin" type="text" inputmode="numeric" autocomplete="off" maxlength="9">
+      </div>
+      <div class="field">
+        <label for="prOff">折多少元</label>
+        <input id="prOff" type="text" inputmode="numeric" autocomplete="off" maxlength="9">
+      </div>
+    </div>
+    <label class="switch">
+      <input id="prRepeat" type="checkbox">
+      <span class="switch-text">每滿都折<small>例如滿 1000 折 100，買到 2000 就折 200。</small></span>
+    </label>
+  </div>
+  <div class="promo-cond" data-for="percent" hidden>
+    <div class="field">
+      <label for="prFold">打幾折</label>
+      <input id="prFold" type="text" inputmode="decimal" autocomplete="off" maxlength="3" placeholder="9 是 9 折，85 是 85 折">
+    </div>
+  </div>
+  <div class="promo-cond" data-for="bundle" hidden>
+    <div class="field-row">
+      <div class="field">
+        <label for="prCount">任選幾件</label>
+        <input id="prCount" type="text" inputmode="numeric" autocomplete="off" maxlength="2">
+      </div>
+      <div class="field">
+        <label for="prPrice">共多少元</label>
+        <input id="prPrice" type="text" inputmode="numeric" autocomplete="off" maxlength="9">
+      </div>
+    </div>
+  </div>
+  <p id="prError" class="field-error cond-error" hidden></p>
+  <p id="prExplain" class="note" hidden></p>
+  <div class="field">
+    <span id="prScopeLabel" class="field-label">哪些商品參加</span>
+    <div id="prScope" class="segments" role="group" aria-labelledby="prScopeLabel">
+      <button type="button" data-scope="marked">有標記的商品</button>
+      <button type="button" data-scope="all">全部商品</button>
+    </div>
+    <p id="prScopeHint" class="hint"></p>
+  </div>
+  <div class="field">
+    <label for="prName">名稱（可不填）</label>
+    <input id="prName" type="text" maxlength="20" autocomplete="off">
+    <p id="prNameError" class="field-error" hidden></p>
+  </div>
+  <div class="dlg-actions">
+    <button id="prDelete" type="button" class="btn danger" hidden>刪除</button>
+    <span class="spacer"></span>
+    <button id="prCancel" type="button" class="btn">取消</button>
+    <button id="prSave" type="button" class="btn primary">儲存</button>
   </div>
 </dialog>
 

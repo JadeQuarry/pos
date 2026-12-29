@@ -3,6 +3,7 @@
 import { openStore } from './store.js';
 import { dayKey } from './core.js';
 import { dailySummary, backupDue } from './csv.js';
+import { priceCart, markedIdsFor } from './promo.js';
 import { createScanDetector, classifyKey, keyCharFromEvent } from './scanner.js';
 import { $, $all, money, toast, beep, setSound, initDialogs, topDialog } from './ui.js';
 import { initProductForm } from './product-form.js';
@@ -11,6 +12,7 @@ import { initCheckout } from './view-checkout.js';
 import { initProducts } from './view-products.js';
 import { initSales } from './view-sales.js';
 import { initMore } from './view-more.js';
+import { initPromos } from './view-promos.js';
 
 const DEFAULT_SHOP_NAME = 'POS 收銀';
 
@@ -74,6 +76,8 @@ async function main() {
   const state = {
     products: [],
     byBarcode: {},
+    promos: [],            // 優惠清單
+    activePromoId: null,   // 目前開著哪一個優惠（一次只開一個）
     tab: 'checkout',
     settings: {
       shopName: await store.getMeta('shopName', ''),
@@ -104,6 +108,36 @@ async function main() {
       state.byBarcode = {};
       state.products.forEach(function (p) { if (p.barcode) state.byBarcode[p.barcode] = p; });
       ctx.emit('products');
+    },
+
+    // ---------- 優惠 ----------
+
+    reloadPromos: async function () {
+      state.promos = await store.getPromos();
+      state.activePromoId = await store.getActivePromoId();
+      ctx.emit('promos');
+    },
+
+    // 開啟某個優惠（會關掉其他的）；傳 null 為不使用優惠。
+    setActivePromo: async function (id) {
+      await store.setActivePromo(id);
+      await ctx.reloadPromos();
+    },
+
+    activePromo: function () {
+      return state.promos.filter(function (p) { return p.id === state.activePromoId; })[0] || null;
+    },
+
+    // 結帳要帶進資料庫的優惠資訊：開著的優惠，以及哪些商品標記了它。
+    promoInput: function () {
+      const promo = ctx.activePromo();
+      return { promo: promo, markedIds: promo ? markedIdsFor(state.products, promo.id) : {} };
+    },
+
+    // 用目前開著的優惠算出清單的原價、折扣與應收。
+    price: function (cart) {
+      const input = ctx.promoInput();
+      return priceCart(cart, input.promo, input.markedIds);
     },
 
     // 交易有變動（結帳、作廢）：庫存、今日營業額、備份提醒都要更新。
@@ -163,6 +197,7 @@ async function main() {
 
   initDialogs();
   await ctx.reloadProducts();
+  await ctx.reloadPromos();
   ctx.productForm = initProductForm(ctx);
   ctx.pay = initPayDialog(ctx);
   views.checkout = initCheckout(ctx);
@@ -170,6 +205,7 @@ async function main() {
   views.products = initProducts(ctx);
   views.sales = initSales(ctx);
   views.more = initMore(ctx);
+  ctx.promos = initPromos(ctx);
   ctx.on('backup', refreshBackupDot);
 
   // 點完按鈕或關掉視窗後，焦點常會跑掉；稍等畫面更新完再放回條碼框。

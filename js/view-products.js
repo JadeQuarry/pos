@@ -50,11 +50,18 @@ export function initProducts(ctx) {
     const list = $('#prodList');
     const empty = $('#prodEmpty');
     clear(list);
+    const promoById = {};
+    ctx.state.promos.forEach(function (promo) { promoById[promo.id] = promo; });
     const found = searchProducts(products, search.value, cat);
     found.slice(0, MAX_ROWS).forEach(function (p) {
       const meta = [];
       if (p.barcode) meta.push(h('span', { class: 'row-code num', text: p.barcode }));
       if (p.category) meta.push(h('span', { class: 'row-cat', text: p.category }));
+      // 優惠貼紙：這個商品參加哪個優惠；那個優惠沒開的時候是空心的。
+      const promo = p.promoId && Object.prototype.hasOwnProperty.call(promoById, p.promoId) ? promoById[p.promoId] : null;
+      if (promo) {
+        meta.push(h('span', { class: 'row-promo' + (promo.id === ctx.state.activePromoId ? '' : ' off'), text: promo.name }));
+      }
       const figures = [h('span', { class: 'row-price num', text: money(p.price) })];
       if (tracksStock(p)) {
         figures.push(h('span', { class: 'row-stock' + (p.stock <= 0 ? ' out' : ''), text: '庫存 ' + p.stock }));
@@ -196,6 +203,7 @@ export function initProducts(ctx) {
   dlgImport.addEventListener('close', function () { pending = null; });
 
   ctx.on('products', render);
+  ctx.on('promos', render);
   render();
 
   return { show: render, handleScan: handleScan };
