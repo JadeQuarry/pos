@@ -7,8 +7,10 @@ import {
   parseAmount, formatMoney, dayKey, timeText, dateTimeText, saleNo, uid, PAY_METHODS,
   emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, cartTotal,
   calcChange, buildSale, stockChanges, validateProduct, findDuplicateBarcode,
-  searchProducts, categoriesOf, ean13CheckDigit, makeInternalBarcode, shiftDay, monthStart
+  searchProducts, categoriesOf, ean13CheckDigit, makeInternalBarcode, shiftDay, monthStart,
+  cleanLoc, setLineLoc
 } from '../js/core.js';
+import { priceCart } from '../js/promo.js';
 
 const TOTE = { id: 'a', barcode: '4710000000001', name: '帆布提袋', category: '提袋', price: 350, stock: 5 };
 const POUCH = { id: 'b', barcode: '4710000000002', name: '束口收納袋', category: '收納', price: 880, stock: null };
@@ -197,14 +199,18 @@ test('buildSale 組出完整的現金交易', () => {
     time,
     day: '2026-12-29',
     items: [
-      { productId: 'a', barcode: '4710000000001', name: '帆布提袋', category: '提袋', price: 300, qty: 2, subtotal: 600 },
-      { productId: null, barcode: '', name: '客製禮盒', category: '', price: 1200, qty: 1, subtotal: 1200 }
+      { productId: 'a', barcode: '4710000000001', name: '帆布提袋', category: '提袋', price: 300, qty: 2, subtotal: 600, discount: 0, gift: 0, loc: null },
+      { productId: null, barcode: '', name: '客製禮盒', category: '', price: 1200, qty: 1, subtotal: 1200, discount: 0, gift: 0, loc: null }
     ],
+    subtotal: 1800,
+    discount: 0,
     total: 1800,
     qty: 3,
+    promo: null,
     payMethod: '現金',
     paid: 2000,
     change: 200,
+    loc: null,
     voided: false,
     voidedAt: null
   });
@@ -229,6 +235,119 @@ test('buildSale 遇到不認得的付款方式記為「其他」', () => {
   const sale = buildSale({ id: 's5', cart: sampleCart(), payMethod: '比特幣', paid: null, time: Date.now(), seq: 1 });
   assert.equal(sale.payMethod, '其他');
   assert.deepEqual(PAY_METHODS, ['現金', '轉帳', '行動支付', '信用卡', '其他']);
+});
+
+// ---------- 交易：優惠 ----------
+
+const B2G1 = { id: 'p1', name: '買二送一', type: 'bxgy', scope: 'all', buy: 2, free: 1 };
+
+// 帆布提袋 350 × 2、木質杯墊 150 × 1：買二送一會送杯墊。
+function promoCart() {
+  return addProduct(addProduct(emptyCart(), TOTE, 2), COASTER, 1);
+}
+
+test('buildSale 帶入優惠計價：記下原價、折扣與各品項的分攤，應收為折扣後', () => {
+  const cart = promoCart();
+  const sale = buildSale({ id: 's6', cart, payMethod: '現金', paid: 700, time: Date.now(), seq: 1, pricing: priceCart(cart, B2G1, {}) });
+  assert.equal(sale.subtotal, 850);
+  assert.equal(sale.discount, 150);
+  assert.equal(sale.total, 700);
+  assert.equal(sale.qty, 3);
+  assert.deepEqual(sale.promo, { id: 'p1', name: '買二送一', type: 'bxgy', text: '買 2 送 1' });
+  assert.deepEqual(sale.items.map(it => [it.name, it.subtotal, it.discount, it.gift]),
+    [['帆布提袋', 700, 0, 0], ['木質杯墊', 150, 150, 1]]);
+  assert.equal(sale.paid, 700);
+  assert.equal(sale.change, 0);
+});
+
+test('buildSale 現金實收與找零以折扣後的金額為準', () => {
+  const cart = promoCart();
+  const pricing = priceCart(cart, B2G1, {});
+  assert.throws(() => buildSale({ id: 's7', cart, payMethod: '現金', paid: 600, time: Date.now(), seq: 1, pricing }), /實收金額不足/);
+  assert.equal(buildSale({ id: 's7', cart, payMethod: '現金', paid: 1000, time: Date.now(), seq: 1, pricing }).change, 300);
+  assert.equal(buildSale({ id: 's7', cart, payMethod: '轉帳', paid: null, time: Date.now(), seq: 1, pricing }).paid, 700);
+});
+
+test('buildSale 優惠開著但這一筆沒折到時，不記優惠', () => {
+  const cart = addProduct(emptyCart(), TOTE, 2);
+  const sale = buildSale({ id: 's8', cart, payMethod: '轉帳', paid: null, time: Date.now(), seq: 1, pricing: priceCart(cart, B2G1, {}) });
+  assert.equal(sale.discount, 0);
+  assert.equal(sale.total, 700);
+  assert.equal(sale.promo, null);
+});
+
+test('buildSale 計價結果和清單對不上時拒絕，不把錯的金額寫進紀錄', () => {
+  const cart = promoCart();
+  const good = priceCart(cart, B2G1, {});
+  const tryWith = (pricing) => () => buildSale({ id: 's9', cart, payMethod: '轉帳', paid: null, time: Date.now(), seq: 1, pricing });
+  assert.throws(tryWith(priceCart(addProduct(emptyCart(), TOTE, 1), B2G1, {})), /折扣計算與清單不一致/);
+  assert.throws(tryWith(Object.assign({}, good, { subtotal: 1 })), /折扣計算與清單不一致/);
+  assert.throws(tryWith(Object.assign({}, good, { discount: 999, total: -149 })), /折扣計算與清單不一致/);
+  assert.throws(tryWith(Object.assign({}, good, { total: 1 })), /折扣計算與清單不一致/);
+  assert.throws(tryWith(Object.assign({}, good, {
+    lines: [{ key: 'p:a', discount: -150, gift: 0 }, { key: 'p:c', discount: 300, gift: 1 }]
+  })), /折扣計算與清單不一致/);
+  assert.doesNotThrow(tryWith(good));
+});
+
+// ---------- 位置 ----------
+
+const HERE = { lat: 24.1, lng: 120.6, acc: 8 };
+const THERE = { lat: 24.2, lng: 120.7, acc: 15 };
+
+test('cleanLoc 把經緯度整理到小數 6 位、誤差取整數', () => {
+  assert.deepEqual(cleanLoc({ lat: 24.1234567, lng: 120.7654321, acc: 12.4 }), { lat: 24.123457, lng: 120.765432, acc: 12 });
+  assert.deepEqual(cleanLoc({ lat: -33.8688, lng: 151.2093, acc: 0, at: 123, extra: 'x' }), { lat: -33.8688, lng: 151.2093, acc: 0 });
+});
+
+test('cleanLoc 沒有誤差值或誤差不合理時，誤差留空', () => {
+  assert.deepEqual(cleanLoc({ lat: 24.1, lng: 120.6 }), { lat: 24.1, lng: 120.6, acc: null });
+  assert.deepEqual(cleanLoc({ lat: 24.1, lng: 120.6, acc: -5 }), { lat: 24.1, lng: 120.6, acc: null });
+  assert.deepEqual(cleanLoc({ lat: 24.1, lng: 120.6, acc: 'far' }), { lat: 24.1, lng: 120.6, acc: null });
+});
+
+test('cleanLoc 不合理的位置回 null', () => {
+  [null, undefined, 'here', 7, {}, { lat: 24.1 }, { lat: 91, lng: 120 }, { lat: 24, lng: 181 }, { lat: -91, lng: 0 },
+    { lat: NaN, lng: 120 }, { lat: '24.1', lng: 120.6 }, { lat: Infinity, lng: 0 }].forEach((v) => {
+    assert.equal(cleanLoc(v), null, JSON.stringify(v));
+  });
+});
+
+test('setLineLoc 在指定的行記下位置，不改動原本的清單', () => {
+  const before = promoCart();
+  const after = setLineLoc(before, 'p:c', { lat: 24.1234567, lng: 120.7654321, acc: 12.4, at: 99 });
+  assert.deepEqual(after.lines[1].loc, { lat: 24.123457, lng: 120.765432, acc: 12 });
+  assert.equal(after.lines[0].loc, undefined);
+  assert.equal(before.lines[1].loc, undefined);
+});
+
+test('setLineLoc 沒有位置可記時，清單維持原樣', () => {
+  const cart = setLineLoc(promoCart(), 'p:a', HERE);
+  assert.deepEqual(setLineLoc(cart, 'p:a', null), cart);
+  assert.deepEqual(setLineLoc(cart, 'p:a', { lat: 999, lng: 0 }).lines[0].loc, HERE);
+});
+
+test('buildSale 記下位置：品項用自己加入當下的，沒有的用結帳當下的', () => {
+  const cart = setLineLoc(promoCart(), 'p:a', HERE);
+  const sale = buildSale({ id: 's10', cart, payMethod: '轉帳', paid: null, time: Date.now(), seq: 1, loc: Object.assign({ at: 5 }, THERE) });
+  assert.deepEqual(sale.loc, THERE);
+  assert.deepEqual(sale.items.map(it => it.loc), [HERE, THERE]);
+});
+
+test('buildSale 結帳當下沒有位置時，交易用最後一個有位置的品項', () => {
+  let cart = setLineLoc(promoCart(), 'p:a', HERE);
+  cart = setLineLoc(addProduct(cart, POUCH), 'p:b', THERE);
+  const sale = buildSale({ id: 's11', cart, payMethod: '轉帳', paid: null, time: Date.now(), seq: 1 });
+  assert.deepEqual(sale.loc, THERE);
+  assert.deepEqual(sale.items.map(it => it.loc), [HERE, THERE, THERE]);
+});
+
+test('buildSale 清單上的位置資料壞掉時當成沒有', () => {
+  const cart = promoCart();
+  cart.lines[0].loc = { lat: 'x', lng: 1 };
+  const sale = buildSale({ id: 's12', cart, payMethod: '轉帳', paid: null, time: Date.now(), seq: 1 });
+  assert.equal(sale.loc, null);
+  assert.deepEqual(sale.items.map(it => it.loc), [null, null]);
 });
 
 test('stockChanges 合併同商品並略過自訂品項', () => {

@@ -2,6 +2,7 @@
 // 結帳與作廢各自在單一交易內完成，不會只寫一半。
 
 import { buildSale, stockChanges, dayKey, uid } from './core.js';
+import { priceCart, isPromo } from './promo.js';
 
 const STORE_NAMES = ['products', 'sales', 'meta'];
 
@@ -26,6 +27,16 @@ function byTime(a, b) {
 
 function tracksStock(product) {
   return product && product.stock !== null && product.stock !== undefined;
+}
+
+function byCreated(a, b) {
+  return (a.createdAt || 0) - (b.createdAt || 0);
+}
+
+// 優惠清單整份存在 meta 的 promos；讀出來時把形狀不對的濾掉。
+function promosFrom(row) {
+  const list = row && Array.isArray(row.value) ? row.value.filter(isPromo) : [];
+  return list.sort(byCreated);
 }
 
 export function openStore(name, idb) {
@@ -114,14 +125,19 @@ function makeStore(db) {
     },
 
     // 配發當日流水號、寫入交易、扣庫存，三件事同進同退。
+    // input：{ cart, payMethod, paid, time, promo, markedIds, loc }
+    // promo 是目前開著的優惠（沒有就省略），markedIds 是標記了它的商品編號；折扣在這裡重算，不信任畫面傳來的金額。
     createSale: function (input) {
       return write(async function (tx) {
         const meta = tx.objectStore('meta');
         const seqKey = 'seq:' + dayKey(input.time);
         const row = await request(meta.get(seqKey));
         const seq = (row ? row.value : 0) + 1;
+        const cart = input.cart;
+        const pricing = cart && Array.isArray(cart.lines) ? priceCart(cart, input.promo || null, input.markedIds || {}) : null;
         const sale = buildSale({
-          id: uid(), cart: input.cart, payMethod: input.payMethod, paid: input.paid, time: input.time, seq: seq
+          id: uid(), cart: cart, payMethod: input.payMethod, paid: input.paid, time: input.time, seq: seq,
+          pricing: pricing, loc: input.loc || null
         });
         meta.put({ key: seqKey, value: seq });
         tx.objectStore('sales').put(sale);
@@ -167,6 +183,65 @@ function makeStore(db) {
     setMeta: function (key, value) {
       return write(function (tx) {
         tx.objectStore('meta').put({ key: key, value: value });
+      });
+    },
+
+    // ---------- 優惠 ----------
+
+    getPromos: function () {
+      return request(db.transaction('meta', 'readonly').objectStore('meta').get('promos')).then(promosFrom);
+    },
+
+    // 新增，或取代同編號的優惠。
+    savePromo: function (promo) {
+      return write(async function (tx) {
+        if (!isPromo(promo)) throw new Error('優惠資料不正確');
+        const meta = tx.objectStore('meta');
+        const list = promosFrom(await request(meta.get('promos')));
+        const next = list.filter(function (p) { return p.id !== promo.id; }).concat([promo]).sort(byCreated);
+        meta.put({ key: 'promos', value: next });
+        return promo;
+      });
+    },
+
+    // 刪除優惠：原本開著就關掉，商品上指向它的標記一併清掉。同一筆交易內完成。
+    deletePromo: function (id) {
+      return write(async function (tx) {
+        const meta = tx.objectStore('meta');
+        const list = promosFrom(await request(meta.get('promos')));
+        meta.put({ key: 'promos', value: list.filter(function (p) { return p.id !== id; }) });
+        const active = await request(meta.get('activePromo'));
+        if (active && active.value === id) meta.put({ key: 'activePromo', value: null });
+        const products = tx.objectStore('products');
+        const all = await request(products.getAll());
+        all.forEach(function (p) {
+          if (p.promoId === id) {
+            p.promoId = null;
+            products.put(p);
+          }
+        });
+      });
+    },
+
+    // 目前開著的優惠編號；沒開，或那個優惠已經不在了，回 null。
+    getActivePromoId: function () {
+      const meta = db.transaction('meta', 'readonly').objectStore('meta');
+      return Promise.all([request(meta.get('activePromo')), request(meta.get('promos'))]).then(function (rows) {
+        const id = rows[0] ? rows[0].value : null;
+        if (!id) return null;
+        return promosFrom(rows[1]).some(function (p) { return p.id === id; }) ? id : null;
+      });
+    },
+
+    // 開啟某個優惠（一次只開一個）；傳 null 為全部關掉。
+    setActivePromo: function (id) {
+      return write(async function (tx) {
+        const meta = tx.objectStore('meta');
+        if (id !== null) {
+          const list = promosFrom(await request(meta.get('promos')));
+          if (!list.some(function (p) { return p.id === id; })) throw new Error('找不到這個優惠');
+        }
+        meta.put({ key: 'activePromo', value: id });
       });
     },
 

@@ -149,6 +149,15 @@ export function removeLine(cart, key) {
   return { lines: cloneLines(cart).filter(function (l) { return l.key !== key; }) };
 }
 
+// 記下這一行加入當下的位置（GPS）。沒有可用的位置就維持原樣。
+export function setLineLoc(cart, key, loc) {
+  const clean = cleanLoc(loc);
+  if (!clean) return cart;
+  const lines = cloneLines(cart);
+  lines.forEach(function (l) { if (l.key === key) l.loc = clean; });
+  return { lines: lines };
+}
+
 export function cartTotal(cart) {
   let total = 0;
   let qty = 0;
@@ -159,6 +168,20 @@ export function cartTotal(cart) {
   return { total: total, qty: qty, count: cart.lines.length };
 }
 
+// ---------- 位置 ----------
+
+// 整理成 { lat, lng, acc }：經緯度取到小數 6 位（約 0.1 公尺），acc 是誤差公尺數（沒有就 null）。
+// 不合理的位置回 null。
+export function cleanLoc(loc) {
+  if (!loc || typeof loc !== 'object') return null;
+  const lat = loc.lat;
+  const lng = loc.lng;
+  if (typeof lat !== 'number' || typeof lng !== 'number' || !isFinite(lat) || !isFinite(lng)) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  const acc = typeof loc.acc === 'number' && isFinite(loc.acc) && loc.acc >= 0 ? Math.round(loc.acc) : null;
+  return { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6, acc: acc };
+}
+
 // ---------- 找零與交易 ----------
 
 export function calcChange(total, paid) {
@@ -167,26 +190,69 @@ export function calcChange(total, paid) {
   return { ok: false, change: 0, short: total - p };
 }
 
+// 沒有優惠時的計價：折扣全為 0。
+function plainPricing(cart) {
+  const totals = cartTotal(cart);
+  return {
+    subtotal: totals.total,
+    discount: 0,
+    total: totals.total,
+    promo: null,
+    lines: cart.lines.map(function (l) { return { key: l.key, discount: 0, gift: 0 }; })
+  };
+}
+
+// 計價結果要和清單一行一行對得上，金額也要合，才准寫進紀錄。
+function checkPricing(cart, pricing) {
+  const subtotal = cartTotal(cart).total;
+  let sum = 0;
+  const ok = !!pricing && Array.isArray(pricing.lines) && pricing.lines.length === cart.lines.length &&
+    pricing.subtotal === subtotal && Number.isInteger(pricing.discount) &&
+    pricing.lines.every(function (p, i) {
+      const l = cart.lines[i];
+      if (!p || p.key !== l.key || !Number.isInteger(p.discount) || !Number.isInteger(p.gift)) return false;
+      sum += p.discount;
+      return p.discount >= 0 && p.discount <= l.price * l.qty && p.gift >= 0 && p.gift <= l.qty;
+    }) &&
+    sum === pricing.discount && pricing.total === subtotal - pricing.discount;
+  if (!ok) throw new Error('折扣計算與清單不一致，請重新結帳');
+}
+
+function lastLineLoc(cart) {
+  for (let i = cart.lines.length - 1; i >= 0; i--) {
+    const loc = cleanLoc(cart.lines[i].loc);
+    if (loc) return loc;
+  }
+  return null;
+}
+
+// input：{ id, cart, payMethod, paid, time, seq, pricing, loc }
+// pricing 是 priceCart 的結果（沒開優惠可省略）；loc 是結帳當下的位置（沒有可省略）。
 export function buildSale(input) {
   const cart = input.cart;
   if (!cart || cart.lines.length === 0) throw new Error('清單是空的');
   const method = PAY_METHODS.indexOf(input.payMethod) >= 0 ? input.payMethod : '其他';
-  const totals = cartTotal(cart);
-  let paid = totals.total;
+  const pricing = input.pricing || plainPricing(cart);
+  checkPricing(cart, pricing);
+  const total = pricing.total;
+  let paid = total;
   let change = 0;
   if (method === '現金') {
-    const c = calcChange(totals.total, input.paid);
+    const c = calcChange(total, input.paid);
     if (!c.ok) throw new Error('實收金額不足');
     paid = input.paid;
     change = c.change;
   }
   const day = dayKey(input.time);
+  // 品項用自己加入當下的位置；當時還沒定到位的，用結帳當下的補上。
+  const saleLoc = cleanLoc(input.loc) || lastLineLoc(cart);
+  const promo = pricing.promo;
   return {
     id: input.id,
     no: saleNo(day, input.seq),
     time: input.time,
     day: day,
-    items: cart.lines.map(function (l) {
+    items: cart.lines.map(function (l, i) {
       return {
         productId: l.productId,
         barcode: l.barcode,
@@ -194,14 +260,22 @@ export function buildSale(input) {
         category: l.category,
         price: l.price,
         qty: l.qty,
-        subtotal: l.price * l.qty
+        subtotal: l.price * l.qty,
+        discount: pricing.lines[i].discount,
+        gift: pricing.lines[i].gift,
+        loc: cleanLoc(l.loc) || saleLoc
       };
     }),
-    total: totals.total,
-    qty: totals.qty,
+    subtotal: pricing.subtotal,
+    discount: pricing.discount,
+    total: total,
+    qty: cartTotal(cart).qty,
+    // 優惠開著但這一筆沒折到，就不記。
+    promo: pricing.discount > 0 && promo ? { id: promo.id, name: promo.name, type: promo.type, text: promo.text } : null,
     payMethod: method,
     paid: paid,
     change: change,
+    loc: saleLoc,
     voided: false,
     voidedAt: null
   };

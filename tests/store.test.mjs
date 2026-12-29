@@ -5,7 +5,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openStore } from '../js/store.js';
-import { emptyCart, addProduct, addCustomItem } from '../js/core.js';
+import { emptyCart, addProduct, addCustomItem, setLineLoc } from '../js/core.js';
 
 const fresh = () => openStore('pos-test', new IDBFactory());
 const at = (y, mo, d, h, mi, s) => new Date(y, mo - 1, d, h, mi, s || 0).getTime();
@@ -203,4 +203,136 @@ test('clearAll 清空所有資料', async () => {
   assert.deepEqual(await store.getAllProducts(), []);
   assert.deepEqual(await store.getAllSales(), []);
   assert.equal(await store.getMeta('shopName', '預設'), '預設');
+});
+
+// ---------- 結帳：優惠與位置 ----------
+
+const B2G1 = { id: 'p1', name: '買二送一', type: 'bxgy', scope: 'all', buy: 2, free: 1, createdAt: 10, updatedAt: 10 };
+const NINETY = { id: 'p2', name: '全館 9 折', type: 'percent', scope: 'all', pay: 90, createdAt: 20, updatedAt: 20 };
+
+test('createSale 帶優惠：記下折扣；送的那件也扣庫存，作廢時補回（審查重點 3）', async () => {
+  const store = await seeded();
+  const sale = await store.createSale({
+    cart: cartOf([[TOTE, 3]]), payMethod: '現金', paid: 700, time: at(2026, 12, 29, 10, 0), promo: B2G1, markedIds: {}
+  });
+  assert.equal(sale.subtotal, 1050);
+  assert.equal(sale.discount, 350);
+  assert.equal(sale.total, 700);
+  assert.equal(sale.change, 0);
+  assert.deepEqual(sale.promo, { id: 'p1', name: '買二送一', type: 'bxgy', text: '買 2 送 1' });
+  assert.deepEqual((await store.getAllSales())[0], sale);
+  assert.equal(await stockOf(store, 'a'), 2);
+  await store.voidSale(sale.id, at(2026, 12, 29, 10, 30));
+  assert.equal(await stockOf(store, 'a'), 5);
+});
+
+test('createSale 的優惠設成「有標記的商品」時只折有標記的', async () => {
+  const store = await seeded();
+  const marked = Object.assign({}, B2G1, { scope: 'marked' });
+  const sale = await store.createSale({
+    cart: cartOf([[TOTE, 3], [POUCH, 3]]), payMethod: '轉帳', paid: null, time: at(2026, 12, 29, 10, 0), promo: marked, markedIds: { b: true }
+  });
+  assert.equal(sale.discount, 880);
+  assert.equal(sale.total, 2810);
+  assert.deepEqual(sale.items.map(it => it.gift), [0, 1]);
+});
+
+test('createSale 沒開優惠時折扣為 0', async () => {
+  const store = await seeded();
+  const sale = await store.createSale({ cart: cartOf([[TOTE, 3]]), payMethod: '轉帳', paid: null, time: at(2026, 12, 29, 10, 0), promo: null });
+  assert.equal(sale.discount, 0);
+  assert.equal(sale.total, 1050);
+  assert.equal(sale.promo, null);
+});
+
+test('createSale 記下品項與結帳當下的位置', async () => {
+  const store = await seeded();
+  const cart = setLineLoc(cartOf([[TOTE, 1]]), 'p:a', { lat: 24.1, lng: 120.6, acc: 8 });
+  const sale = await store.createSale({
+    cart, payMethod: '轉帳', paid: null, time: at(2026, 12, 29, 10, 0), loc: { lat: 24.2, lng: 120.7, acc: 15 }
+  });
+  assert.deepEqual(sale.loc, { lat: 24.2, lng: 120.7, acc: 15 });
+  assert.deepEqual(sale.items[0].loc, { lat: 24.1, lng: 120.6, acc: 8 });
+  assert.deepEqual((await store.getAllSales())[0].loc, { lat: 24.2, lng: 120.7, acc: 15 });
+});
+
+// ---------- 優惠清單 ----------
+
+test('優惠可新增與修改，依建立時間排序', async () => {
+  const store = await fresh();
+  assert.deepEqual(await store.getPromos(), []);
+  await store.savePromo(NINETY);
+  await store.savePromo(B2G1);
+  assert.deepEqual((await store.getPromos()).map(p => p.id), ['p1', 'p2']);
+  await store.savePromo(Object.assign({}, B2G1, { name: '買三送一', buy: 3, updatedAt: 30 }));
+  const list = await store.getPromos();
+  assert.deepEqual(list.map(p => [p.id, p.name]), [['p1', '買三送一'], ['p2', '全館 9 折']]);
+  assert.equal(list[0].buy, 3);
+});
+
+test('savePromo 拒絕形狀不對的優惠', async () => {
+  const store = await fresh();
+  await assert.rejects(store.savePromo({ id: 'x', name: '壞的', type: 'bxgy', scope: 'all', buy: 0, free: 1 }), /優惠資料不正確/);
+  assert.deepEqual(await store.getPromos(), []);
+});
+
+test('getPromos 濾掉資料庫裡壞掉的優惠', async () => {
+  const store = await fresh();
+  await store.setMeta('promos', [B2G1, { id: 'bad' }, 'x', null]);
+  assert.deepEqual((await store.getPromos()).map(p => p.id), ['p1']);
+  await store.setMeta('promos', '不是清單');
+  assert.deepEqual(await store.getPromos(), []);
+});
+
+test('目前開著哪個優惠會記住，也可以關掉', async () => {
+  const store = await fresh();
+  await store.savePromo(B2G1);
+  assert.equal(await store.getActivePromoId(), null);
+  await store.setActivePromo('p1');
+  assert.equal(await store.getActivePromoId(), 'p1');
+  await store.setActivePromo(null);
+  assert.equal(await store.getActivePromoId(), null);
+});
+
+test('不能開啟不存在的優惠；開著的優惠已不存在時視為沒開', async () => {
+  const store = await fresh();
+  await assert.rejects(store.setActivePromo('ghost'), /找不到這個優惠/);
+  await store.setMeta('activePromo', 'ghost');
+  assert.equal(await store.getActivePromoId(), null);
+});
+
+test('deletePromo：從清單移除、關掉開關、清掉商品上的標記，其他商品不動', async () => {
+  const store = await fresh();
+  await store.savePromo(B2G1);
+  await store.savePromo(NINETY);
+  await store.setActivePromo('p1');
+  await store.putProducts([Object.assign({}, TOTE, { promoId: 'p1' }), Object.assign({}, POUCH, { promoId: 'p2' })]);
+  await store.deletePromo('p1');
+  assert.deepEqual((await store.getPromos()).map(p => p.id), ['p2']);
+  assert.equal(await store.getActivePromoId(), null);
+  const products = await store.getAllProducts();
+  assert.equal(products.find(p => p.id === 'a').promoId, null);
+  assert.equal(products.find(p => p.id === 'b').promoId, 'p2');
+});
+
+test('deletePromo 刪掉沒開著的優惠時，開著的那個不受影響', async () => {
+  const store = await fresh();
+  await store.savePromo(B2G1);
+  await store.savePromo(NINETY);
+  await store.setActivePromo('p2');
+  await store.deletePromo('p1');
+  assert.equal(await store.getActivePromoId(), 'p2');
+});
+
+test('備份來回後，優惠清單、開關與商品上的標記都在', async () => {
+  const source = await fresh();
+  await source.savePromo(B2G1);
+  await source.setActivePromo('p1');
+  await source.putProduct(Object.assign({}, TOTE, { promoId: 'p1' }));
+  const dump = JSON.parse(JSON.stringify(await source.exportAll()));
+  const target = await fresh();
+  await target.importAll(dump);
+  assert.deepEqual((await target.getPromos()).map(p => p.name), ['買二送一']);
+  assert.equal(await target.getActivePromoId(), 'p1');
+  assert.equal((await target.getAllProducts())[0].promoId, 'p1');
 });
