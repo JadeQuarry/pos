@@ -1,0 +1,209 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createCloud, gs } from './mock-cloud.mjs';
+import { deviceCode, isDoc, productDoc, saleDoc, tombDoc, settingDoc, stockDoc } from '../js/sync-core.js';
+
+const KEY = 'testkeyTESTKEY0123456789';
+const A = { id: 'deviceaaaa0001' };
+const B = { id: 'devicebbbb0002' };
+
+function cloud() {
+  let t = 1000000;
+  return createCloud({ key: KEY, now: () => (t += 1000) });
+}
+
+function hello(c, device) {
+  return c.handle({ v: 1, key: KEY, op: 'hello', device: device });
+}
+
+function sync(c, device, docs, since, limit) {
+  const req = { v: 1, key: KEY, op: 'sync', device: device, since: since === undefined ? 0 : since };
+  if (docs) req.docs = docs;
+  if (limit !== undefined) req.limit = limit;
+  return c.handle(req);
+}
+
+const TOTE = { id: 'a', barcode: '4710000000001', name: '帆布提袋', category: '提袋', price: 350, stock: 5, createdAt: 1, updatedAt: 9 };
+const SALE = { id: 's1', no: '20261229-A0001', time: 1000, day: '2026-12-29', total: 350, qty: 1, voided: false, voidedAt: null, items: [{ productId: 'a', name: '帆布提袋', price: 350, qty: 1, subtotal: 350 }] };
+
+// ---------- 核對 ----------
+
+test('鑰匙不對：拒絕，而且什麼都不寫', () => {
+  const c = cloud();
+  assert.deepEqual(c.handle({ v: 1, key: 'wrong', op: 'hello', device: A }), { ok: false, error: 'key' });
+  assert.deepEqual(c.handle({ v: 1, op: 'hello', device: A }), { ok: false, error: 'key' });
+  assert.deepEqual(c.handle({ v: 1, key: KEY + 'x', op: 'sync', device: A, since: 0, docs: [productDoc(TOTE)] }), { ok: false, error: 'key' });
+  assert.equal(c.rows.length, 0);
+  assert.equal(c.devices.length, 0);
+});
+
+test('格式不對的請求：版本、動作、裝置識別碼', () => {
+  const c = cloud();
+  assert.deepEqual(c.handle({ v: 2, key: KEY, op: 'hello', device: A }), { ok: false, error: 'request' });
+  assert.deepEqual(c.handle({ v: 1, key: KEY, op: 'other', device: A }), { ok: false, error: 'request' });
+  assert.deepEqual(c.handle({ v: 1, key: KEY, op: 'hello' }), { ok: false, error: 'request' });
+  assert.deepEqual(c.handle({ v: 1, key: KEY, op: 'hello', device: { id: 'short' } }), { ok: false, error: 'request' });
+  assert.deepEqual(c.handle({ v: 1, key: KEY, op: 'hello', device: { id: 'has space 0001' } }), { ok: false, error: 'request' });
+  assert.deepEqual(gs.handleRequest(null, { key: KEY }), { ok: false, error: 'request' });
+  assert.equal(c.devices.length, 0);
+});
+
+// ---------- 登記裝置 ----------
+
+test('hello：依序配裝置編號與代號；同一台再問一次不變', () => {
+  const c = cloud();
+  const first = hello(c, A);
+  assert.equal(first.ok, true);
+  assert.deepEqual(first.device, { no: 1, code: 'A' });
+  assert.equal(first.rev, 0);
+  assert.ok(Number.isInteger(first.time));
+  assert.deepEqual(hello(c, B).device, { no: 2, code: 'B' });
+  assert.deepEqual(hello(c, A).device, { no: 1, code: 'A' });
+  assert.equal(c.devices.length, 2);
+});
+
+test('沒登記過的裝置不能同步', () => {
+  const c = cloud();
+  assert.deepEqual(sync(c, A, [productDoc(TOTE)]), { ok: false, error: 'device' });
+  assert.equal(c.rows.length, 0);
+});
+
+// ---------- 加列與讀列 ----------
+
+test('sync：把資料加在最後，流水號遞增；回傳的資料含自己剛傳的，並標上流水號與裝置代號', () => {
+  const c = cloud();
+  hello(c, A);
+  hello(c, B);
+  const out = sync(c, A, [productDoc(TOTE), saleDoc(SALE)]);
+  assert.equal(out.ok, true);
+  assert.equal(out.rev, 2);
+  assert.equal(out.more, false);
+  assert.deepEqual(out.docs.map((d) => [d.r, d.dev, d.k, d.i, d.a]), [[1, 'A', 'product', 'a', 9], [2, 'A', 'sale', 's1', 1000]]);
+  assert.deepEqual(out.docs[0].v, productDoc(TOTE).v);
+  assert.deepEqual(out.docs[1].v, SALE);
+  assert.equal(out.docs[0].s, '帆布提袋 $350');
+
+  const more = sync(c, B, [tombDoc('product', 'a', 50)]);
+  assert.equal(more.rev, 3);
+  assert.deepEqual(more.docs.map((d) => d.r), [1, 2, 3]);
+  assert.deepEqual(more.docs[2], { r: 3, dev: 'B', k: 'product', i: 'a', a: 50, d: 1, s: '已刪除' });
+  assert.equal(c.rows.length, 3);
+});
+
+test('sync：沒有東西要上傳時只讀；since 之後才回傳', () => {
+  const c = cloud();
+  hello(c, A);
+  sync(c, A, [productDoc(TOTE), saleDoc(SALE), settingDoc('shopName', '小店', 77)]);
+  const out = sync(c, A, undefined, 2);
+  assert.deepEqual(out.docs.map((d) => d.r), [3]);
+  assert.deepEqual(out.docs[0].v, { value: '小店' });
+  assert.equal(out.rev, 3);
+  assert.deepEqual(sync(c, A, [], 3).docs, []);
+  assert.equal(c.rows.length, 3);
+});
+
+test('sync：一次讀不完時分批，more 表示後面還有', () => {
+  const c = cloud();
+  hello(c, A);
+  const docs = [];
+  for (let n = 1; n <= 7; n++) docs.push(settingDoc('shopName', '店' + n, n));
+  sync(c, A, docs);
+  const p1 = sync(c, A, undefined, 0, 3);
+  assert.deepEqual(p1.docs.map((d) => d.r), [1, 2, 3]);
+  assert.equal(p1.more, true);
+  assert.equal(p1.rev, 7);
+  const p2 = sync(c, A, undefined, 3, 3);
+  assert.deepEqual(p2.docs.map((d) => d.r), [4, 5, 6]);
+  assert.equal(p2.more, true);
+  const p3 = sync(c, A, undefined, 6, 3);
+  assert.deepEqual(p3.docs.map((d) => d.r), [7]);
+  assert.equal(p3.more, false);
+});
+
+test('sync：limit 最多 500，沒給或亂給就用 500', () => {
+  const c = cloud();
+  hello(c, A);
+  for (let batch = 0; batch < 6; batch++) {
+    const docs = [];
+    for (let n = 0; n < 100; n++) docs.push(settingDoc('shopName', 'x', batch * 100 + n + 1));
+    sync(c, A, docs, 600);
+  }
+  assert.equal(c.rows.length, 600);
+  assert.equal(sync(c, A, undefined, 0).docs.length, 500);
+  assert.equal(sync(c, A, undefined, 0, 9999).docs.length, 500);
+  assert.equal(sync(c, A, undefined, 0, -5).docs.length, 500);
+  assert.equal(sync(c, A, undefined, 0, 'x').docs.length, 500);
+});
+
+test('sync：有一份資料形狀不對就整批拒絕，一列都不加', () => {
+  const c = cloud();
+  hello(c, A);
+  assert.deepEqual(sync(c, A, [productDoc(TOTE), { k: 'nope', i: 'x', a: 1, v: {} }]), { ok: false, error: 'request' });
+  assert.deepEqual(sync(c, A, [{ k: 'product', i: 'a', a: 1 }]), { ok: false, error: 'request' });
+  assert.deepEqual(sync(c, A, 'not-a-list'), { ok: false, error: 'request' });
+  assert.equal(c.rows.length, 0);
+});
+
+test('sync：一次超過 100 份、since 不是非負整數，都拒絕', () => {
+  const c = cloud();
+  hello(c, A);
+  const many = [];
+  for (let n = 1; n <= 101; n++) many.push(settingDoc('shopName', 'x', n));
+  assert.deepEqual(sync(c, A, many), { ok: false, error: 'request' });
+  assert.deepEqual(sync(c, A, undefined, -1), { ok: false, error: 'request' });
+  assert.deepEqual(sync(c, A, undefined, 1.5), { ok: false, error: 'request' });
+  assert.deepEqual(c.handle({ v: 1, key: KEY, op: 'sync', device: A }), { ok: false, error: 'request' });
+  assert.equal(c.rows.length, 0);
+});
+
+// ---------- 一列的格式 ----------
+
+test('很長的內容會分成好幾格存，讀回來一樣；每格不超過 45000 字', () => {
+  const c = cloud();
+  hello(c, A);
+  const long = Object.assign({}, SALE, { note: '長'.repeat(100000) });
+  const out = sync(c, A, [saleDoc(long)]);
+  assert.equal(out.ok, true);
+  assert.deepEqual(out.docs[0].v, long);
+  const row = c.rows[0];
+  assert.equal(row.length, 13);
+  row.slice(8).forEach((cell) => assert.ok(cell.length <= 45000));
+  assert.ok(row[8].length === 45000 && row[9].length === 45000 && row[10].length > 0);
+});
+
+test('內容長到五格都放不下：拒絕', () => {
+  const c = cloud();
+  hello(c, A);
+  const huge = Object.assign({}, SALE, { note: 'x'.repeat(225001) });
+  assert.deepEqual(sync(c, A, [saleDoc(huge)]), { ok: false, error: 'request' });
+  assert.equal(c.rows.length, 0);
+});
+
+test('docToRow 與 rowToDoc：來回一致（一般、刪除、沒有摘要）', () => {
+  const time = '2026-12-29T04:00:00.000Z';
+  const samples = [productDoc(TOTE), stockDoc('a', { base: null, baseAt: 5 }), tombDoc('promo', 'p1', 8), { k: 'setting', i: 'shopName', a: 3, v: { value: '=1+1' } }];
+  samples.forEach((doc, n) => {
+    const row = gs.docToRow(n + 1, time, 'B', doc).map(String);
+    assert.equal(row.length, 13);
+    assert.equal(row[0], String(n + 1));
+    assert.equal(row[1], time);
+    assert.equal(row[2], 'B');
+    assert.deepEqual(gs.rowToDoc(row), Object.assign({ r: n + 1, dev: 'B' }, doc));
+  });
+});
+
+// ---------- 和裝置端的規則一致 ----------
+
+test('小程式的裝置代號算法和裝置端相同', () => {
+  for (let no = 1; no <= 800; no++) assert.equal(gs.deviceCodeOf(no), deviceCode(no));
+});
+
+test('小程式的形狀檢查和裝置端相同', () => {
+  const samples = [
+    productDoc(TOTE), saleDoc(SALE), tombDoc('product', 'a', 1), settingDoc('activePromo', null, 2), stockDoc('a', { base: 3, baseAt: 4 }),
+    null, {}, [], 'x', { k: 'x', i: 'a', a: 1, v: {} }, { k: 'sale', i: '', a: 1, v: {} }, { k: 'sale', i: 'a', a: 0, v: {} },
+    { k: 'sale', i: 'a', a: 1.5, v: {} }, { k: 'sale', i: 'a', a: 1, d: 0, v: {} }, { k: 'sale', i: 'a', a: 1 }, { k: 'sale', i: 'a', a: 1, v: [] },
+    { k: 'sale', i: 'a', a: 1, v: {}, s: 5 }, { k: 'sale', i: 'a', a: 1, d: 1 }
+  ];
+  samples.forEach((s, n) => assert.equal(gs.isDocShape(s), isDoc(s), '第 ' + n + ' 個'));
+});

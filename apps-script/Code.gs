@@ -1,0 +1,284 @@
+/**
+ * @OnlyCurrentDoc
+ *
+ * POS 多台共用：綁在試算表上的小程式。
+ *
+ * 它只做三件事：核對鑰匙、把裝置傳來的資料加在「log」分頁的最後、
+ * 把某個流水號之後的列傳回去。它不判斷哪一份資料比較新，也不修改或刪除舊的列；
+ * 誰比較新由各台裝置用同一條規則自己判斷，所以雲端不會把資料蓋掉。
+ *
+ * 這個檔案不含任何鑰匙。鑰匙在第一次執行 setup 時產生，存在這份試算表的指令碼屬性裡。
+ * 設定步驟見專案的 docs/Google設定步驟.md。
+ */
+
+var APP_URL = 'https://jadequarry.github.io/pos/';
+var LOG_SHEET = 'log';
+var DEVICE_SHEET = 'devices';
+var LOG_HEAD = ['rev', '時間', '裝置', '種類', '編號', '修改時間', '刪除', '摘要', '內容1', '內容2', '內容3', '內容4', '內容5'];
+var DEVICE_HEAD = ['編號', '代號', '裝置識別碼', '登記時間'];
+var JSON_CELLS = 5;        // 內容最多分成幾格
+var CELL_CHARS = 45000;    // 一格最多放幾個字（試算表一格的上限是 50000）
+var MAX_PUSH = 100;        // 一次最多收幾份
+var MAX_PULL = 500;        // 一次最多回傳幾列
+var KINDS = ['product', 'stock', 'sale', 'promo', 'setting'];
+
+// ---------- 判斷邏輯（不依賴 Google 的服務，測試時跑的是同一份）----------
+
+// 裝置編號換成字母：1 → A、26 → Z、27 → AA。
+function deviceCodeOf(no) {
+  if (typeof no !== 'number' || !isFinite(no) || Math.floor(no) !== no || no < 1) return '';
+  var n = no;
+  var out = '';
+  while (n > 0) {
+    var r = (n - 1) % 26;
+    out = String.fromCharCode(65 + r) + out;
+    n = (n - 1 - r) / 26;
+  }
+  return out;
+}
+
+function isWhole(v) {
+  return typeof v === 'number' && isFinite(v) && Math.floor(v) === v;
+}
+
+// 一份資料的形狀：{ k 種類, i 編號, a 修改時間, d: 1 表示已刪除, v 內容, s 摘要 }
+function isDocShape(doc) {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return false;
+  if (KINDS.indexOf(doc.k) < 0) return false;
+  if (typeof doc.i !== 'string' || doc.i === '') return false;
+  if (!isWhole(doc.a) || doc.a < 1) return false;
+  if (doc.d !== undefined && doc.d !== 1) return false;
+  if (doc.s !== undefined && typeof doc.s !== 'string') return false;
+  if (doc.d === 1) return true;
+  return !!doc.v && typeof doc.v === 'object' && !Array.isArray(doc.v);
+}
+
+function jsonOf(doc) {
+  return doc.d === 1 ? '' : JSON.stringify(doc.v);
+}
+
+// 一份資料 → 試算表的一列。
+function docToRow(rev, time, code, doc) {
+  var json = jsonOf(doc);
+  var row = [rev, time, code, doc.k, doc.i, doc.a, doc.d === 1 ? 1 : '', doc.s === undefined ? '' : doc.s];
+  for (var n = 0; n < JSON_CELLS; n++) row.push(json.substr(n * CELL_CHARS, CELL_CHARS));
+  return row;
+}
+
+// 試算表的一列 → 一份資料（多了 r 流水號與 dev 裝置代號）。儲存格是純文字，所以數字要轉回來。
+function rowToDoc(row) {
+  var doc = { r: Number(row[0]), dev: String(row[2]), k: String(row[3]), i: String(row[4]), a: Number(row[5]) };
+  if (String(row[6]) === '1') {
+    doc.d = 1;
+  } else {
+    var json = '';
+    for (var n = 0; n < JSON_CELLS; n++) json += String(row[8 + n] === undefined || row[8 + n] === null ? '' : row[8 + n]);
+    doc.v = JSON.parse(json);
+  }
+  if (String(row[7]) !== '') doc.s = String(row[7]);
+  return doc;
+}
+
+function refuse(error) {
+  return { ok: false, error: error };
+}
+
+// 處理一次請求。env 把試算表包起來：
+// { key, now(), lastRev(), append(rows), read(since, limit), devices(), addDevice(device) }
+function handleRequest(req, env) {
+  if (!req || typeof req !== 'object' || req.v !== 1) return refuse('request');
+  if (typeof req.key !== 'string' || !env.key || req.key !== env.key) return refuse('key');
+  var id = req.device && typeof req.device.id === 'string' ? req.device.id : '';
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return refuse('request');
+
+  var devices = env.devices();
+  var mine = null;
+  for (var n = 0; n < devices.length; n++) {
+    if (devices[n].id === id) mine = devices[n];
+  }
+
+  if (req.op === 'hello') {
+    if (!mine) {
+      mine = { no: devices.length + 1, id: id };
+      mine.code = deviceCodeOf(mine.no);
+      env.addDevice(mine);
+    }
+    return { ok: true, device: { no: mine.no, code: mine.code }, rev: env.lastRev(), time: env.now() };
+  }
+
+  if (req.op === 'sync') {
+    if (!mine) return refuse('device');
+    var docs = req.docs === undefined ? [] : req.docs;
+    if (!Array.isArray(docs) || docs.length > MAX_PUSH) return refuse('request');
+    if (!isWhole(req.since) || req.since < 0) return refuse('request');
+    for (var d = 0; d < docs.length; d++) {
+      if (!isDocShape(docs[d])) return refuse('request');
+      if (jsonOf(docs[d]).length > JSON_CELLS * CELL_CHARS) return refuse('request');
+    }
+    var limit = isWhole(req.limit) && req.limit > 0 ? Math.min(req.limit, MAX_PULL) : MAX_PULL;
+
+    if (docs.length > 0) {
+      var rev = env.lastRev();
+      var time = new Date(env.now()).toISOString();
+      var rows = [];
+      for (var k = 0; k < docs.length; k++) rows.push(docToRow(rev + k + 1, time, mine.code, docs[k]));
+      env.append(rows);
+    }
+
+    var last = env.lastRev();
+    var got = env.read(req.since, limit);
+    var out = [];
+    for (var g = 0; g < got.length; g++) out.push(rowToDoc(got[g]));
+    var reached = out.length > 0 ? out[out.length - 1].r : req.since;
+    return { ok: true, docs: out, rev: last, more: reached < last, time: env.now() };
+  }
+
+  return refuse('request');
+}
+
+// ---------- 以下只在 Google Apps Script 裡執行 ----------
+
+function sheetEnv_() {
+  var book = SpreadsheetApp.getActiveSpreadsheet();
+  var log = book.getSheetByName(LOG_SHEET);
+  var dev = book.getSheetByName(DEVICE_SHEET);
+  if (!log || !dev) throw new Error('還沒執行 setup');
+  return {
+    key: PropertiesService.getScriptProperties().getProperty('KEY'),
+    now: function () { return Date.now(); },
+    lastRev: function () { return Math.max(0, log.getLastRow() - 1); },
+    append: function (rows) {
+      // 先設成純文字再寫入，免得試算表把像數字或日期的文字自動轉掉。
+      log.getRange(log.getLastRow() + 1, 1, rows.length, LOG_HEAD.length).setNumberFormat('@').setValues(rows);
+    },
+    read: function (since, limit) {
+      var last = log.getLastRow() - 1;
+      if (last <= since) return [];
+      return log.getRange(since + 2, 1, Math.min(limit, last - since), LOG_HEAD.length).getValues();
+    },
+    devices: function () {
+      var count = dev.getLastRow() - 1;
+      if (count < 1) return [];
+      return dev.getRange(2, 1, count, 3).getValues().map(function (r) {
+        return { no: Number(r[0]), code: String(r[1]), id: String(r[2]) };
+      });
+    },
+    addDevice: function (device) {
+      dev.getRange(dev.getLastRow() + 1, 1, 1, DEVICE_HEAD.length).setNumberFormat('@')
+        .setValues([[device.no, device.code, device.id, new Date().toISOString()]]);
+    }
+  };
+}
+
+function answer_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// 裝置同步時呼叫的入口。
+function doPost(e) {
+  var req;
+  try {
+    req = JSON.parse(e && e.postData ? e.postData.contents : '');
+  } catch (err) {
+    return answer_(refuse('request'));
+  }
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return answer_(refuse('busy'));
+  try {
+    return answer_(handleRequest(req, sheetEnv_()));
+  } catch (err) {
+    return answer_(refuse('server'));
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// 用瀏覽器直接開網址時只顯示一句話，不透露任何資料。
+function doGet() {
+  return ContentService.createTextOutput('POS 多台共用的服務運作中。').setMimeType(ContentService.MimeType.TEXT);
+}
+
+function newKey_() {
+  return (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').slice(0, 40);
+}
+
+function prepareSheet_(book, name, head) {
+  var sheet = book.getSheetByName(name) || book.insertSheet(name);
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, head.length).setValues([head]);
+    sheet.setFrozenRows(1);
+  }
+  sheet.getRange(1, 1, sheet.getMaxRows(), head.length).setNumberFormat('@');
+  return sheet;
+}
+
+// 第一次使用時執行一次：建立分頁與鑰匙。重複執行不會動到已有的資料與鑰匙。
+function setup() {
+  var book = SpreadsheetApp.getActiveSpreadsheet();
+  prepareSheet_(book, LOG_SHEET, LOG_HEAD);
+  prepareSheet_(book, DEVICE_SHEET, DEVICE_HEAD);
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('KEY')) props.setProperty('KEY', newKey_());
+  SpreadsheetApp.getUi().alert('設定完成。\n\n接下來：右上角「部署」→「新增部署作業」→ 類型選「網頁應用程式」→ 執行身分選「我」、誰可以存取選「所有人」→ 部署。\n\n部署好之後回到試算表，從選單「POS 共用」→「顯示連結碼」。');
+}
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('POS 共用')
+    .addItem('顯示連結碼', 'showLink')
+    .addItem('重設鑰匙（所有裝置要重新連結）', 'resetKey')
+    .addToUi();
+}
+
+function deploymentIdFrom_(url) {
+  var m = /\/macros\/s\/([A-Za-z0-9_-]+)\/exec/.exec(String(url || ''));
+  return m ? m[1] : '';
+}
+
+// 顯示連結碼。連結碼等於鑰匙，只給自己的裝置用。
+function showLink() {
+  var ui = SpreadsheetApp.getUi();
+  var key = PropertiesService.getScriptProperties().getProperty('KEY');
+  if (!key) {
+    ui.alert('還沒執行 setup。請到「擴充功能 → Apps Script」執行 setup。');
+    return;
+  }
+  var dep = '';
+  try {
+    dep = deploymentIdFrom_(ScriptApp.getService().getUrl());
+  } catch (err) {
+    dep = '';
+  }
+  if (!dep) {
+    var reply = ui.prompt('請貼上網頁應用程式的網址', '部署之後得到的網址，結尾是 /exec。', ui.ButtonSet.OK_CANCEL);
+    if (reply.getSelectedButton() !== ui.Button.OK) return;
+    dep = deploymentIdFrom_(reply.getResponseText());
+    if (!dep) {
+      ui.alert('這不是網頁應用程式的網址（結尾要是 /exec）。');
+      return;
+    }
+  }
+  var code = 'POS1.' + dep + '.' + key;
+  var link = APP_URL + '#link=' + code;
+  var html = '<div style="font-family:sans-serif;font-size:14px;line-height:1.6">'
+    + '<p>這組連結碼等於鑰匙，只給自己的裝置用，不要傳給別人。</p>'
+    + '<p><a href="' + link + '" target="_blank" rel="noopener">在這台電腦開啟 POS 並連結</a></p>'
+    + '<p>其他裝置：先連好這台電腦，再到 POS 的「更多 → 多台共用 → 連結新裝置」，用新裝置的相機掃 QR 碼。</p>'
+    + '<p>或把下面這串貼到新裝置的「更多 → 多台共用」：</p>'
+    + '<textarea readonly style="width:100%;height:90px;font-size:12px" onclick="this.select()">' + code + '</textarea>'
+    + '</div>';
+  ui.showModalDialog(HtmlService.createHtmlOutput(html).setWidth(460).setHeight(360), 'POS 連結碼');
+}
+
+// 懷疑連結碼外流、或有裝置遺失時使用。舊的連結碼立刻失效。
+function resetKey() {
+  var ui = SpreadsheetApp.getUi();
+  var sure = ui.alert('重設鑰匙？', '重設後，所有已連結的裝置都要用新的連結碼重新連結。資料不會不見。', ui.ButtonSet.OK_CANCEL);
+  if (sure !== ui.Button.OK) return;
+  PropertiesService.getScriptProperties().setProperty('KEY', newKey_());
+  ui.alert('已重設。請從選單「顯示連結碼」取得新的連結碼。');
+}
+
+// 讓測試可以直接載入判斷邏輯；在 Apps Script 裡沒有 module，這一行不會執行。
+if (typeof module !== 'undefined') {
+  module.exports = { handleRequest: handleRequest, docToRow: docToRow, rowToDoc: rowToDoc, deviceCodeOf: deviceCodeOf, isDocShape: isDocShape };
+}
