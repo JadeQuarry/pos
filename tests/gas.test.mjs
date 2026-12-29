@@ -16,10 +16,12 @@ function ready() {
 
 const ask = (g, body) => g.post(Object.assign({ v: 1, key: g.props.KEY }, body)).json;
 
-test('setup：建立 log 與 devices 兩個分頁（有標題列、凍結、加上誤改提醒）並產生鑰匙', () => {
+test('setup：替兩套 App 各建立資料與裝置兩個分頁（有標題列、凍結、加上誤改提醒）並產生鑰匙', () => {
   const g = loadScript();
   g.api.setup();
-  assert.deepEqual(Object.keys(g.sheets).sort(), ['devices', 'log']);
+  assert.deepEqual(Object.keys(g.sheets).sort(), ['devices', 'log', 'stock-devices', 'stock-log']);
+  assert.deepEqual(g.sheets['stock-log'].cells[0], g.sheets.log.cells[0]);
+  assert.equal(g.sheets['stock-log'].protections.length, 1);
   assert.deepEqual(g.sheets.log.cells[0], ['rev', '時間', '裝置', '種類', '編號', '修改時間', '刪除', '摘要', '內容1', '內容2', '內容3', '內容4', '內容5']);
   assert.deepEqual(g.sheets.devices.cells[0], ['編號', '代號', '裝置識別碼', '登記時間']);
   assert.equal(g.sheets.log.frozen, 1);
@@ -121,6 +123,28 @@ test('別的請求正在處理（拿不到鎖）：回 busy，不動資料', () 
   assert.equal(g.sheets.log.cells.length, 1);
 });
 
+test('同一支小程式、同一把鑰匙服務兩套 App：寄賣進銷存的資料寫在自己的分頁，裝置編號也各自算', () => {
+  const g = ready();
+  ask(g, { op: 'hello', device: { id: DEV } });
+  ask(g, { op: 'sync', device: { id: DEV }, docs: [product(1)], since: 0 });
+  const hello = ask(g, { app: 'stock', op: 'hello', device: { id: DEV2 } });
+  assert.deepEqual(hello.device, { no: 1, code: 'A' });
+  assert.equal(hello.rev, 0);
+  const item = { k: 'item', i: 'i1', a: 5, s: '品項一', v: { id: 'i1', name: '品項一', price: 100 } };
+  const pushed = ask(g, { app: 'stock', op: 'sync', device: { id: DEV2 }, docs: [item], since: 0 });
+  assert.equal(pushed.ok, true);
+  assert.deepEqual(pushed.docs.map((d) => [d.r, d.k, d.i]), [[1, 'item', 'i1']]);
+  assert.equal(g.sheets['stock-log'].cells.length, 2);
+  assert.equal(g.sheets['stock-devices'].cells.length, 2);
+  assert.equal(g.sheets.log.cells.length, 2, 'POS 的分頁不受影響');
+  assert.equal(g.sheets.devices.cells.length, 2);
+  // POS 的資料不能傳到寄賣進銷存那邊，反過來也不行；沒登記過的 App 一律拒絕
+  assert.deepEqual(ask(g, { app: 'stock', op: 'sync', device: { id: DEV2 }, docs: [product(2)], since: 0 }), { ok: false, error: 'request' });
+  assert.deepEqual(ask(g, { op: 'sync', device: { id: DEV }, docs: [item], since: 0 }), { ok: false, error: 'request' });
+  assert.deepEqual(ask(g, { app: 'other', op: 'hello', device: { id: DEV } }), { ok: false, error: 'request' });
+  assert.deepEqual(ask(g, { app: 'pos', op: 'hello', device: { id: DEV } }).device, { no: 1, code: 'A' });
+});
+
 test('doGet：用瀏覽器直接開網址只看到一句話，沒有任何資料或鑰匙', () => {
   const g = ready();
   const out = g.api.doGet();
@@ -153,6 +177,10 @@ test('顯示連結碼：第一次要貼上部署網址（會記住），之後�
   const code = 'POS1.AKfycbTESTtestTESTtestTESTtest_-1234567890.' + g.props.KEY;
   assert.ok(g.ui.dialogs[0].html.indexOf(code) >= 0);
   assert.ok(g.ui.dialogs[0].html.indexOf('https://jadequarry.github.io/pos/#link=' + code) >= 0);
+  // 同一個視窗裡也有寄賣進銷存的連結碼（開頭不同，App 才不會連錯）
+  const stockCode = 'STK1.AKfycbTESTtestTESTtestTESTtest_-1234567890.' + g.props.KEY;
+  assert.ok(g.ui.dialogs[0].html.indexOf(stockCode) >= 0);
+  assert.ok(g.ui.dialogs[0].html.indexOf('https://jadequarry.github.io/stock/#link=' + stockCode) >= 0);
   g.api.showLink();
   assert.equal(g.ui.prompts.length, 2, '已經記住部署網址，不再問');
   assert.equal(g.ui.dialogs.length, 2);

@@ -1,9 +1,10 @@
 /**
  * @OnlyCurrentDoc
  *
- * POS 多台共用：綁在試算表上的小程式。
+ * 多台共用：綁在試算表上的小程式。同一支小程式服務兩套 App——POS 收銀與寄賣進銷存，
+ * 各用自己的分頁（POS：log、devices；寄賣進銷存：stock-log、stock-devices），資料不會混在一起。
  *
- * 它只做三件事：核對鑰匙、把裝置傳來的資料加在「log」分頁的最後、
+ * 它只做三件事：核對鑰匙、把裝置傳來的資料加在資料分頁的最後、
  * 把某個流水號之後的列傳回去。它不判斷哪一份資料比較新，也不修改或刪除舊的列；
  * 誰比較新由各台裝置用同一條規則自己判斷，所以雲端不會把資料蓋掉。
  *
@@ -11,16 +12,23 @@
  * 設定步驟見專案的 docs/Google設定步驟.md。
  */
 
-var APP_URL = 'https://jadequarry.github.io/pos/';
-var LOG_SHEET = 'log';
-var DEVICE_SHEET = 'devices';
+// 每一套 App：連結碼的開頭、網址、用哪兩個分頁、收哪幾種資料。請求裡沒寫是哪一套就當成 POS。
+var APPS = {
+  pos: {
+    name: 'POS 收銀', prefix: 'POS1', url: 'https://jadequarry.github.io/pos/',
+    log: 'log', devices: 'devices', kinds: ['product', 'stock', 'sale', 'promo', 'setting']
+  },
+  stock: {
+    name: '寄賣進銷存', prefix: 'STK1', url: 'https://jadequarry.github.io/stock/',
+    log: 'stock-log', devices: 'stock-devices', kinds: ['item', 'vendor', 'record', 'setting']
+  }
+};
 var LOG_HEAD = ['rev', '時間', '裝置', '種類', '編號', '修改時間', '刪除', '摘要', '內容1', '內容2', '內容3', '內容4', '內容5'];
 var DEVICE_HEAD = ['編號', '代號', '裝置識別碼', '登記時間'];
 var JSON_CELLS = 5;        // 內容最多分成幾格
 var CELL_CHARS = 45000;    // 一格最多放幾個字（試算表一格的上限是 50000）
 var MAX_PUSH = 100;        // 一次最多收幾份
 var MAX_PULL = 500;        // 一次最多回傳幾列
-var KINDS = ['product', 'stock', 'sale', 'promo', 'setting'];
 
 // ---------- 判斷邏輯（不依賴 Google 的服務，測試時跑的是同一份）----------
 
@@ -42,9 +50,10 @@ function isWhole(v) {
 }
 
 // 一份資料的形狀：{ k 種類, i 編號, a 修改時間, d: 1 表示已刪除, v 內容, s 摘要 }
-function isDocShape(doc) {
+// kinds：這套 App 收哪幾種資料；沒給就用 POS 的。
+function isDocShape(doc, kinds) {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return false;
-  if (KINDS.indexOf(doc.k) < 0) return false;
+  if ((kinds || APPS.pos.kinds).indexOf(doc.k) < 0) return false;
   if (typeof doc.i !== 'string' || doc.i === '') return false;
   if (!isWhole(doc.a) || doc.a < 1) return false;
   if (doc.d !== undefined && doc.d !== 1) return false;
@@ -107,8 +116,8 @@ function refuse(error) {
   return { ok: false, error: error };
 }
 
-// 處理一次請求。env 把試算表包起來：
-// { key, now(), lastRev(), append(rows), read(since, limit), devices(), addDevice(device) }
+// 處理一次請求。env 把某一套 App 的兩個分頁包起來：
+// { key, kinds, now(), lastRev(), append(rows), read(since, limit), devices(), addDevice(device) }
 function handleRequest(req, env) {
   if (!req || typeof req !== 'object' || req.v !== 1) return refuse('request');
   if (typeof req.key !== 'string' || !env.key || req.key !== env.key) return refuse('key');
@@ -136,7 +145,7 @@ function handleRequest(req, env) {
     if (!Array.isArray(docs) || docs.length > MAX_PUSH) return refuse('request');
     if (!isWhole(req.since) || req.since < 0) return refuse('request');
     for (var d = 0; d < docs.length; d++) {
-      if (!isDocShape(docs[d])) return refuse('request');
+      if (!isDocShape(docs[d], env.kinds)) return refuse('request');
       if (!splitJson(jsonOf(docs[d]))) return refuse('request');   // 內容太長，五格放不下
     }
     var limit = isWhole(req.limit) && req.limit > 0 ? Math.min(req.limit, MAX_PULL) : MAX_PULL;
@@ -178,13 +187,14 @@ function ensureRows_(sheet, lastRowNeeded) {
   if (lastRowNeeded > max) sheet.insertRowsAfter(max, Math.max(lastRowNeeded - max, 1000));
 }
 
-function sheetEnv_() {
+function sheetEnv_(app) {
   var book = SpreadsheetApp.getActiveSpreadsheet();
-  var log = book.getSheetByName(LOG_SHEET);
-  var dev = book.getSheetByName(DEVICE_SHEET);
+  var log = book.getSheetByName(app.log);
+  var dev = book.getSheetByName(app.devices);
   if (!log || !dev) throw new Error('還沒執行 setup');
   return {
     key: PropertiesService.getScriptProperties().getProperty('KEY'),
+    kinds: app.kinds,
     now: function () { return Date.now(); },
     lastRev: function () { return Math.max(0, log.getLastRow() - 1); },
     append: function (rows) {
@@ -226,10 +236,14 @@ function doPost(e) {
   } catch (err) {
     return answer_(refuse('request'));
   }
+  if (!req || typeof req !== 'object') return answer_(refuse('request'));
+  // 是哪一套 App 送來的。沒寫就是 POS；不認得的一律拒絕。
+  var name = req.app === undefined ? 'pos' : req.app;
+  if (typeof name !== 'string' || !Object.prototype.hasOwnProperty.call(APPS, name)) return answer_(refuse('request'));
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) return answer_(refuse('busy'));
   try {
-    return answer_(handleRequest(req, sheetEnv_()));
+    return answer_(handleRequest(req, sheetEnv_(APPS[name])));
   } catch (err) {
     return answer_(refuse('server'));
   } finally {
@@ -263,8 +277,10 @@ function prepareSheet_(book, name, head) {
 // 第一次使用時執行一次：建立分頁與鑰匙。重複執行不會動到已有的資料與鑰匙。
 function setup() {
   var book = SpreadsheetApp.getActiveSpreadsheet();
-  prepareSheet_(book, LOG_SHEET, LOG_HEAD);
-  prepareSheet_(book, DEVICE_SHEET, DEVICE_HEAD);
+  Object.keys(APPS).forEach(function (name) {
+    prepareSheet_(book, APPS[name].log, LOG_HEAD);
+    prepareSheet_(book, APPS[name].devices, DEVICE_HEAD);
+  });
   var props = PropertiesService.getScriptProperties();
   if (!props.getProperty('KEY')) props.setProperty('KEY', newKey_());
   // 結果寫在執行紀錄裡，並在試算表右下角顯示幾秒。不用會跳出來等人按的視窗：
@@ -301,16 +317,20 @@ function showLink() {
   // 部署網址第一次要自己貼上（小程式沒辦法可靠地知道自己被部署在哪個網址），之後會記住。
   var dep = PropertiesService.getScriptProperties().getProperty('DEP') || askUrl_();
   if (!dep) return;
-  var code = 'POS1.' + dep + '.' + key;
-  var link = APP_URL + '#link=' + code;
+  // 每一套 App 各有自己的連結碼（開頭不同），鑰匙是同一把。內容只有英數與 . _ -，可以直接放進網頁。
   var html = '<div style="font-family:sans-serif;font-size:14px;line-height:1.6">'
-    + '<p>這組連結碼等於鑰匙，只給自己的裝置用，不要傳給別人。</p>'
-    + '<p><a href="' + link + '" target="_blank" rel="noopener">在這台電腦開啟 POS 並連結</a></p>'
-    + '<p>其他裝置：先連好這台電腦，再到 POS 的「更多 → 多台共用 → 連結新裝置」，用新裝置的相機掃 QR 碼。</p>'
-    + '<p>或把下面這串貼到新裝置的「更多 → 多台共用」：</p>'
-    + '<textarea readonly style="width:100%;height:90px;font-size:12px" onclick="this.select()">' + code + '</textarea>'
+    + '<p>連結碼等於鑰匙，只給自己的裝置用，不要傳給別人。</p>';
+  Object.keys(APPS).forEach(function (name) {
+    var app = APPS[name];
+    var code = app.prefix + '.' + dep + '.' + key;
+    html += '<h3 style="margin:14px 0 4px;font-size:15px">' + app.name + '</h3>'
+      + '<p style="margin:0 0 4px"><a href="' + app.url + '#link=' + code + '" target="_blank" rel="noopener">在這台電腦開啟並連結</a></p>'
+      + '<textarea readonly style="width:100%;height:64px;font-size:12px" onclick="this.select()">' + code + '</textarea>';
+  });
+  html += '<p>其他裝置：先連好這台電腦，再到 App 的「更多 → 多台共用 → 連結新裝置」，用新裝置的相機掃 QR 碼；'
+    + '或把上面的連結碼貼到新裝置的「更多 → 多台共用」。</p>'
     + '</div>';
-  ui.showModalDialog(HtmlService.createHtmlOutput(html).setWidth(460).setHeight(360), 'POS 連結碼');
+  ui.showModalDialog(HtmlService.createHtmlOutput(html).setWidth(480).setHeight(470), '連結碼');
 }
 
 // 問部署網址並記下來。回傳部署編號；取消或貼錯回傳空字串。
@@ -343,5 +363,5 @@ function resetKey() {
 
 // 讓測試可以直接載入判斷邏輯；在 Apps Script 裡沒有 module，這一行不會執行。
 if (typeof module !== 'undefined') {
-  module.exports = { handleRequest: handleRequest, docToRow: docToRow, rowToDoc: rowToDoc, deviceCodeOf: deviceCodeOf, isDocShape: isDocShape };
+  module.exports = { APPS: APPS, handleRequest: handleRequest, docToRow: docToRow, rowToDoc: rowToDoc, deviceCodeOf: deviceCodeOf, isDocShape: isDocShape };
 }

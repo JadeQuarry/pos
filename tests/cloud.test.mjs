@@ -252,6 +252,35 @@ test('試算表裡有一列被手動改壞（內容不是完整的 JSON）：那
   assert.equal(isDoc(out.docs[1]), false, '裝置會略過這一列');
 });
 
+// ---------- 一支小程式服務兩套 App ----------
+
+test('小程式認得兩套 App：POS 與寄賣進銷存，各有自己的連結碼開頭、網址、分頁與資料種類', () => {
+  assert.deepEqual(Object.keys(gs.APPS).sort(), ['pos', 'stock']);
+  assert.equal(gs.APPS.pos.prefix, 'POS1');
+  assert.equal(gs.APPS.pos.url, 'https://jadequarry.github.io/pos/');
+  assert.deepEqual([gs.APPS.pos.log, gs.APPS.pos.devices], ['log', 'devices']);
+  assert.deepEqual(gs.APPS.pos.kinds, ['product', 'stock', 'sale', 'promo', 'setting']);
+  assert.equal(gs.APPS.stock.prefix, 'STK1');
+  assert.equal(gs.APPS.stock.url, 'https://jadequarry.github.io/stock/');
+  assert.deepEqual([gs.APPS.stock.log, gs.APPS.stock.devices], ['stock-log', 'stock-devices']);
+  assert.deepEqual(gs.APPS.stock.kinds, ['item', 'vendor', 'record', 'setting']);
+});
+
+test('資料種類照 App 檢查：寄賣進銷存收 item／vendor／record，不收 POS 的 product；POS 反過來', () => {
+  const item = { k: 'item', i: 'i1', a: 5, v: { id: 'i1', name: '品項' } };
+  const record = { k: 'record', i: 'r1', a: 6, v: { id: 'r1', type: 'in' } };
+  const stock = createCloud({ key: KEY, now: () => 1000, app: 'stock' });
+  hello(stock, A);
+  assert.equal(sync(stock, A, [item, record]).ok, true);
+  assert.deepEqual(sync(stock, A, [productDoc(TOTE)]), { ok: false, error: 'request' });
+  assert.equal(stock.rows.length, 2);
+  const pos = cloud();
+  hello(pos, A);
+  assert.deepEqual(sync(pos, A, [item]), { ok: false, error: 'request' });
+  assert.equal(gs.isDocShape(item), false, '沒指定種類清單時用 POS 的');
+  assert.equal(gs.isDocShape(item, gs.APPS.stock.kinds), true);
+});
+
 // ---------- 和裝置端的規則一致 ----------
 
 test('小程式的裝置代號算法和裝置端相同', () => {

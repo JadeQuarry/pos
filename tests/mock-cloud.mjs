@@ -14,7 +14,7 @@ function copy(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
-// options：{ key, now }。now 是回傳目前時間（毫秒）的函式，測試可以自己控制。
+// options：{ key, now, app }。now 是回傳目前時間（毫秒）的函式，測試可以自己控制；app 是 'pos'（預設）或 'stock'。
 export function createCloud(options) {
   const opts = options || {};
   const state = {
@@ -27,6 +27,7 @@ export function createCloud(options) {
   const now = opts.now || function () { return Date.now(); };
 
   const env = {
+    kinds: gs.APPS[opts.app || 'pos'].kinds,
     now: now,
     lastRev: function () { return state.rows.length; },
     append: function (rows) {
