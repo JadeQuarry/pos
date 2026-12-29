@@ -3,7 +3,7 @@
 
 import { cleanLoc } from './core.js';
 
-// App 從背景回到前景時，超過這麼久的位置就不再相信（裝置可能已經移動）。
+// App 從背景回到前景、或定位一直失敗時，超過這麼久的位置就不再相信（裝置可能已經移動）。
 export const STALE_MS = 120000;
 
 const PERMISSION_DENIED = 1;
@@ -50,6 +50,8 @@ export function createLocator(geo, options) {
       return;
     }
     // 暫時取不到（室內、訊號弱、逾時）：繼續等；已經有位置就先留著用。
+    // 但留了超過兩分鐘還是取不到新的，裝置可能已經移動，就不再把它當成當下的位置。
+    if (last && now() - lastAt > STALE_MS) last = null;
     if (!last) set('searching');
   }
 

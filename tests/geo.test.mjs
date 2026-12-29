@@ -124,6 +124,33 @@ test('暫時收不到訊號：還沒定到位就繼續找；已經定到位就�
   assert.deepEqual(locator.current(), { lat: 24.1, lng: 120.6, acc: 8 });
 });
 
+test('一直收不到新位置，而原本的位置已經超過兩分鐘：不再使用舊位置，回到定位中；收到新位置就恢復', () => {
+  const { geo, clock, locator } = setup();
+  locator.start();
+  geo.send(24.1, 120.6, 8);
+  let changes = 0;
+  locator.onChange(() => { changes += 1; });
+
+  // 剛好兩分鐘：還可以用
+  clock.now += STALE_MS;
+  geo.fail(3);
+  assert.equal(locator.status(), 'ok');
+  assert.deepEqual(locator.current(), { lat: 24.1, lng: 120.6, acc: 8 });
+  assert.equal(changes, 0);
+
+  // 超過兩分鐘還是收不到：裝置可能已經移動，舊位置不能再當成「當下的位置」
+  clock.now += 1;
+  geo.fail(2);
+  assert.equal(locator.current(), null);
+  assert.equal(locator.status(), 'searching');
+  assert.equal(changes, 1);
+  assert.equal(geo.count(), 1, '追蹤要繼續，不能停');
+
+  geo.send(24.2, 120.7, 20);
+  assert.equal(locator.status(), 'ok');
+  assert.deepEqual(locator.current(), { lat: 24.2, lng: 120.7, acc: 20 });
+});
+
 test('stop：停止追蹤，狀態回到關閉，位置清掉', () => {
   const { geo, locator } = setup();
   locator.start();
