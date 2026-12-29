@@ -181,7 +181,7 @@ test('輸入找不到的關鍵字：提示找不到，不開新增表單', async
   assert.equal(await page.locator('#dlgProduct').isVisible(), false);
 });
 
-test('沒有條碼的商品可從「選商品」點選加入，點兩次數量為 2', async () => {
+test('沒有條碼的商品可從「選商品」點選加入', async () => {
   const page = await h.open(PHONE, ALL);
   await page.locator('#btnPick').click();
   await waitVisible(page, '#dlgPicker');
@@ -189,11 +189,139 @@ test('沒有條碼的商品可從「選商品」點選加入，點兩次數量�
   await page.locator('#pickerCats [data-cat="餐桌"]').click();
   await waitCount(page, '#pickerList .tile', 1);
   await page.locator('#pickerList .tile').click();
-  await page.locator('#pickerList .tile').click();
   await page.locator('#btnPickerDone').click();
   await waitHidden(page, '#dlgPicker');
+  await waitText(page, '#cartLines .line .line-name', '木質杯墊');
+  await waitText(page, '#cartLines .line .line-qty', '1');
+  await waitText(page, '#cartTotal', '$150');
+});
+
+// ---------- 選商品：已選的標示與再點一次取消 ----------
+
+const pickedCount = (page, name) => page.locator('#pickerList .tile', { hasText: name }).locator('.tile-count');
+
+test('「選商品」：點一下加入並標成已選，右上角是數量；再點一次就取消', async () => {
+  const page = await h.open(PHONE, ALL);
+  await page.locator('#btnPick').click();
+  await waitVisible(page, '#dlgPicker');
+  const tile = page.locator('#pickerList .tile', { hasText: '木質杯墊' });
+  assert.equal(await tile.getAttribute('aria-pressed'), 'false');
+  assert.equal(await pickedCount(page, '木質杯墊').isVisible(), false);
+
+  await tile.click();
+  await waitCount(page, '#pickerList .tile.picked', 1);
+  assert.equal(await tile.getAttribute('aria-pressed'), 'true');
+  assert.equal(await pickedCount(page, '木質杯墊').isVisible(), true);
+  assert.equal(await pickedCount(page, '木質杯墊').textContent(), '1');
+  assert.match(await tile.getAttribute('aria-label'), /木質杯墊.*已選 1 件.*再點一次取消/);
+  await waitText(page, '#cartQty', '1 件');
+  // 已選的商品牌是價格貼紙的黃色
+  assert.equal(await tile.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(255, 210, 63)');
+
+  await tile.click();
+  await waitCount(page, '#pickerList .tile.picked', 0);
+  assert.equal(await tile.getAttribute('aria-pressed'), 'false');
+  assert.equal(await tile.getAttribute('aria-label'), null);
+  assert.equal(await pickedCount(page, '木質杯墊').isVisible(), false);
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('#toasts .toast')).some(t => t.textContent === '已取消「木質杯墊」'));
+  await page.locator('#btnPickerDone').click();
+  await waitHidden(page, '#dlgPicker');
+  await waitCount(page, '#cartLines .line', 0);
+  await waitText(page, '#cartTotal', '$0');
+  assert.equal(await page.locator('#btnPay').isDisabled(), true);
+  noErrors(page);
+});
+
+test('已選的數量跟著清單變；數量是 3 的時候再點一次，整項取消', async () => {
+  const page = await h.open(TABLET, ALL);
+  await page.locator('#pickerList .tile', { hasText: '帆布提袋' }).click();
+  await waitText(page, '#cartLines .line .line-qty', '1');
+  await page.locator('.line-plus').click();
+  await page.locator('.line-plus').click();
+  await waitText(page, '#cartLines .line .line-qty', '3');
+  assert.equal(await pickedCount(page, '帆布提袋').textContent(), '3');
+  await page.locator('.line-minus').click();
+  assert.equal(await pickedCount(page, '帆布提袋').textContent(), '2');
+  await page.locator('.line-plus').click();
+  await page.locator('#pickerList .tile', { hasText: '帆布提袋' }).click();
+  await waitCount(page, '#cartLines .line', 0);
+  await waitCount(page, '#pickerList .tile.picked', 0);
+  await waitText(page, '#cartTotal', '$0');
+  // 平板上清單就在旁邊看得到，取消不用另外跳提示
+  assert.deepEqual((await toastTexts(page)).filter(t => t.indexOf('已取消') >= 0), []);
+  noErrors(page);
+});
+
+test('掃描槍刷到的商品在「選商品」也標成已選；再刷一次是加 1，不是取消', async () => {
+  const page = await h.open(PHONE, ALL);
+  await scan(page, TOTE.barcode);
+  await scan(page, TOTE.barcode);
   await waitText(page, '#cartLines .line .line-qty', '2');
-  await waitText(page, '#cartTotal', '$300');
+  await page.locator('#btnPick').click();
+  await waitVisible(page, '#dlgPicker');
+  await waitCount(page, '#pickerList .tile.picked', 1);
+  assert.equal(await pickedCount(page, '帆布提袋').textContent(), '2');
+  assert.equal(await page.locator('#pickerList .tile', { hasText: '束口收納袋' }).getAttribute('aria-pressed'), 'false');
+});
+
+test('從清單移除、清空清單、結完帳之後，已選的標示都會消失', async () => {
+  const page = await h.open(TABLET, ALL);
+  await page.locator('#pickerList .tile', { hasText: '帆布提袋' }).click();
+  await page.locator('#pickerList .tile', { hasText: '木質杯墊' }).click();
+  await waitCount(page, '#pickerList .tile.picked', 2);
+  await page.locator('#cartLines .line', { hasText: '帆布提袋' }).locator('.line-remove').click();
+  await waitCount(page, '#pickerList .tile.picked', 1);
+  await page.locator('#btnClear').click();
+  await page.locator('#btnConfirmOk').click();
+  await waitCount(page, '#pickerList .tile.picked', 0);
+
+  await page.locator('#pickerList .tile', { hasText: '束口收納袋' }).click();
+  await waitCount(page, '#pickerList .tile.picked', 1);
+  await page.locator('#btnPay').click();
+  await waitVisible(page, '#dlgPay');
+  await page.locator('#payQuick [data-quick="exact"]').click();
+  await page.locator('#btnPayDone').click();
+  await waitVisible(page, '#payDone');
+  await page.locator('#btnPayNext').click();
+  await waitHidden(page, '#dlgPay');
+  await waitCount(page, '#pickerList .tile.picked', 0);
+  assert.equal((await dbSales(page)).length, 1);
+  noErrors(page);
+});
+
+test('搜尋、切換分類、重新整理頁面之後，已選的標示還在', async () => {
+  const page = await h.open(PHONE, ALL);
+  await page.locator('#btnPick').click();
+  await waitVisible(page, '#dlgPicker');
+  await page.locator('#pickerList .tile', { hasText: '木質杯墊' }).click();
+  await waitCount(page, '#pickerList .tile.picked', 1);
+  await page.locator('#pickerSearch').fill('袋');
+  await waitCount(page, '#pickerList .tile', 2);
+  await waitCount(page, '#pickerList .tile.picked', 0);
+  await page.locator('#pickerSearch').fill('');
+  await waitCount(page, '#pickerList .tile', 3);
+  await waitCount(page, '#pickerList .tile.picked', 1);
+  await page.locator('#pickerCats [data-cat="餐桌"]').click();
+  await waitCount(page, '#pickerList .tile.picked', 1);
+  assert.equal(await pickedCount(page, '木質杯墊').textContent(), '1');
+
+  await page.reload();
+  await page.waitForFunction(() => document.documentElement.getAttribute('data-ready') === '1');
+  await page.locator('#btnPick').click();
+  await waitVisible(page, '#dlgPicker');
+  await waitCount(page, '#pickerList .tile.picked', 1);
+  assert.equal(await pickedCount(page, '木質杯墊').textContent(), '1');
+});
+
+test('庫存不夠的商品點選時照樣提醒，取消後再選也一樣', async () => {
+  const page = await h.open(TABLET, [Object.assign({}, TOTE, { stock: 0 }), POUCH]);
+  const tile = page.locator('#pickerList .tile', { hasText: '帆布提袋' });
+  await tile.click();
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('#toasts .toast')).some(t => t.textContent.indexOf('已經沒有庫存') >= 0));
+  await waitCount(page, '#pickerList .tile.picked', 1);
+  await tile.click();
+  await waitCount(page, '#pickerList .tile.picked', 0);
+  await waitCount(page, '#cartLines .line', 0);
 });
 
 test('手機的「選商品」視窗蓋住了清單，所以每加入一項都提示一下', async () => {

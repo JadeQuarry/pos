@@ -489,6 +489,25 @@ html:not([data-ready]) #app { visibility: hidden; }
   clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
 }
 .tile:active { background: var(--paper-shade); }
+/* 已選的商品牌：變成價格貼紙的黃色，右上角標出清單裡的數量；再點一次就取消。 */
+.tile { position: relative; }
+.tile.picked { background: var(--sticker); }
+.tile.picked:active { background: var(--sticker-press); }
+.tile.picked .tile-name { padding-right: 32px; }
+.tile.picked .tile-stock, .tile.picked .tile-stock.out { color: var(--ink); }
+.tile-count {
+  position: absolute;
+  top: 8px; right: 13px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 13px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 19px;
+  line-height: 26px;
+  text-align: center;
+}
 .tile-name {
   padding-right: 8px;
   font-weight: 500;
