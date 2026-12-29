@@ -502,6 +502,23 @@ test('雲端說還有資料卻一筆都沒給：當成雲端出錯，等一下�
   assert.deepEqual(a.timers.map((t) => t.ms), [5000]);
 });
 
+test('雲端有一列壞掉（被手動改過）：略過那一列，其他資料照常同步，不會卡住', async () => {
+  const w = world();
+  const { a, b } = await linkedPair(w);
+  await a.sale([[TOTE, 1]], T + 1000);
+  await a.store.setMeta('shopName', '小店', T + 1100);
+  await a.sale([[TOTE, 2]], T + 1200);
+  await a.sync.syncNow();
+  const saleRows = w.cloud.rows.map((row, n) => (row[3] === 'sale' ? n : -1)).filter((n) => n >= 0);
+  w.cloud.rows[saleRows[0]][8] = '{"壞掉';
+  await b.sync.syncNow();
+  assert.equal(b.sync.status().state, 'idle');
+  assert.equal((await b.store.getAllSales()).length, 1);
+  assert.equal(await b.store.getMeta('shopName', ''), '小店');
+  assert.equal(await b.stock('a'), 18);
+  assert.equal(await b.store.getCursor(), w.cloud.rows.length);
+});
+
 test('onRemote：套用了別台的資料才通知，並說明哪些要重讀；只有自己的資料時不通知', async () => {
   const w = world();
   const { a, b } = await linkedPair(w);

@@ -74,7 +74,7 @@ export function loadScript(options) {
   const opts = options || {};
   const sheets = {};
   const props = {};
-  const ui = { alerts: [], prompts: [], dialogs: [], menus: [], answers: (opts.answers || []).slice() };
+  const ui = { alerts: [], prompts: [], dialogs: [], menus: [], toasts: [], logs: [], answers: (opts.answers || []).slice() };
   const lock = { busy: false, held: 0 };
 
   const Button = { OK: 'OK', CANCEL: 'CANCEL' };
@@ -104,7 +104,8 @@ export function loadScript(options) {
 
   const book = {
     getSheetByName: (name) => sheets[name] || null,
-    insertSheet: (name) => { sheets[name] = fakeSheet(name); return sheets[name]; }
+    insertSheet: (name) => { sheets[name] = fakeSheet(name); return sheets[name]; },
+    toast: (message, title) => { ui.toasts.push(String(title || '') + '｜' + String(message)); }
   };
 
   const globals = {
@@ -116,7 +117,8 @@ export function loadScript(options) {
       createTextOutput: (text) => { const out = { text: text, mime: '', setMimeType(m) { out.mime = m; return out; } }; return out; }
     },
     HtmlService: { createHtmlOutput: (html) => { const out = { html: html, setWidth() { return out; }, setHeight() { return out; } }; return out; } },
-    Utilities: { getUuid: () => randomUUID() }
+    Utilities: { getUuid: () => randomUUID() },
+    console: { log: (message) => { ui.logs.push(String(message)); } }
   };
 
   const names = Object.keys(globals);

@@ -335,9 +335,22 @@ test('選「用雲端的取代這台」：先下載一份備份檔，連結後�
   await waitVisible(b, '#dlgSyncLink');
   await waitCount(b, '#syncMode [data-mode]', 2);
   await b.locator('#syncMode [data-mode="replace"]').click();
+  // 會刪掉這台的資料，所以再確認一次；按取消就什麼都不做
+  await b.locator('#btnSyncLinkGo').click();
+  await waitVisible(b, '#dlgConfirm');
+  await waitText(b, '#confirmTitle', '用雲端的資料取代這台？');
+  assert.match(await textOf(b, '#confirmMessage'), /商品 1 項、交易 1 筆.*會刪除.*先下載一份備份檔/);
+  await b.locator('#btnConfirmCancel').click();
+  await waitHidden(b, '#dlgConfirm');
+  assert.equal(await b.locator('#dlgSyncLink').isVisible(), true);
+  assert.deepEqual((await dbProducts(b)).map(p => p.id), ['c']);
+  assert.equal(await b.locator('#syncChip').isVisible(), false);
+
+  await b.locator('#btnSyncLinkGo').click();
+  await waitVisible(b, '#dlgConfirm');
   const [file] = await Promise.all([
     b.waitForEvent('download'),
-    b.locator('#btnSyncLinkGo').click()
+    b.locator('#btnConfirmOk').click()
   ]);
   assert.match(file.suggestedFilename(), /^POS備份_\d{8}-\d{4}\.json$/);
   const backup = JSON.parse((await readFile(await file.path())).toString('utf8'));

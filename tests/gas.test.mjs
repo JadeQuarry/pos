@@ -27,8 +27,12 @@ test('setup：建立 log 與 devices 兩個分頁（有標題列、凍結、加�
   assert.equal(g.sheets.log.protections.length, 1);
   assert.equal(g.sheets.log.protections[0].warningOnly, true);
   assert.equal(g.sheets.devices.protections.length, 1);
-  assert.equal(g.ui.alerts.length, 1);
-  assert.match(g.ui.alerts[0], /設定完成/);
+  // 不用會卡住執行的提示視窗（從編輯器執行時，視窗是開在試算表那個分頁，沒去按就一直等）
+  assert.equal(g.ui.alerts.length, 0);
+  assert.equal(g.ui.toasts.length, 1);
+  assert.match(g.ui.toasts[0], /設定完成/);
+  assert.equal(g.ui.logs.length, 1);
+  assert.match(g.ui.logs[0], /設定完成[\s\S]*部署[\s\S]*顯示連結碼/);
 });
 
 test('setup 重複執行：不動已有的資料、鑰匙，也不重複加提醒', () => {

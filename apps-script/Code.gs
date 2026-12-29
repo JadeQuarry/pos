@@ -57,12 +57,36 @@ function jsonOf(doc) {
   return doc.d === 1 ? '' : JSON.stringify(doc.v);
 }
 
-// 一份資料 → 試算表的一列。
+// 試算表可能把這些字開頭的儲存格當成公式或特殊寫法。
+var RISKY_FIRST = "=+-@'";
+
+// 把內容切成幾格，每格最多 CELL_CHARS 個字。第一格一定是 { 開頭；後面幾格的第一個字如果是危險的字，
+// 就把切點往前挪，讓它留在上一格的結尾。讀回來時照順序接起來就是原本的內容。放不下回 null。
+function splitJson(json) {
+  var cells = [];
+  var at = 0;
+  while (at < json.length && cells.length < JSON_CELLS) {
+    var end = Math.min(at + CELL_CHARS, json.length);
+    while (end < json.length && end > at + 1 && RISKY_FIRST.indexOf(json.charAt(end)) >= 0) end -= 1;
+    cells.push(json.substring(at, end));
+    at = end;
+  }
+  if (at < json.length) return null;
+  while (cells.length < JSON_CELLS) cells.push('');
+  return cells;
+}
+
+// 摘要是給人看的：開頭是危險的字就補一個空白。
+function safeSummary(text) {
+  return text !== '' && RISKY_FIRST.indexOf(text.charAt(0)) >= 0 ? ' ' + text : text;
+}
+
+// 一份資料 → 試算表的一列。內容放不下回 null。
 function docToRow(rev, time, code, doc) {
-  var json = jsonOf(doc);
-  var row = [rev, time, code, doc.k, doc.i, doc.a, doc.d === 1 ? 1 : '', doc.s === undefined ? '' : doc.s];
-  for (var n = 0; n < JSON_CELLS; n++) row.push(json.substr(n * CELL_CHARS, CELL_CHARS));
-  return row;
+  var cells = splitJson(jsonOf(doc));
+  if (!cells) return null;
+  var row = [rev, time, code, doc.k, doc.i, doc.a, doc.d === 1 ? 1 : '', safeSummary(doc.s === undefined ? '' : doc.s)];
+  return row.concat(cells);
 }
 
 // 試算表的一列 → 一份資料（多了 r 流水號與 dev 裝置代號）。儲存格是純文字，所以數字要轉回來。
@@ -113,7 +137,7 @@ function handleRequest(req, env) {
     if (!isWhole(req.since) || req.since < 0) return refuse('request');
     for (var d = 0; d < docs.length; d++) {
       if (!isDocShape(docs[d])) return refuse('request');
-      if (jsonOf(docs[d]).length > JSON_CELLS * CELL_CHARS) return refuse('request');
+      if (!splitJson(jsonOf(docs[d]))) return refuse('request');   // 內容太長，五格放不下
     }
     var limit = isWhole(req.limit) && req.limit > 0 ? Math.min(req.limit, MAX_PULL) : MAX_PULL;
 
@@ -128,7 +152,17 @@ function handleRequest(req, env) {
     var last = env.lastRev();
     var got = env.read(req.since, limit);
     var out = [];
-    for (var g = 0; g < got.length; g++) out.push(rowToDoc(got[g]));
+    for (var g = 0; g < got.length; g++) {
+      var one;
+      try {
+        one = rowToDoc(got[g]);
+      } catch (err) {
+        // 這一列讀不懂（多半是被手動改過）：標成壞掉讓裝置略過，免得所有裝置都卡在這一列。
+        one = { bad: 1 };
+      }
+      one.r = req.since + g + 1;   // 流水號照位置算，不依賴儲存格裡的數字
+      out.push(one);
+    }
     var reached = out.length > 0 ? out[out.length - 1].r : req.since;
     return { ok: true, docs: out, rev: last, more: reached < last, time: env.now() };
   }
@@ -233,7 +267,14 @@ function setup() {
   prepareSheet_(book, DEVICE_SHEET, DEVICE_HEAD);
   var props = PropertiesService.getScriptProperties();
   if (!props.getProperty('KEY')) props.setProperty('KEY', newKey_());
-  SpreadsheetApp.getUi().alert('設定完成。\n\n接下來：右上角「部署」→「新增部署作業」→ 類型選「網頁應用程式」→ 執行身分選「我」、誰可以存取選「所有人」→ 部署，並把得到的網址（結尾是 /exec）複製起來。\n\n然後回到試算表重新整理，從選單「POS 共用」→「顯示連結碼」，第一次會請你貼上那個網址。');
+  // 結果寫在執行紀錄裡，並在試算表右下角顯示幾秒。不用會跳出來等人按的視窗：
+  // 從編輯器執行時，那種視窗是開在試算表的分頁，沒切過去按就會一直卡著。
+  console.log('設定完成。接下來：右上角「部署」→「新增部署作業」→ 類型選「網頁應用程式」→ 執行身分選「我」、誰可以存取選「所有人」→ 部署，並把得到的網址（結尾是 /exec）複製起來。然後回到試算表重新整理，從選單「POS 共用」→「顯示連結碼」，第一次會請你貼上那個網址。');
+  try {
+    book.toast('設定完成。下一步：到程式編輯器按「部署」。', 'POS 共用', 15);
+  } catch (err) {
+    // 沒有畫面可以顯示也沒關係。
+  }
 }
 
 function onOpen() {

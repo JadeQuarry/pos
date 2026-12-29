@@ -139,6 +139,7 @@ export function initSync(ctx) {
   let mode = '';
   let ready = false;     // 已經問到雲端的狀況，可以按「連結」
   let busy = false;      // 正在連結
+  let localSummary = ''; // 這台現有的資料（「商品 N 項、交易 M 筆」），取代前再確認時用
 
   const online = function () { return navigator.onLine !== false; };
 
@@ -153,6 +154,8 @@ export function initSync(ctx) {
       const c = chipOf(st, online());
       chip.className = 'sync-chip' + (c.kind ? ' ' + c.kind : '');
       $('#syncChipText').textContent = c.text;
+      // 手機上正常時只顯示圖示，所以狀態也寫進給螢幕閱讀器的說明裡。
+      chip.setAttribute('aria-label', '多台共用：' + c.text + '。點一下看說明');
     }
     ctx.layoutHeader();
     $('#syncOff').hidden = on;
@@ -270,6 +273,7 @@ export function initSync(ctx) {
     const hasLocal = products > 0 || sales > 0;
     const hasCloud = info.rows > 0;
     const mine = '商品 ' + products + ' 項、交易 ' + sales + ' 筆';
+    localSummary = mine;
     let text;
     if (!hasCloud && hasLocal) {
       text = '雲端還沒有資料。連結後，這台的' + mine + '會上傳到雲端；之後其他裝置連結，就會拿到同一份。';
@@ -353,6 +357,16 @@ export function initSync(ctx) {
     if (busy || !ready || !pendingCode || (needMode && !mode)) return;
     const code = pendingCode;
     const useMode = needMode ? mode : 'merge';
+    if (useMode === 'replace') {
+      // 會刪掉這台的資料，再確認一次。
+      const yes = await confirmBox({
+        title: '用雲端的資料取代這台？',
+        message: '這台現有的' + localSummary + '（還有優惠）會刪除，換成雲端的，不能復原。\n開始前會先下載一份備份檔。',
+        okText: '取代並連結',
+        danger: true
+      });
+      if (!yes || pendingCode !== code || busy) return;
+    }
     busy = true;
     renderMode();
     let st;

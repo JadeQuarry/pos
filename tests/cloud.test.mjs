@@ -192,6 +192,66 @@ test('docToRow 與 rowToDoc：來回一致（一般、刪除、沒有摘要）',
   });
 });
 
+test('分格時，後面幾格的第一個字避開 = + - @ 和單引號（試算表可能把它當公式），讀回來內容不變', () => {
+  const risky = ['=', '+', '-', '@', "'"];
+  risky.forEach((ch) => {
+    // 讓第 45000 個字剛好是危險的字，而且後面連著好幾個
+    const note = 'a'.repeat(44980) + ch.repeat(40) + '尾'.repeat(60000);
+    const doc = { k: 'sale', i: 's9', a: 5, v: { id: 's9', note: note } };
+    const row = gs.docToRow(1, 't', 'A', doc).map(String);
+    const cells = row.slice(8);
+    cells.forEach((cell) => assert.ok(cell.length <= 45000, '每格不超過 45000 字'));
+    cells.slice(1).forEach((cell, n) => {
+      if (cell !== '') assert.equal(risky.indexOf(cell.charAt(0)), -1, '第 ' + (n + 2) + ' 格的開頭是「' + cell.charAt(0) + '」');
+    });
+    assert.equal(cells.join(''), JSON.stringify(doc.v));
+    assert.deepEqual(gs.rowToDoc(row).v, doc.v);
+  });
+});
+
+test('摘要開頭如果是 = + - @ 或單引號，前面補一個空白，試算表才不會把它當公式', () => {
+  const names = ['=SUM(A1:A9)', '+886 門市', '-折扣品', '@店長', "'引號"];
+  names.forEach((name) => {
+    const row = gs.docToRow(1, 't', 'A', productDoc(Object.assign({}, TOTE, { name: name }))).map(String);
+    assert.equal(row[7], ' ' + name + ' $350');
+    assert.equal(gs.rowToDoc(row).v.name, name, '商品本身的品名不變');
+  });
+  assert.equal(gs.docToRow(1, 't', 'A', productDoc(TOTE))[7], '帆布提袋 $350');
+});
+
+test('內容剛好放得下與剛好放不下的界線：以實際分格的結果為準', () => {
+  const c = cloud();
+  hello(c, A);
+  const fits = { k: 'sale', i: 's1', a: 5, v: { n: 'x'.repeat(224000) } };
+  assert.equal(sync(c, A, [fits]).ok, true);
+  // 每一格的切點都要往前挪的情況下，五格放不滿 225000 字：放不下就整批拒絕，不會存一半
+  const awkward = { k: 'sale', i: 's2', a: 6, v: { n: ('a'.repeat(44988) + '='.repeat(12)).repeat(5) } };
+  const before = c.rows.length;
+  const res = sync(c, A, [awkward]);
+  if (res.ok) {
+    assert.deepEqual(res.docs[res.docs.length - 1].v, awkward.v);
+  } else {
+    assert.deepEqual(res, { ok: false, error: 'request' });
+    assert.equal(c.rows.length, before);
+  }
+});
+
+test('試算表裡有一列被手動改壞（內容不是完整的 JSON）：那一列標成壞掉，其他列照常給，流水號照位置算', () => {
+  const c = cloud();
+  hello(c, A);
+  sync(c, A, [productDoc(TOTE), saleDoc(SALE), stockDoc('a', { base: 5, baseAt: 9 })]);
+  c.rows[1][8] = '{"id":"s1","壞掉';
+  c.rows[2][0] = '999';   // 連流水號那一格也被改了
+  const out = sync(c, B.id ? (hello(c, B), B) : B, null, 0);
+  assert.equal(out.ok, true);
+  assert.equal(out.more, false);
+  assert.deepEqual(out.docs.map((d) => d.r), [1, 2, 3]);
+  assert.equal(out.docs[0].k, 'product');
+  assert.deepEqual(out.docs[1], { r: 2, bad: 1 });
+  assert.equal(out.docs[2].k, 'stock');
+  assert.equal(isDoc(out.docs[1]), false, '裝置會略過這一列');
+});
+
 // ---------- 和裝置端的規則一致 ----------
 
 test('小程式的裝置代號算法和裝置端相同', () => {
