@@ -10,6 +10,8 @@
 
 ## 安裝
 
+網址：<https://jadequarry.github.io/pos/>
+
 **Android**：用 Chrome 開網址，點右上角「⋮」，選「加到主畫面」或「安裝應用程式」。之後從主畫面的圖示開啟。
 
 **iPad／iPhone**：用 Safari 開網址，點「分享」，選「加入主畫面」。需要 iPadOS／iOS 15.4 以上。請一定從主畫面的圖示開啟，只在 Safari 裡用的話，一陣子沒開資料可能被 Safari 清掉。
