@@ -109,6 +109,7 @@ export function initCheckout(ctx) {
     $('#btnClear').disabled = pricing.count === 0;
     renderPromo(pricing);
     saveCart(cart);
+    markPicked();
     if (flashKey) {
       const el = $all('.line', linesBox).filter(function (n) { return n.getAttribute('data-key') === flashKey; })[0];
       if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
@@ -243,6 +244,33 @@ export function initCheckout(ctx) {
 
   // ---------- 選商品 ----------
 
+  // 已選的標示：清單裡有的商品，商品牌變成黃色、右上角標出數量；再點一次就取消。
+  // 清單每次有變（刷條碼、加減數量、移除、清空、結完帳）都會重新標一次。
+  function markPicked() {
+    const qtyById = {};
+    cart.lines.forEach(function (l) {
+      if (l.key.indexOf('p:') === 0) qtyById[l.key.slice(2)] = l.qty;
+    });
+    $all('.tile', $('#pickerList')).forEach(function (tile) {
+      const id = tile.getAttribute('data-id');
+      const qty = Object.prototype.hasOwnProperty.call(qtyById, id) ? qtyById[id] : 0;
+      const count = $('.tile-count', tile);
+      if (qty > 0) {
+        tile.classList.add('picked');
+        tile.setAttribute('aria-pressed', 'true');
+        tile.setAttribute('aria-label', $('.tile-name', tile).textContent + '，' + $('.tile-price', tile).textContent + '，已選 ' + qty + ' 件，再點一次取消');
+        count.textContent = String(qty);
+        count.hidden = false;
+      } else {
+        tile.classList.remove('picked');
+        tile.setAttribute('aria-pressed', 'false');
+        tile.removeAttribute('aria-label');
+        count.textContent = '';
+        count.hidden = true;
+      }
+    });
+  }
+
   function renderPicker() {
     const products = ctx.state.products;
     const cats = categoriesOf(products);
@@ -267,11 +295,13 @@ export function initCheckout(ctx) {
       const stock = tracksStock(p)
         ? h('span', { class: 'tile-stock' + (p.stock <= 0 ? ' out' : ''), text: p.stock > 0 ? '剩 ' + p.stock : '缺貨' })
         : null;
-      list.appendChild(h('button', { type: 'button', class: 'tile', dataset: { id: p.id } }, [
+      list.appendChild(h('button', { type: 'button', class: 'tile', 'aria-pressed': 'false', dataset: { id: p.id } }, [
         h('span', { class: 'tile-name', text: p.name }),
-        h('span', { class: 'tile-foot' }, [h('span', { class: 'tile-price num', text: money(p.price) }), stock])
+        h('span', { class: 'tile-foot' }, [h('span', { class: 'tile-price num', text: money(p.price) }), stock]),
+        h('span', { class: 'tile-count num', hidden: true })
       ]));
     });
+    markPicked();
     if (products.length === 0) {
       empty.textContent = '還沒有商品。到「商品」分頁新增，或直接刷條碼建檔。';
     } else if (found.length === 0) {
@@ -298,7 +328,14 @@ export function initCheckout(ctx) {
     if (!tile) return;
     const id = tile.getAttribute('data-id');
     const product = ctx.state.products.filter(function (p) { return p.id === id; })[0];
-    if (product) add(product);
+    if (!product) return;
+    const key = 'p:' + product.id;
+    if (!lineOf(key)) { add(product); return; }
+    // 已經選過：再點一次是取消，整項從清單移除（不管數量是多少）。
+    cart = removeLine(cart, key);
+    render();
+    // 手機的選商品視窗會蓋住清單，另外提示一下已經拿掉。
+    if (dlgPicker.open) toast('已取消「' + product.name + '」');
   });
 
   $('#btnPick').addEventListener('click', function () { openDialog(dlgPicker); });
