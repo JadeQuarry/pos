@@ -109,25 +109,71 @@ const SALE_3_VOID = {
 };
 const SALES = [SALE_1, SALE_2, SALE_3_VOID];
 
+// 以上三筆是 1.0.0 的樣子（沒有折扣與位置欄位）。這一筆是 1.1.0 起的樣子。
+const SALE_4_PROMO = {
+  id: 's4', no: '20261230-0001', time: at(2026, 12, 30, 9, 30, 0), day: '2026-12-30',
+  items: [
+    {
+      productId: 'a', barcode: '4710000000001', name: '帆布提袋', category: '提袋', price: 350, qty: 2, subtotal: 700,
+      discount: 0, gift: 0, loc: { lat: 24.123457, lng: 120.765432, acc: 12 }
+    },
+    {
+      productId: 'c', barcode: '', name: '木質杯墊', category: '餐桌', price: 150, qty: 1, subtotal: 150,
+      discount: 150, gift: 1, loc: { lat: 24.123999, lng: 120.765001, acc: null }
+    }
+  ],
+  subtotal: 850, discount: 150, total: 700, qty: 3,
+  promo: { id: 'p1', name: '買二送一', type: 'bxgy', text: '買 2 送 1' },
+  payMethod: '現金', paid: 700, change: 0, loc: { lat: 24.123457, lng: 120.765432, acc: 12 },
+  voided: false, voidedAt: null
+};
+
+const PROMOS = [
+  { id: 'p1', name: '買二送一', type: 'bxgy', scope: 'marked', buy: 2, free: 1, createdAt: 1, updatedAt: 1 },
+  { id: 'p2', name: '全館 9 折', type: 'percent', scope: 'all', pay: 90, createdAt: 2, updatedAt: 2 }
+];
+
+const DETAIL_HEAD = '單號,日期,時間,狀態,付款方式,條碼,品名,分類,單價,數量,小計,折扣,折後小計,優惠,緯度,經度,定位誤差(公尺)\r\n';
+const LIST_HEAD = '單號,日期,時間,狀態,付款方式,品項數,件數,合計,實收,找零,原價合計,折扣,優惠,緯度,經度,定位誤差(公尺)\r\n';
+
 test('productsCsv 輸出表頭與每個商品一列，長條碼受保護、不管庫存者留空', () => {
   assert.equal(
     productsCsv(PRODUCTS),
     BOM +
-    '條碼,品名,售價,分類,庫存,建立時間,更新時間\r\n' +
-    '"=""4710000000001""",帆布提袋,350,提袋,5,2026-12-01 09:00:00,2026-12-29 14:05:06\r\n' +
-    ',木質杯墊,150,餐桌,,2026-12-02 10:30:00,2026-12-02 10:30:00\r\n'
+    '條碼,品名,售價,分類,庫存,建立時間,更新時間,優惠\r\n' +
+    '"=""4710000000001""",帆布提袋,350,提袋,5,2026-12-01 09:00:00,2026-12-29 14:05:06,\r\n' +
+    ',木質杯墊,150,餐桌,,2026-12-02 10:30:00,2026-12-02 10:30:00,\r\n'
   );
+});
+
+test('productsCsv 的「優惠」欄填優惠名稱；優惠已經不在或沒標記就留空', () => {
+  const products = [
+    Object.assign({}, PRODUCTS[0], { promoId: 'p1' }),
+    Object.assign({}, PRODUCTS[1], { promoId: 'gone' })
+  ];
+  const rows = parseCsv(productsCsv(products, PROMOS));
+  assert.deepEqual(rows.map(r => r[7]), ['優惠', '買二送一', '']);
 });
 
 test('salesDetailCsv 每個品項一列，作廢交易標示「作廢」', () => {
   assert.equal(
     salesDetailCsv(SALES),
     BOM +
-    '單號,日期,時間,狀態,付款方式,條碼,品名,分類,單價,數量,小計\r\n' +
-    '20261228-0001,2026-12-28,10:15:00,正常,現金,"=""4710000000001""",帆布提袋,提袋,350,2,700\r\n' +
-    '20261228-0001,2026-12-28,10:15:00,正常,現金,,客製禮盒,,1200,1,1200\r\n' +
-    '20261229-0001,2026-12-29,11:00:05,正常,轉帳,,木質杯墊,餐桌,150,4,600\r\n' +
-    '20261229-0002,2026-12-29,16:45:30,作廢,現金,"=""4710000000001""",帆布提袋,提袋,350,1,350\r\n'
+    DETAIL_HEAD +
+    '20261228-0001,2026-12-28,10:15:00,正常,現金,"=""4710000000001""",帆布提袋,提袋,350,2,700,0,700,,,,\r\n' +
+    '20261228-0001,2026-12-28,10:15:00,正常,現金,,客製禮盒,,1200,1,1200,0,1200,,,,\r\n' +
+    '20261229-0001,2026-12-29,11:00:05,正常,轉帳,,木質杯墊,餐桌,150,4,600,0,600,,,,\r\n' +
+    '20261229-0002,2026-12-29,16:45:30,作廢,現金,"=""4710000000001""",帆布提袋,提袋,350,1,350,0,350,,,,\r\n'
+  );
+});
+
+test('salesDetailCsv 有折扣與位置的交易：折扣、折後小計、優惠名稱、緯度、經度、誤差', () => {
+  assert.equal(
+    salesDetailCsv([SALE_4_PROMO]),
+    BOM +
+    DETAIL_HEAD +
+    '20261230-0001,2026-12-30,09:30:00,正常,現金,"=""4710000000001""",帆布提袋,提袋,350,2,700,0,700,,24.123457,120.765432,12\r\n' +
+    '20261230-0001,2026-12-30,09:30:00,正常,現金,,木質杯墊,餐桌,150,1,150,150,0,買二送一,24.123999,120.765001,\r\n'
   );
 });
 
@@ -135,10 +181,19 @@ test('salesListCsv 每筆交易一列', () => {
   assert.equal(
     salesListCsv(SALES),
     BOM +
-    '單號,日期,時間,狀態,付款方式,品項數,件數,合計,實收,找零\r\n' +
-    '20261228-0001,2026-12-28,10:15:00,正常,現金,2,3,1900,2000,100\r\n' +
-    '20261229-0001,2026-12-29,11:00:05,正常,轉帳,1,4,600,600,0\r\n' +
-    '20261229-0002,2026-12-29,16:45:30,作廢,現金,1,1,350,500,150\r\n'
+    LIST_HEAD +
+    '20261228-0001,2026-12-28,10:15:00,正常,現金,2,3,1900,2000,100,1900,0,,,,\r\n' +
+    '20261229-0001,2026-12-29,11:00:05,正常,轉帳,1,4,600,600,0,600,0,,,,\r\n' +
+    '20261229-0002,2026-12-29,16:45:30,作廢,現金,1,1,350,500,150,350,0,,,,\r\n'
+  );
+});
+
+test('salesListCsv 有折扣與位置的交易：合計是實收的金額，另列原價合計與折扣', () => {
+  assert.equal(
+    salesListCsv([SALE_4_PROMO]),
+    BOM +
+    LIST_HEAD +
+    '20261230-0001,2026-12-30,09:30:00,正常,現金,2,3,700,700,0,850,150,買二送一,24.123457,120.765432,12\r\n'
   );
 });
 
@@ -147,14 +202,25 @@ test('dailySummary 依日期彙總，作廢不計入營業額但另外計數', (
     {
       day: '2026-12-28', count: 1, qty: 3, total: 1900,
       byMethod: { '現金': 1900, '轉帳': 0, '行動支付': 0, '信用卡': 0, '其他': 0 },
-      voidCount: 0, voidTotal: 0
+      voidCount: 0, voidTotal: 0, discount: 0
     },
     {
       day: '2026-12-29', count: 1, qty: 4, total: 600,
       byMethod: { '現金': 0, '轉帳': 600, '行動支付': 0, '信用卡': 0, '其他': 0 },
-      voidCount: 1, voidTotal: 350
+      voidCount: 1, voidTotal: 350, discount: 0
     }
   ]);
+});
+
+test('dailySummary 加總當天的折扣，作廢的交易不算', () => {
+  const day = (id, discount, voided) => Object.assign({}, SALE_4_PROMO, {
+    id: id, discount: discount, subtotal: 850, total: 850 - discount, voided: voided
+  });
+  const summary = dailySummary([day('x', 150, false), day('y', 100, false), day('z', 50, true)]);
+  assert.equal(summary.length, 1);
+  assert.equal(summary[0].discount, 250);
+  assert.equal(summary[0].total, 700 + 750);
+  assert.equal(summary[0].voidTotal, 800);
 });
 
 test('dailySummary 沒有交易時回空陣列', () => {
@@ -165,17 +231,23 @@ test('dailySummaryCsv 每天一列', () => {
   assert.equal(
     dailySummaryCsv(SALES),
     BOM +
-    '日期,交易筆數,銷售件數,營業額,現金,轉帳,行動支付,信用卡,其他,作廢筆數,作廢金額\r\n' +
-    '2026-12-28,1,3,1900,1900,0,0,0,0,0,0\r\n' +
-    '2026-12-29,1,4,600,0,600,0,0,0,1,350\r\n'
+    '日期,交易筆數,銷售件數,營業額,現金,轉帳,行動支付,信用卡,其他,作廢筆數,作廢金額,折扣合計\r\n' +
+    '2026-12-28,1,3,1900,1900,0,0,0,0,0,0,0\r\n' +
+    '2026-12-29,1,4,600,0,600,0,0,0,1,350,0\r\n'
   );
+});
+
+test('dailySummaryCsv 最後一欄是當天的折扣合計', () => {
+  const rows = parseCsv(dailySummaryCsv([SALE_4_PROMO]));
+  assert.equal(rows[0][rows[0].length - 1], '折扣合計');
+  assert.deepEqual(rows[1], ['2026-12-30', '1', '3', '700', '700', '0', '0', '0', '0', '0', '0', '150']);
 });
 
 test('productTemplateCsv 的表頭可被匯入程式辨識，範例列不會被匯入', () => {
   const rows = parseCsv(productTemplateCsv());
-  assert.deepEqual(rows[0], ['條碼', '品名', '售價', '分類', '庫存']);
+  assert.deepEqual(rows[0], ['條碼', '品名', '售價', '分類', '庫存', '優惠']);
   assert.ok(rows.length >= 2);
-  const r = mapImportRows(rows, []);
+  const r = mapImportRows(rows, [], PROMOS);
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.toAdd, []);
   assert.deepEqual(r.toUpdate, []);
@@ -257,6 +329,38 @@ test('mapImportRows 接受 Excel 帶貨幣符號與 .00 的售價', () => {
   assert.deepEqual(r.errors.map(e => e.line), [4]);
 });
 
+test('mapImportRows 的「優惠」欄：填名稱就標記，留空就取消標記，找不到的名稱列為錯誤', () => {
+  const existing = [
+    { id: 'a', barcode: '4710000000001', name: '帆布提袋', price: 350, category: '提袋', stock: 5, promoId: null },
+    { id: 'c', barcode: '', name: '木質杯墊', price: 150, category: '餐桌', stock: null, promoId: 'p1' }
+  ];
+  const r = mapImportRows([
+    ['條碼', '品名', '售價', '優惠'],
+    ['4710000000001', '帆布提袋', '350', '買二送一'],
+    ['', '木質杯墊', '150', ''],
+    ['', '新商品', '100', ' 全館 9 折 '],
+    ['', '沒優惠的新商品', '120', ''],
+    ['', '寫錯的', '200', '不存在的優惠']
+  ], existing, PROMOS);
+  assert.deepEqual(r.toUpdate.map(p => [p.id, p.promoId]), [['a', 'p1'], ['c', null]]);
+  assert.deepEqual(r.toAdd.map(p => [p.name, p.promoId]), [['新商品', 'p2'], ['沒優惠的新商品', null]]);
+  assert.deepEqual(r.errors, [{ line: 6, reason: '找不到名稱是「不存在的優惠」的優惠' }]);
+});
+
+test('mapImportRows 檔案沒有「優惠」欄時，既有商品的標記不動', () => {
+  const existing = [{ id: 'c', barcode: '', name: '木質杯墊', price: 150, category: '餐桌', stock: null, promoId: 'p1' }];
+  const r = mapImportRows([['品名', '售價'], ['木質杯墊', '180'], ['新商品', '100']], existing, PROMOS);
+  assert.equal(r.toUpdate[0].promoId, 'p1');
+  assert.equal(r.toUpdate[0].price, 180);
+  assert.equal(r.toAdd[0].promoId, undefined);
+});
+
+test('mapImportRows 認得「優惠名稱」這個表頭；沒有傳優惠清單時，有填名稱的列都算找不到', () => {
+  const rows = [['品名', '售價', '優惠名稱'], ['新商品', '100', '買二送一']];
+  assert.equal(mapImportRows(rows, [], PROMOS).toAdd[0].promoId, 'p1');
+  assert.equal(mapImportRows(rows, []).errors.length, 1);
+});
+
 test('mapImportRows 缺少必要欄位時整份拒絕並說明缺哪一欄', () => {
   const r = mapImportRows([['條碼', '品名'], ['111', '甲']], []);
   assert.equal(r.fatal, true);
@@ -306,6 +410,38 @@ test('validateBackup 拒絕內容會讓畫面壞掉的備份（售價不是整�
   assert.equal(validateBackup(wrap([], [{ id: 's1', items: [], total: 0, time: 1, day: '2026-12-29' }])).ok, false);
   assert.equal(validateBackup(wrap([], [{ id: 's1', items: [{ name: '袋', price: 1, qty: 1, subtotal: 1 }], total: '1', time: 1, day: '2026-12-29' }])).ok, false);
   assert.equal(validateBackup(wrap([], [{ id: 's1', items: [{ name: '袋', price: 1, qty: 1, subtotal: 1 }], total: 1, time: 1 }])).ok, false);
+});
+
+test('validateBackup 接受 1.1.0 的新欄位：商品的優惠標記、交易的折扣與位置、優惠清單', () => {
+  const backup = buildBackup({
+    products: [Object.assign({}, PRODUCTS[0], { promoId: 'p1' }), Object.assign({}, PRODUCTS[1], { promoId: null })],
+    sales: [SALE_1, SALE_4_PROMO],
+    meta: [{ key: 'promos', value: PROMOS }, { key: 'activePromo', value: 'p1' }, { key: 'gps', value: true }],
+    exportedAt: 1
+  });
+  assert.deepEqual(validateBackup(JSON.parse(JSON.stringify(backup))), { ok: true, error: '' });
+});
+
+test('validateBackup 拒絕形狀不對的新欄位', () => {
+  const wrap = (over) => Object.assign({ app: 'pos', version: 1, products: [], sales: [], meta: [] }, over);
+  const product = (over) => [Object.assign({ id: 'a', name: '袋', price: 350 }, over)];
+  const sale = (over) => [Object.assign({}, SALE_4_PROMO, over)];
+  const item = (over) => sale({ items: [Object.assign({}, SALE_4_PROMO.items[0], over)] });
+  const bad = (backup, why) => assert.equal(validateBackup(backup).ok, false, why);
+
+  assert.equal(validateBackup(wrap({ products: product({ promoId: 'p1' }), sales: sale({}) })).ok, true);
+  bad(wrap({ products: product({ promoId: 7 }) }), '商品的優惠標記不是文字');
+  bad(wrap({ sales: sale({ discount: -1 }) }), '折扣是負的');
+  bad(wrap({ sales: sale({ discount: 1.5 }) }), '折扣不是整數');
+  bad(wrap({ sales: sale({ discount: '150' }) }), '折扣是文字');
+  bad(wrap({ sales: sale({ loc: { lat: 'x', lng: 120 } }) }), '交易的位置不是數字');
+  bad(wrap({ sales: sale({ loc: { lat: 95, lng: 120 } }) }), '緯度超出範圍');
+  bad(wrap({ sales: item({ loc: 'here' }) }), '品項的位置不是物件');
+  bad(wrap({ sales: item({ discount: -5 }) }), '品項的折扣是負的');
+  bad(wrap({ sales: sale({ promo: { name: 7 } }) }), '交易上的優惠名稱不是文字');
+  bad(wrap({ meta: [{ key: 'promos', value: [{ id: 'p1', name: '壞的', type: 'bxgy', scope: 'all', buy: 0, free: 1 }] }] }), '優惠的條件不合理');
+  bad(wrap({ meta: [{ key: 'promos', value: '不是清單' }] }), '優惠清單不是清單');
+  bad(wrap({ meta: '不是清單' }), 'meta 不是清單');
 });
 
 // ---------- 匯出期間與檔名 ----------

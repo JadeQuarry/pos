@@ -1,6 +1,7 @@
 // CSV 的編碼與解析、各種匯出、商品匯入對應、每日彙總、備份格式。純邏輯，不碰畫面。
 
-import { PAY_METHODS, dayKey, timeText, dateTimeText, monthStart, validateProduct, toHalfWidth } from './core.js';
+import { PAY_METHODS, dayKey, timeText, dateTimeText, monthStart, validateProduct, toHalfWidth, cleanLoc } from './core.js';
+import { isPromo } from './promo.js';
 
 const BOM = '\uFEFF';
 
@@ -91,8 +92,29 @@ function statusText(sale) {
   return sale.voided ? '作廢' : '正常';
 }
 
-export function productsCsv(products) {
-  const rows = [['條碼', '品名', '售價', '分類', '庫存', '建立時間', '更新時間']];
+// 1.0.0 的交易沒有折扣、優惠與位置欄位：折扣當 0，其餘留空。新欄位一律加在最後，原本的欄位位置不動。
+
+function discountOf(record) {
+  return Number.isInteger(record.discount) && record.discount > 0 ? record.discount : 0;
+}
+
+function promoNameOf(sale) {
+  return sale.promo && typeof sale.promo.name === 'string' ? sale.promo.name : '';
+}
+
+// 緯度、經度、定位誤差（公尺）三欄；沒有位置就三欄都空白。
+function locCells(loc) {
+  const l = cleanLoc(loc);
+  return l ? [l.lat, l.lng, l.acc === null ? '' : l.acc] : ['', '', ''];
+}
+
+const LOC_HEAD = ['緯度', '經度', '定位誤差(公尺)'];
+
+// promos：優惠清單，用來把商品上的標記換成優惠名稱（可省略）。
+export function productsCsv(products, promos) {
+  const names = {};
+  (promos || []).forEach(function (p) { names[p.id] = p.name; });
+  const rows = [['條碼', '品名', '售價', '分類', '庫存', '建立時間', '更新時間', '優惠']];
   products.forEach(function (p) {
     rows.push([
       excelSafeCode(p.barcode),
@@ -101,32 +123,40 @@ export function productsCsv(products) {
       p.category,
       p.stock === null || p.stock === undefined ? '' : p.stock,
       p.createdAt ? dateTimeText(p.createdAt) : '',
-      p.updatedAt ? dateTimeText(p.updatedAt) : ''
+      p.updatedAt ? dateTimeText(p.updatedAt) : '',
+      p.promoId && Object.prototype.hasOwnProperty.call(names, p.promoId) ? names[p.promoId] : ''
     ]);
   });
   return toCsv(rows);
 }
 
 export function salesDetailCsv(sales) {
-  const rows = [['單號', '日期', '時間', '狀態', '付款方式', '條碼', '品名', '分類', '單價', '數量', '小計']];
+  const rows = [['單號', '日期', '時間', '狀態', '付款方式', '條碼', '品名', '分類', '單價', '數量', '小計',
+    '折扣', '折後小計', '優惠'].concat(LOC_HEAD)];
   sales.forEach(function (s) {
     s.items.forEach(function (it) {
+      const off = discountOf(it);
       rows.push([
         s.no, dayKey(s.time), timeText(s.time), statusText(s), s.payMethod,
-        excelSafeCode(it.barcode), it.name, it.category, it.price, it.qty, it.subtotal
-      ]);
+        excelSafeCode(it.barcode), it.name, it.category, it.price, it.qty, it.subtotal,
+        off, it.subtotal - off, off > 0 ? promoNameOf(s) : ''
+      ].concat(locCells(it.loc)));
     });
   });
   return toCsv(rows);
 }
 
+// 「合計」是實際收的金額（折扣後）；折扣前的金額另列在「原價合計」。
 export function salesListCsv(sales) {
-  const rows = [['單號', '日期', '時間', '狀態', '付款方式', '品項數', '件數', '合計', '實收', '找零']];
+  const rows = [['單號', '日期', '時間', '狀態', '付款方式', '品項數', '件數', '合計', '實收', '找零',
+    '原價合計', '折扣', '優惠'].concat(LOC_HEAD)];
   sales.forEach(function (s) {
+    const off = discountOf(s);
     rows.push([
       s.no, dayKey(s.time), timeText(s.time), statusText(s), s.payMethod,
-      s.items.length, s.qty, s.total, s.paid, s.change
-    ]);
+      s.items.length, s.qty, s.total, s.paid, s.change,
+      s.total + off, off, off > 0 ? promoNameOf(s) : ''
+    ].concat(locCells(s.loc)));
   });
   return toCsv(rows);
 }
@@ -136,7 +166,7 @@ export function dailySummary(sales) {
   sales.forEach(function (s) {
     let d = byDay[s.day];
     if (!d) {
-      d = byDay[s.day] = { day: s.day, count: 0, qty: 0, total: 0, byMethod: {}, voidCount: 0, voidTotal: 0 };
+      d = byDay[s.day] = { day: s.day, count: 0, qty: 0, total: 0, byMethod: {}, voidCount: 0, voidTotal: 0, discount: 0 };
       PAY_METHODS.forEach(function (m) { d.byMethod[m] = 0; });
     }
     if (s.voided) {
@@ -147,6 +177,7 @@ export function dailySummary(sales) {
     d.count += 1;
     d.qty += s.qty;
     d.total += s.total;
+    d.discount += discountOf(s);
     const method = PAY_METHODS.indexOf(s.payMethod) >= 0 ? s.payMethod : '其他';
     d.byMethod[method] += s.total;
   });
@@ -154,11 +185,11 @@ export function dailySummary(sales) {
 }
 
 export function dailySummaryCsv(sales) {
-  const rows = [['日期', '交易筆數', '銷售件數', '營業額'].concat(PAY_METHODS, ['作廢筆數', '作廢金額'])];
+  const rows = [['日期', '交易筆數', '銷售件數', '營業額'].concat(PAY_METHODS, ['作廢筆數', '作廢金額', '折扣合計'])];
   dailySummary(sales).forEach(function (d) {
     rows.push([d.day, d.count, d.qty, d.total].concat(
       PAY_METHODS.map(function (m) { return d.byMethod[m]; }),
-      [d.voidCount, d.voidTotal]
+      [d.voidCount, d.voidTotal, d.discount]
     ));
   });
   return toCsv(rows);
@@ -170,9 +201,9 @@ const EXAMPLE_PREFIX = '（範例）';
 
 export function productTemplateCsv() {
   return toCsv([
-    ['條碼', '品名', '售價', '分類', '庫存'],
-    [excelSafeCode('2000000000015'), EXAMPLE_PREFIX + '帆布提袋', 350, '提袋', 10],
-    ['', EXAMPLE_PREFIX + '客製商品，沒有條碼可留空，不管庫存也留空', 880, '客製', '']
+    ['條碼', '品名', '售價', '分類', '庫存', '優惠'],
+    [excelSafeCode('2000000000015'), EXAMPLE_PREFIX + '帆布提袋', 350, '提袋', 10, ''],
+    ['', EXAMPLE_PREFIX + '客製商品，沒有條碼可留空，不管庫存也留空；優惠欄填優惠名稱，不參加就留空', 880, '客製', '', '']
   ]);
 }
 
@@ -181,11 +212,12 @@ const HEADER_ALIASES = {
   name: ['品名', '商品名稱', '名稱', '品項', 'name'],
   price: ['售價', '價格', '單價', '定價', 'price'],
   category: ['分類', '類別', 'category'],
-  stock: ['庫存', '庫存數量', '數量', 'stock']
+  stock: ['庫存', '庫存數量', '數量', 'stock'],
+  promo: ['優惠', '優惠名稱', 'promo']
 };
 
 function findColumns(header) {
-  const cols = { barcode: -1, name: -1, price: -1, category: -1, stock: -1 };
+  const cols = { barcode: -1, name: -1, price: -1, category: -1, stock: -1, promo: -1 };
   header.forEach(function (cell, index) {
     const h = str(cell).replace(/^\uFEFF/, '').replace(/\s+/g, '').toLowerCase();
     Object.keys(HEADER_ALIASES).forEach(function (field) {
@@ -199,10 +231,13 @@ function cleanPrice(text) {
   return toHalfWidth(text).trim().replace(/^(nt\$|ntd|\$|＄)\s*/i, '').replace(/\.0+$/, '');
 }
 
-// rows 為 parseCsv 的結果；existing 為目前的商品。
+// rows 為 parseCsv 的結果；existing 為目前的商品；promos 為優惠清單（可省略）。
 // 回傳 { toAdd, toUpdate, errors: [{line, reason}], fatal }；line 為檔案中的列號（表頭是第 1 列）。
-export function mapImportRows(rows, existing) {
+// 檔案有「優惠」欄時：填優惠名稱就標記，留空就取消標記；沒有這一欄就不動商品原本的標記。
+export function mapImportRows(rows, existing, promos) {
   const result = { toAdd: [], toUpdate: [], errors: [], fatal: false };
+  const promoIdByName = {};
+  (promos || []).forEach(function (p) { promoIdByName[p.name] = p.id; });
   if (!rows || rows.length === 0) {
     result.fatal = true;
     result.errors.push({ line: 1, reason: '檔案是空的' });
@@ -249,6 +284,19 @@ export function mapImportRows(rows, existing) {
     }
     const value = checked.value;
 
+    let promoId;   // undefined 表示檔案沒有「優惠」欄
+    if (cols.promo >= 0) {
+      const promoName = cell(cols.promo).trim();
+      if (promoName === '') {
+        promoId = null;
+      } else if (Object.prototype.hasOwnProperty.call(promoIdByName, promoName)) {
+        promoId = promoIdByName[promoName];
+      } else {
+        result.errors.push({ line: line, reason: '找不到名稱是「' + promoName + '」的優惠' });
+        continue;
+      }
+    }
+
     let match = null;
     if (value.barcode) {
       if (seenBarcode[value.barcode]) {
@@ -270,8 +318,10 @@ export function mapImportRows(rows, existing) {
       const updated = Object.assign({}, match, { name: value.name, price: value.price });
       if (cols.category >= 0) updated.category = value.category;
       if (cols.stock >= 0) updated.stock = value.stock;
+      if (promoId !== undefined) updated.promoId = promoId;
       result.toUpdate.push(updated);
     } else {
+      if (promoId !== undefined) value.promoId = promoId;
       result.toAdd.push(value);
     }
   }
@@ -298,15 +348,30 @@ export function validateBackup(obj) {
   }
   if (obj.version !== 1) return bad('備份檔的版本比目前的程式新，請先更新程式');
   if (!Array.isArray(obj.products) || !Array.isArray(obj.sales)) return bad('備份檔內容不完整');
-  // 還原進來的資料會直接顯示在畫面上，所以形狀不對的就整份拒絕。
+  if (obj.meta !== undefined && !Array.isArray(obj.meta)) return bad('備份檔內容不完整');
+  // 還原進來的資料會直接顯示在畫面上、拿來算錢，所以形狀不對的就整份拒絕。
+  // 折扣、優惠、位置是 1.1.0 才有的欄位，舊備份沒有也可以。
+  const absent = function (v) { return v === undefined || v === null; };
+  const amountOk = function (v) { return v === undefined || (Number.isInteger(v) && v >= 0); };
+  const locOk = function (v) { return absent(v) || cleanLoc(v) !== null; };
   const productsOk = obj.products.every(function (p) {
-    return p && typeof p.id === 'string' && typeof p.name === 'string' && Number.isInteger(p.price);
+    return p && typeof p.id === 'string' && typeof p.name === 'string' && Number.isInteger(p.price) &&
+      (absent(p.promoId) || typeof p.promoId === 'string');
   });
   const salesOk = obj.sales.every(function (s) {
     return s && typeof s.id === 'string' && Array.isArray(s.items) && s.items.length > 0 &&
-      typeof s.total === 'number' && typeof s.time === 'number' && typeof s.day === 'string';
+      typeof s.total === 'number' && typeof s.time === 'number' && typeof s.day === 'string' &&
+      amountOk(s.discount) && amountOk(s.subtotal) && locOk(s.loc) &&
+      (absent(s.promo) || (typeof s.promo === 'object' && typeof s.promo.name === 'string')) &&
+      s.items.every(function (it) {
+        return it && amountOk(it.discount) && amountOk(it.gift) && locOk(it.loc);
+      });
   });
-  if (!productsOk || !salesOk) return bad('備份檔內容不完整');
+  const metaOk = (obj.meta || []).every(function (m) {
+    if (!m || m.key !== 'promos') return true;
+    return Array.isArray(m.value) && m.value.every(isPromo);
+  });
+  if (!productsOk || !salesOk || !metaOk) return bad('備份檔內容不完整');
   return { ok: true, error: '' };
 }
 
