@@ -999,3 +999,5 @@ html:not([data-ready]) #app { visibility: hidden; }
 @media (min-width: 900px) {
   .sheet-view > .leaf-note { max-width: 760px; }
 }
+
+.help a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }

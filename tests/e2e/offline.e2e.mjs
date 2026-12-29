@@ -7,8 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { startServer } from '../../tools/serve.mjs';
 import {
   startHarness, PHONE, TOTE, POUCH, ready,
-  scan, dbSales, waitText, waitVisible, waitHidden, noErrors
+  scan, dbSales, textOf, waitText, waitVisible, waitHidden, noErrors
 } from './helpers.mjs';
+import { createCloud } from '../mock-cloud.mjs';
+import { formatLinkCode } from '../../js/sync-core.js';
 
 let h;
 before(async () => { h = await startHarness(); });
@@ -90,16 +92,16 @@ test('畫面顯示的版本與離線快取的版本一致', async () => {
   assert.deepEqual(await page.evaluate(() => caches.keys()), ['pos-' + shown]);
 });
 
-test('這一版是 1.1.2，離線快取裡有優惠與定位的程式', async () => {
+test('這一版是 1.2.0，離線快取裡有優惠、定位與多台共用的程式', async () => {
   const page = await h.open(PHONE, [], { serviceWorkers: 'allow' });
   await controlled(page);
   await page.locator('#tabs [data-tab="more"]').click();
-  await waitText(page, '#appVersion', '1.1.2');
+  await waitText(page, '#appVersion', '1.2.0');
   const cached = await page.evaluate(async () => {
-    const cache = await caches.open('pos-1.1.2');
+    const cache = await caches.open('pos-1.2.0');
     return (await cache.keys()).map(r => new URL(r.url).pathname);
   });
-  for (const file of ['js/promo.js', 'js/geo.js', 'js/view-promos.js']) {
+  for (const file of ['js/promo.js', 'js/geo.js', 'js/view-promos.js', 'js/sync-core.js', 'js/sync.js', 'js/view-sync.js', 'js/vendor/qrcode.js']) {
     assert.ok(cached.some(p => p.endsWith('/' + file)), '離線快取少了 ' + file);
   }
 });
@@ -161,4 +163,59 @@ test('發布新版後出現更新鍵；按下才換成新版，並清掉舊的�
     await server.close();
     await rm(site, { recursive: true, force: true });
   }
+});
+
+test('已連結多台共用的裝置，沒有網路也能開啟、顯示「離線」並照常結帳；單號仍然帶裝置代號', async () => {
+  const KEY = 'testkeyTESTKEY0123456789';
+  const CODE = formatLinkCode({ dep: 'AKfycb' + 'x1B2c3D4e5F6g7H8i9J0'.repeat(3), key: KEY });
+  const cloud = createCloud({ key: KEY, now: () => Date.now() });
+  const page = await h.open(PHONE, [TOTE, POUCH], { serviceWorkers: 'allow', cloud });
+  await controlled(page);
+  await page.locator('#tabs [data-tab="more"]').click();
+  await page.locator('#syncCode').fill(CODE);
+  await page.locator('#btnSyncLink').click();
+  await waitVisible(page, '#dlgSyncLink');
+  await page.waitForFunction(() => document.querySelector('#syncLinkInfo').textContent.indexOf('雲端還沒有資料') >= 0, null, { timeout: 8000 });
+  await page.locator('#btnSyncLinkGo').click();
+  await waitHidden(page, '#dlgSyncLink');
+  await page.waitForFunction(() => document.querySelector('#syncChipText').textContent === '已同步', null, { timeout: 8000 });
+  const rows = cloud.rows.length;
+
+  cloud.offline = true;
+  await page.context().setOffline(true);
+  await page.reload();
+  await ready(page);
+  await page.waitForFunction(() => !document.querySelector('#syncChip').hidden && document.querySelector('#syncChipText').textContent === '離線', null, { timeout: 8000 });
+  await scan(page, TOTE.barcode);
+  await waitText(page, '#cartLines .line .line-name', '帆布提袋');
+  await page.locator('#btnPay').click();
+  await page.locator('#payQuick [data-quick="exact"]').click();
+  await page.locator('#btnPayDone').click();
+  await waitVisible(page, '#payDone');
+  assert.match(await textOf(page, '#payDoneNo'), /^\d{8}-A0001$/);
+  await page.locator('#btnPayNext').click();
+  await waitHidden(page, '#dlgPay');
+  await page.waitForFunction(() => document.querySelector('#syncChipText').textContent === '待上傳 1', null, { timeout: 8000 });
+  assert.equal(cloud.rows.length, rows);
+  // 連結新裝置的 QR 碼離線也畫得出來（程式庫在離線快取裡）
+  await page.locator('#tabs [data-tab="more"]').click();
+  await page.locator('#btnSyncShare').click();
+  await waitVisible(page, '#dlgSyncShare');
+  assert.ok(await page.evaluate(() => document.querySelector('#syncQr').width) > 100);
+});
+
+test('使用說明裡有「多台裝置共用」，而且提到的地方都和實際一致', async () => {
+  const page = await h.open(PHONE, []);
+  await page.locator('#tabs [data-tab="more"]').click();
+  const help = page.locator('.help details').filter({ has: page.locator('summary', { hasText: /^多台裝置共用$/ }) });
+  assert.equal(await help.count(), 1);
+  const text = (await help.textContent()).replace(/\s+/g, ' ');
+  for (const part of ['Google', '連結碼', '連結新裝置', '解除連結', '沒有網路']) {
+    assert.ok(text.indexOf(part) >= 0, '說明應該提到「' + part + '」');
+  }
+  // 原本寫「不會上傳」「不會自動同步」的地方，連結後就不對了，要改掉
+  const all = (await page.locator('#view-more').textContent()).replace(/\s+/g, ' ');
+  assert.equal(all.indexOf('位置只存在這台裝置，不會上傳'), -1);
+  assert.equal(all.indexOf('只存在這台裝置的瀏覽器裡，不會上傳'), -1);
+  assert.equal(all.indexOf('各自獨立，不會自動同步。要搬資料請用備份檔'), -1);
 });

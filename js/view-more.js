@@ -238,9 +238,10 @@ export function initMore(ctx) {
     } catch (e) {
       persisted = false;
     }
-    $('#storageInfo').textContent = persisted
+    const local = persisted
       ? '資料存在這台裝置，已設為長期保存，瀏覽器不會自動清掉。'
       : '資料存在這台裝置的瀏覽器裡。裝置空間不足或清除瀏覽資料時可能被清掉，請定期下載備份檔。';
+    $('#storageInfo').textContent = local + (ctx.sync.linked() ? '已連結多台共用，你的 Google 試算表裡也有一份。' : '');
   }
 
   $('#btnWipe').addEventListener('click', async function () {
@@ -271,8 +272,11 @@ export function initMore(ctx) {
     restart();
   });
 
-  // 連結或解除連結之後，備份那一段的說明要跟著換。
-  ctx.on('linked', renderBackupInfo);
+  // 連結或解除連結之後，備份與資料存放的說明要跟著換。
+  ctx.on('linked', function () {
+    renderBackupInfo();
+    renderStorageInfo();
+  });
 
   function show() {
     $('#setShopName').value = settings.shopName || '';

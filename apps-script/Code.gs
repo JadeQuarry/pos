@@ -138,6 +138,12 @@ function handleRequest(req, env) {
 
 // ---------- 以下只在 Google Apps Script 裡執行 ----------
 
+// 分頁的列數不夠就先往下加。新分頁只有 1000 列，直接寫到格子外面會出錯。
+function ensureRows_(sheet, lastRowNeeded) {
+  var max = sheet.getMaxRows();
+  if (lastRowNeeded > max) sheet.insertRowsAfter(max, Math.max(lastRowNeeded - max, 1000));
+}
+
 function sheetEnv_() {
   var book = SpreadsheetApp.getActiveSpreadsheet();
   var log = book.getSheetByName(LOG_SHEET);
@@ -148,8 +154,10 @@ function sheetEnv_() {
     now: function () { return Date.now(); },
     lastRev: function () { return Math.max(0, log.getLastRow() - 1); },
     append: function (rows) {
+      var first = log.getLastRow() + 1;
+      ensureRows_(log, first + rows.length - 1);
       // 先設成純文字再寫入，免得試算表把像數字或日期的文字自動轉掉。
-      log.getRange(log.getLastRow() + 1, 1, rows.length, LOG_HEAD.length).setNumberFormat('@').setValues(rows);
+      log.getRange(first, 1, rows.length, LOG_HEAD.length).setNumberFormat('@').setValues(rows);
     },
     read: function (since, limit) {
       var last = log.getLastRow() - 1;
@@ -164,7 +172,9 @@ function sheetEnv_() {
       });
     },
     addDevice: function (device) {
-      dev.getRange(dev.getLastRow() + 1, 1, 1, DEVICE_HEAD.length).setNumberFormat('@')
+      var row = dev.getLastRow() + 1;
+      ensureRows_(dev, row);
+      dev.getRange(row, 1, 1, DEVICE_HEAD.length).setNumberFormat('@')
         .setValues([[device.no, device.code, device.id, new Date().toISOString()]]);
     }
   };
@@ -209,6 +219,10 @@ function prepareSheet_(book, name, head) {
     sheet.setFrozenRows(1);
   }
   sheet.getRange(1, 1, sheet.getMaxRows(), head.length).setNumberFormat('@');
+  // 這兩個分頁是給程式用的，手動增刪列會讓各台對不起來：加上「編輯前先提醒」（不是鎖住，仍然可以看、可以複製）。
+  if (sheet.getProtections(SpreadsheetApp.ProtectionType.SHEET).length === 0) {
+    sheet.protect().setDescription('POS 多台共用的資料，請不要手動修改').setWarningOnly(true);
+  }
   return sheet;
 }
 
@@ -219,12 +233,13 @@ function setup() {
   prepareSheet_(book, DEVICE_SHEET, DEVICE_HEAD);
   var props = PropertiesService.getScriptProperties();
   if (!props.getProperty('KEY')) props.setProperty('KEY', newKey_());
-  SpreadsheetApp.getUi().alert('設定完成。\n\n接下來：右上角「部署」→「新增部署作業」→ 類型選「網頁應用程式」→ 執行身分選「我」、誰可以存取選「所有人」→ 部署。\n\n部署好之後回到試算表，從選單「POS 共用」→「顯示連結碼」。');
+  SpreadsheetApp.getUi().alert('設定完成。\n\n接下來：右上角「部署」→「新增部署作業」→ 類型選「網頁應用程式」→ 執行身分選「我」、誰可以存取選「所有人」→ 部署，並把得到的網址（結尾是 /exec）複製起來。\n\n然後回到試算表重新整理，從選單「POS 共用」→「顯示連結碼」，第一次會請你貼上那個網址。');
 }
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('POS 共用')
     .addItem('顯示連結碼', 'showLink')
+    .addItem('更換部署網址', 'changeUrl')
     .addItem('重設鑰匙（所有裝置要重新連結）', 'resetKey')
     .addToUi();
 }
@@ -242,21 +257,9 @@ function showLink() {
     ui.alert('還沒執行 setup。請到「擴充功能 → Apps Script」執行 setup。');
     return;
   }
-  var dep = '';
-  try {
-    dep = deploymentIdFrom_(ScriptApp.getService().getUrl());
-  } catch (err) {
-    dep = '';
-  }
-  if (!dep) {
-    var reply = ui.prompt('請貼上網頁應用程式的網址', '部署之後得到的網址，結尾是 /exec。', ui.ButtonSet.OK_CANCEL);
-    if (reply.getSelectedButton() !== ui.Button.OK) return;
-    dep = deploymentIdFrom_(reply.getResponseText());
-    if (!dep) {
-      ui.alert('這不是網頁應用程式的網址（結尾要是 /exec）。');
-      return;
-    }
-  }
+  // 部署網址第一次要自己貼上（小程式沒辦法可靠地知道自己被部署在哪個網址），之後會記住。
+  var dep = PropertiesService.getScriptProperties().getProperty('DEP') || askUrl_();
+  if (!dep) return;
   var code = 'POS1.' + dep + '.' + key;
   var link = APP_URL + '#link=' + code;
   var html = '<div style="font-family:sans-serif;font-size:14px;line-height:1.6">'
@@ -267,6 +270,25 @@ function showLink() {
     + '<textarea readonly style="width:100%;height:90px;font-size:12px" onclick="this.select()">' + code + '</textarea>'
     + '</div>';
   ui.showModalDialog(HtmlService.createHtmlOutput(html).setWidth(460).setHeight(360), 'POS 連結碼');
+}
+
+// 問部署網址並記下來。回傳部署編號；取消或貼錯回傳空字串。
+function askUrl_() {
+  var ui = SpreadsheetApp.getUi();
+  var reply = ui.prompt('請貼上網頁應用程式的網址', '「部署」之後得到的網址，結尾是 /exec。', ui.ButtonSet.OK_CANCEL);
+  if (reply.getSelectedButton() !== ui.Button.OK) return '';
+  var dep = deploymentIdFrom_(reply.getResponseText());
+  if (!dep) {
+    ui.alert('這不是網頁應用程式的網址（結尾要是 /exec）。');
+    return '';
+  }
+  PropertiesService.getScriptProperties().setProperty('DEP', dep);
+  return dep;
+}
+
+// 重新部署成另一個網址之後使用（平常用不到）。換了之後，所有裝置要用新的連結碼重新連結。
+function changeUrl() {
+  if (askUrl_()) SpreadsheetApp.getUi().alert('已更新。請從選單「顯示連結碼」取得新的連結碼。');
 }
 
 // 懷疑連結碼外流、或有裝置遺失時使用。舊的連結碼立刻失效。
