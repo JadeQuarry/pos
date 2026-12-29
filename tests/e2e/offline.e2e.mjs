@@ -90,6 +90,43 @@ test('畫面顯示的版本與離線快取的版本一致', async () => {
   assert.deepEqual(await page.evaluate(() => caches.keys()), ['pos-' + shown]);
 });
 
+test('這一版是 1.1.0，離線快取裡有優惠與定位的程式', async () => {
+  const page = await h.open(PHONE, [], { serviceWorkers: 'allow' });
+  await controlled(page);
+  await page.locator('#tabs [data-tab="more"]').click();
+  await waitText(page, '#appVersion', '1.1.0');
+  const cached = await page.evaluate(async () => {
+    const cache = await caches.open('pos-1.1.0');
+    return (await cache.keys()).map(r => new URL(r.url).pathname);
+  });
+  for (const file of ['js/promo.js', 'js/geo.js', 'js/view-promos.js']) {
+    assert.ok(cached.some(p => p.endsWith('/' + file)), '離線快取少了 ' + file);
+  }
+});
+
+test('沒有網路時，優惠照樣計算、結帳照樣記下折扣', async () => {
+  const page = await h.open(PHONE, [Object.assign({}, TOTE, { promoId: 'p1' })], { serviceWorkers: 'allow' });
+  await controlled(page);
+  await page.evaluate(async () => {
+    const store = await (await import('./js/store.js')).openStore();
+    await store.savePromo({ id: 'p1', name: '買二送一', type: 'bxgy', scope: 'marked', buy: 2, free: 1, createdAt: 1, updatedAt: 1 });
+    await store.setActivePromo('p1');
+  });
+  await page.context().setOffline(true);
+  await page.reload();
+  await ready(page);
+  for (let i = 0; i < 3; i++) await scan(page, TOTE.barcode);
+  await waitText(page, '#cartTotal', '$700');
+  await page.locator('#btnPay').click();
+  await page.locator('#payQuick [data-quick="exact"]').click();
+  await page.locator('#btnPayDone').click();
+  await waitVisible(page, '#payDone');
+  const sale = (await dbSales(page))[0];
+  assert.deepEqual([sale.subtotal, sale.discount, sale.total], [1050, 350, 700]);
+  await page.context().setOffline(false);
+  noErrors(page);
+});
+
 test('發布新版後出現更新鍵；按下才換成新版，並清掉舊的離線快取', async () => {
   const site = await mkdtemp(path.join(os.tmpdir(), 'pos-update-'));
   const skip = /^(node_modules|\.git|\.superpowers|tests|docs)(\/|$)/;

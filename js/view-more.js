@@ -84,7 +84,7 @@ export function initMore(ctx) {
     if (kind === 'products') {
       const products = searchProducts(ctx.state.products, '', '');
       if (products.length === 0) { toast('還沒有商品，沒有東西可以匯出', 'warn'); return null; }
-      return { name: exportFileName('商品清單', { from: today(), to: today() }), text: productsCsv(products) };
+      return { name: exportFileName('商品清單', { from: today(), to: today() }), text: productsCsv(products, ctx.state.promos) };
     }
     const range = currentRange();
     if (range.error) { toast(range.error, 'error'); return null; }

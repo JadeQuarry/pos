@@ -130,7 +130,7 @@ export function initProducts(ctx) {
     if (!file) return;
     let result;
     try {
-      result = mapImportRows(parseCsv(decodeCsvBytes(await readBytes(file))), ctx.state.products);
+      result = mapImportRows(parseCsv(decodeCsvBytes(await readBytes(file))), ctx.state.products, ctx.state.promos);
     } catch (e) {
       toast('讀不到這個檔案：' + e.message, 'error');
       return;

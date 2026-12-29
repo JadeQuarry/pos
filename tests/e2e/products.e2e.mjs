@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
-  startHarness, PHONE, TOTE, POUCH, COASTER,
+  startHarness, PHONE, TOTE, POUCH, COASTER, B2G1, marked, seedPromos,
   scan, dbProducts, waitText, waitCount, waitVisible, waitHidden, noErrors
 } from './helpers.mjs';
 
@@ -253,6 +253,30 @@ test('匯入 UTF-8 的 CSV：先看摘要，確認後新增與更新', async () 
   assert.deepEqual([umbrella.name, umbrella.price, umbrella.category, umbrella.stock], ['雨傘', 120, '單品', 30]);
   assert.ok(typeof umbrella.id === 'string' && umbrella.id.length > 0 && umbrella.createdAt > 0);
   assert.equal(all.find(p => p.name === '書籤').stock, null);
+  noErrors(page);
+});
+
+test('匯入的 CSV 有「優惠」欄：填名稱就標記，留空就取消標記，名稱找不到的那一列不匯入', async () => {
+  const page = await h.open(PHONE, [TOTE, marked(POUCH, 'p1')]);
+  await seedPromos(page, [B2G1]);
+  await page.locator('#tabs [data-tab="products"]').click();
+  const csv = '\uFEFF條碼,品名,售價,優惠\r\n' +
+    '4710000000001,帆布提袋,350,買二送一\r\n' +
+    '4710000000002,束口收納袋,880,\r\n' +
+    ',新商品,100,買二送一\r\n' +
+    ',寫錯的,200,不存在的優惠\r\n';
+  await page.locator('#prodImportFile').setInputFiles(utf8File('商品.csv', csv));
+  await waitVisible(page, '#dlgImport');
+  await waitText(page, '#importSummary', '將新增 1 項、更新 2 項。');
+  await waitText(page, '#importErrors li', '第 5 列：找不到名稱是「不存在的優惠」的優惠');
+  await page.locator('#btnImportOk').click();
+  await waitHidden(page, '#dlgImport');
+  const all = await dbProducts(page);
+  assert.equal(all.find(p => p.id === 'a').promoId, 'p1');
+  assert.equal(all.find(p => p.id === 'b').promoId, null);
+  assert.equal(all.find(p => p.name === '新商品').promoId, 'p1');
+  assert.equal(all.length, 3);
+  await waitCount(page, '#prodList .row-promo', 2);
   noErrors(page);
 });
 

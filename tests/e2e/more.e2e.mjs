@@ -2,8 +2,8 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
-  startHarness, PHONE, TOTE, POUCH, COASTER, ready, seedSales,
-  scan, dbSales, dbProducts, dbMeta, waitText, waitCount, waitVisible, waitHidden, toastTexts, noErrors
+  startHarness, PHONE, TOTE, POUCH, COASTER, B2G1, NINETY, marked, ready, seedSales, seedPromos, enableGps,
+  scan, dbSales, dbProducts, dbPromos, dbMeta, waitText, waitCount, waitVisible, waitHidden, toastTexts, noErrors
 } from './helpers.mjs';
 
 let h;
@@ -94,6 +94,78 @@ test('每日彙總（全部）：每天一列，作廢不計入營業額', async
   assert.equal(rows.length, 1 + 2);
   assert.match(rows[1], /^\d{4}-\d{2}-\d{2},1,1,880,880,0,0,0,0,0,0,0$/);
   assert.match(rows[2], /^\d{4}-\d{2}-\d{2},1,3,850,850,0,0,0,0,1,350,0$/);
+});
+
+test('有優惠、有記錄位置的交易：銷售明細與交易清單帶出折扣、優惠名稱、緯度、經度', async () => {
+  const CUP = { id: 'd', barcode: '4710000000004', name: '陶瓷杯', category: '餐桌', price: 150, stock: 10, createdAt: 4, updatedAt: 4 };
+  const page = await h.open(PHONE, [marked(TOTE, 'p1'), marked(CUP, 'p1')], {
+    geolocation: { latitude: 24.123456, longitude: 120.654321, accuracy: 12 }, permissions: ['geolocation']
+  });
+  await seedPromos(page, [B2G1], 'p1');
+  await enableGps(page);
+  await waitText(page, '#gpsChipText', '已定位');
+  for (const code of [TOTE.barcode, TOTE.barcode, CUP.barcode]) await scan(page, code);
+  await page.locator('#btnPay').click();
+  await page.locator('#payQuick [data-quick="exact"]').click();
+  await page.locator('#btnPayDone').click();
+  await waitVisible(page, '#payDone');
+  await page.locator('#btnPayNext').click();
+  await openMore(page);
+
+  const detail = lines((await download(page, '[data-export="detail"]')).text);
+  assert.equal(detail.length, 1 + 2);
+  assert.match(detail[1], /,帆布提袋,提袋,350,2,700,0,700,,24\.123456,120\.654321,12$/);
+  assert.match(detail[2], /,陶瓷杯,餐桌,150,1,150,150,0,買二送一,24\.123456,120\.654321,12$/);
+
+  const list = lines((await download(page, '[data-export="list"]')).text);
+  assert.equal(list.length, 1 + 1);
+  assert.match(list[1], /,正常,現金,2,3,700,700,0,850,150,買二送一,24\.123456,120\.654321,12$/);
+
+  const daily = lines((await download(page, '[data-export="daily"]')).text);
+  assert.match(daily[1], /^\d{4}-\d{2}-\d{2},1,3,700,700,0,0,0,0,0,0,150$/);
+  noErrors(page);
+});
+
+test('下載商品清單：「優惠」欄是商品標記的優惠名稱', async () => {
+  const page = await h.open(PHONE, [marked(TOTE, 'p1'), POUCH, marked(COASTER, 'p2')]);
+  await seedPromos(page, [B2G1, NINETY]);
+  await openMore(page);
+  const rows = lines((await download(page, '[data-export="products"]')).text);
+  assert.ok(rows.some(r => /帆布提袋,350,提袋,5,.*,買二送一$/.test(r)), rows.join('\n'));
+  assert.ok(rows.some(r => /木質杯墊,150,餐桌,12,.*,全館 9 折$/.test(r)), rows.join('\n'));
+  assert.ok(rows.some(r => /束口收納袋,880,收納,,.*,$/.test(r)), rows.join('\n'));
+});
+
+test('備份、清除、還原之後：優惠清單、開著的優惠、商品標記與 GPS 設定都回來', async () => {
+  const page = await h.open(PHONE, [marked(TOTE, 'p1'), POUCH]);
+  await seedPromos(page, [B2G1, NINETY], 'p1');
+  await page.evaluate(async function () {
+    const m = await import('./js/store.js');
+    await (await m.openStore()).setMeta('gps', true);
+  });
+  await openMore(page);
+  const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#btnBackup').click()]);
+  const path = await file.path();
+
+  await page.locator('#btnWipe').click();
+  await page.locator('#btnConfirmOk').click();
+  await waitText(page, '#confirmTitle', '最後確認');
+  await Promise.all([page.waitForNavigation(), page.locator('#btnConfirmOk').click()]);
+  await ready(page);
+  assert.deepEqual(await dbPromos(page), []);
+  assert.equal(await dbMeta(page, 'activePromo'), null);
+
+  await openMore(page);
+  await page.locator('#restoreFile').setInputFiles(path);
+  await waitVisible(page, '#dlgConfirm');
+  await Promise.all([page.waitForNavigation(), page.locator('#btnConfirmOk').click()]);
+  await ready(page);
+  assert.deepEqual((await dbPromos(page)).map(p => p.name), ['買二送一', '全館 9 折']);
+  assert.equal(await dbMeta(page, 'activePromo'), 'p1');
+  assert.equal(await dbMeta(page, 'gps'), true);
+  assert.equal((await dbProducts(page)).find(p => p.id === 'a').promoId, 'p1');
+  await waitVisible(page, '#cartPromo');
+  await waitText(page, '#cartPromoName', '買二送一');
 });
 
 test('自訂期間：只匯出起迄日之間的交易', async () => {
@@ -328,6 +400,14 @@ test('「自動停在條碼輸入框」開著時，仍可在商品搜尋欄打�
   await page.keyboard.type('收納');
   await waitCount(page, '#pickerList .tile', 1);
   assert.equal(await page.locator('#pickerSearch').inputValue(), '收納');
+});
+
+test('使用說明裡有優惠與 GPS 的說明', async () => {
+  const page = await h.open(PHONE, []);
+  await openMore(page);
+  const summaries = await page.locator('.help summary').allTextContents();
+  assert.ok(summaries.some(s => s.indexOf('優惠') >= 0), summaries.join('｜'));
+  assert.ok(summaries.some(s => s.indexOf('GPS') >= 0), summaries.join('｜'));
 });
 
 test('顯示版本與資料保存狀態', async () => {
