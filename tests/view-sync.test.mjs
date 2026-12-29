@@ -39,8 +39,11 @@ test('頁首標示：需要使用者處理的才顯示「同步失敗」；雲�
 
 test('說明文字：已同步、待上傳、同步中的進度', () => {
   assert.equal(describeSync(st({}), true), '已同步。');
-  const at = new Date(2026, 11, 29, 9, 5, 0).getTime();
-  assert.match(describeSync(st({ lastSyncAt: at }), true), /^已同步（(12\/29 )?09:05）。$/);
+  // 今天同步的只寫時間；不是今天的，前面多寫月-日。（用「今天」當基準，這個測試哪一天跑結果都一樣。）
+  const today = new Date();
+  today.setHours(9, 5, 0, 0);
+  assert.equal(describeSync(st({ lastSyncAt: today.getTime() }), true), '已同步（09:05）。');
+  assert.equal(describeSync(st({ lastSyncAt: new Date(2020, 0, 2, 9, 5, 0).getTime() }), true), '已同步（01-02 09:05）。');
   assert.equal(describeSync(st({ pending: 2 }), true), '有 2 筆還沒上傳，幾秒內會自動上傳。');
   assert.equal(describeSync(st({ state: 'syncing' }), true), '同步中。');
   assert.equal(describeSync(st({ state: 'syncing', progress: { kind: 'down', done: 500, total: 1280 } }), true), '同步中（下載中：500／1280 列）。');
