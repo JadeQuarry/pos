@@ -305,5 +305,5 @@ export function initPromos(ctx) {
   ctx.on('products', renderList);
   renderList();
 
-  return { show: renderList, activate: activate, openChooser: openChooser };
+  return { show: renderList, activate: activate, openChooser: openChooser, openNew: function () { open(null); } };
 }

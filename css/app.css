@@ -927,3 +927,7 @@ html:not([data-ready]) #app { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .line.flash { animation: none; }
 }
+
+/* 商品表單：還沒有優惠時的說明與「新增優惠」鍵 */
+.promo-empty .hint { margin: 0 0 8px; }
+#pfPromoNote { margin: 6px 0 0; }

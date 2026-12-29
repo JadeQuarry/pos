@@ -14,6 +14,8 @@ export function initProductForm(ctx) {
   const fPromo = $('#pfPromo');
   const order = [fBarcode, fName, fPrice, fStock, fCategory];
 
+  // 按了表單裡的「新增優惠」之後，記下當時已有的優惠；建好就自動選上新的那一個。
+  let promosBeforeAdd = null;
   let editing = null;
   let onSaved = null;
   let saving = false;
@@ -43,7 +45,15 @@ export function initProductForm(ctx) {
     });
   }
 
-  // 「優惠」欄：這個商品參加哪一個優惠。還沒建立任何優惠時整欄不顯示。
+  // 選到的優惠沒有開啟時提醒一下，免得標記了卻以為結帳會自動算。
+  function renderPromoNote() {
+    const note = $('#pfPromoNote');
+    const off = !!fPromo.value && fPromo.value !== ctx.state.activePromoId;
+    note.textContent = off ? '這個優惠目前沒有開啟。到「更多 → 優惠」打勾，結帳才會計算。' : '';
+    note.hidden = !off;
+  }
+
+  // 「優惠」欄：這個商品參加哪一個優惠。還沒建立任何優惠時，改顯示說明與「新增優惠」鍵。
   function renderPromoOptions(selectedId) {
     const promos = ctx.state.promos;
     clear(fPromo);
@@ -53,12 +63,15 @@ export function initProductForm(ctx) {
       fPromo.appendChild(h('option', { value: p.id, text: p.name === text ? p.name : p.name + '（' + text + '）' }));
     });
     fPromo.value = promos.some(function (p) { return p.id === selectedId; }) ? selectedId : '';
-    $('#pfPromoField').hidden = promos.length === 0;
+    fPromo.hidden = promos.length === 0;
+    $('#pfPromoEmpty').hidden = promos.length > 0;
+    renderPromoNote();
   }
 
   // options：{ product }（修改）或 { barcode, note, onSaved }（新增）
   function open(options) {
     const opts = options || {};
+    promosBeforeAdd = null;
     editing = opts.product || null;
     onSaved = opts.onSaved || null;
     saving = false;
@@ -157,6 +170,27 @@ export function initProductForm(ctx) {
   $('#pfCancel').addEventListener('click', function () { closeDialog(dlg); });
   $('#pfDelete').addEventListener('click', remove);
   $('#pfGen').addEventListener('click', generateBarcode);
+
+  fPromo.addEventListener('change', renderPromoNote);
+
+  // 直接在商品表單裡建優惠：優惠表單疊在上面，商品表單填到一半的內容不動。
+  $('#pfPromoAdd').addEventListener('click', function () {
+    promosBeforeAdd = ctx.state.promos.map(function (p) { return p.id; });
+    ctx.promos.openNew();
+  });
+
+  // 優惠有變（新增、修改、開關、刪除）而表單還開著：重畫選單；剛從這裡新增的那一個自動選上。
+  ctx.on('promos', function () {
+    if (!dlg.open) { promosBeforeAdd = null; return; }
+    let selected = fPromo.value;
+    if (promosBeforeAdd) {
+      const before = promosBeforeAdd;
+      const added = ctx.state.promos.filter(function (p) { return before.indexOf(p.id) < 0; });
+      if (added.length === 1) selected = added[0].id;
+      promosBeforeAdd = null;
+    }
+    renderPromoOptions(selected);
+  });
 
   // Enter 跳到下一欄，最後一欄才存檔；避免在條碼欄按 Enter 就把還沒填完的表單送出。
   order.forEach(function (input, i) {

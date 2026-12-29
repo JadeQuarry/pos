@@ -228,7 +228,7 @@
           <summary>優惠（買二送一、打折）</summary>
           <ul>
             <li>在這一頁最上面的「優惠」新增活動：買幾送幾、第幾件打折、滿額折、打折、任選幾件固定價，條件自己填。</li>
-            <li>哪些商品參加：到「商品」分頁點商品，在「優惠」欄選它參加哪一個優惠。優惠設成「全部商品」就不用一個一個選。</li>
+            <li>哪些商品參加：到「商品」分頁點商品，在「優惠」欄選它參加哪一個優惠；還沒有優惠時，那一欄有「新增優惠」鍵可以直接建。優惠設成「全部商品」就不用一個一個選。</li>
             <li>把優惠打開後，結帳時會自動計算，送的、打折的都挑最便宜的。一次只能開一個；收銀頁的「優惠」鍵可以切換或關掉。</li>
             <li>送出去的那件一樣會扣庫存。交易紀錄與匯出的 CSV 會記下折了多少。</li>
           </ul>
@@ -397,9 +397,14 @@
     <input id="pfCategory" type="text" maxlength="20" autocomplete="off" placeholder="例如：文具">
     <div id="pfCats" class="chips" role="group" aria-label="既有分類"></div>
   </div>
-  <div id="pfPromoField" class="field" hidden>
+  <div id="pfPromoField" class="field">
     <label for="pfPromo">優惠</label>
     <select id="pfPromo"></select>
+    <p id="pfPromoNote" class="hint" hidden></p>
+    <div id="pfPromoEmpty" class="promo-empty" hidden>
+      <p class="hint">還沒有優惠。先新增一個（例如買 2 送 1），這個商品才能選它參加。</p>
+      <button id="pfPromoAdd" type="button" class="btn">新增優惠</button>
+    </div>
   </div>
   <div class="dlg-actions">
     <button id="pfDelete" type="button" class="btn danger" hidden>刪除</button>

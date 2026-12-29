@@ -297,11 +297,78 @@ test('新增優惠時沒有刪除鍵', async () => {
 
 // ---------- 商品標記 ----------
 
-test('沒有優惠時，商品表單沒有「優惠」欄', async () => {
+test('沒有優惠時，商品表單的「優惠」欄寫明還沒有優惠，並有「新增優惠」鍵', async () => {
   const page = await openProducts(ALL);
   await page.locator(prodRow('帆布提袋')).click();
   await waitVisible(page, '#dlgProduct');
-  await waitHidden(page, '#pfPromoField');
+  await waitVisible(page, '#pfPromoField');
+  await waitText(page, '#pfPromoEmpty .hint', '還沒有優惠。先新增一個（例如買 2 送 1），這個商品才能選它參加。');
+  await waitVisible(page, '#pfPromoAdd');
+  await waitHidden(page, '#pfPromo');
+  await waitHidden(page, '#pfPromoNote');
+  // 沒有優惠時存檔，不會幫商品加上標記
+  await page.locator('#pfSave').click();
+  await waitHidden(page, '#dlgProduct');
+  assert.equal((await dbProducts(page)).find(p => p.id === 'a').promoId, undefined);
+  noErrors(page);
+});
+
+test('在商品表單按「新增優惠」：建好後回到表單並自動選上，改到一半的內容還在；存檔後商品有標記', async () => {
+  const page = await openProducts(ALL);
+  await page.locator(prodRow('帆布提袋')).click();
+  await waitVisible(page, '#dlgProduct');
+  await page.locator('#pfPrice').fill('360');
+  await page.locator('#pfPromoAdd').click();
+  await waitVisible(page, '#dlgPromo');
+  await page.locator('#prBuy').fill('2');
+  await page.locator('#prFree').fill('1');
+  await page.locator('#prSave').click();
+  await waitHidden(page, '#dlgPromo');
+  await waitVisible(page, '#dlgProduct');
+  await waitVisible(page, '#pfPromo');
+  await waitHidden(page, '#pfPromoEmpty');
+  const promos = await dbPromos(page);
+  assert.equal(promos.length, 1);
+  assert.deepEqual(await page.locator('#pfPromo option').allTextContents(), ['不參加', '買 2 送 1']);
+  assert.equal(await page.locator('#pfPromo').inputValue(), promos[0].id);
+  assert.equal(await page.locator('#pfPrice').inputValue(), '360');
+  // 新建的優惠還沒開，表單上要講清楚
+  await waitText(page, '#pfPromoNote', '這個優惠目前沒有開啟。到「更多 → 優惠」打勾，結帳才會計算。');
+  await page.locator('#pfSave').click();
+  await waitHidden(page, '#dlgProduct');
+  await waitText(page, prodRow('帆布提袋') + ' .row-promo', '買 2 送 1');
+  const saved = (await dbProducts(page)).find(p => p.id === 'a');
+  assert.equal(saved.promoId, promos[0].id);
+  assert.equal(saved.price, 360);
+  noErrors(page);
+});
+
+test('在商品表單按「新增優惠」後取消：回到表單，仍然是還沒有優惠', async () => {
+  const page = await openProducts(ALL);
+  await page.locator(prodRow('帆布提袋')).click();
+  await page.locator('#pfPromoAdd').click();
+  await waitVisible(page, '#dlgPromo');
+  await page.locator('#prCancel').click();
+  await waitHidden(page, '#dlgPromo');
+  await waitVisible(page, '#dlgProduct');
+  await waitVisible(page, '#pfPromoEmpty');
+  await waitHidden(page, '#pfPromo');
+  assert.equal((await dbPromos(page)).length, 0);
+  noErrors(page);
+});
+
+test('商品表單選到沒開啟的優惠時提醒要去打勾；選開著的或不參加就不提醒', async () => {
+  const page = await openProducts(ALL, [B2G1, NINETY], 'p2');
+  await page.locator(prodRow('帆布提袋')).click();
+  await waitVisible(page, '#pfPromo');
+  await waitHidden(page, '#pfPromoNote');
+  await page.locator('#pfPromo').selectOption('p1');
+  await waitText(page, '#pfPromoNote', '這個優惠目前沒有開啟。到「更多 → 優惠」打勾，結帳才會計算。');
+  await page.locator('#pfPromo').selectOption('p2');
+  await waitHidden(page, '#pfPromoNote');
+  await page.locator('#pfPromo').selectOption('');
+  await waitHidden(page, '#pfPromoNote');
+  noErrors(page);
 });
 
 test('有優惠後可在商品表單標記：清單出現貼紙、優惠的參加商品數加一；改回不參加貼紙消失', async () => {
