@@ -1,7 +1,8 @@
 // 啟動程式：開資料庫、接上各分頁、切換分頁、處理掃描槍。
 
 import { openStore } from './store.js';
-import { dayKey } from './core.js';
+import { dayKey, indexByBarcode } from './core.js';
+import { createSync } from './sync.js';
 import { dailySummary, backupDue } from './csv.js';
 import { priceCart, markedIdsFor } from './promo.js';
 import { createScanDetector, classifyKey, keyCharFromEvent } from './scanner.js';
@@ -14,8 +15,42 @@ import { initProducts } from './view-products.js';
 import { initSales } from './view-sales.js';
 import { initMore } from './view-more.js';
 import { initPromos } from './view-promos.js';
+import { initSync } from './view-sync.js';
 
 const DEFAULT_SHOP_NAME = 'POS 收銀';
+
+// 多台共用的連結設定（小程式位置、鑰匙、這台的編號）只放在這裡，不進資料庫與備份檔。
+const SYNC_STORAGE_KEY = 'pos-sync';
+
+const syncConfig = {
+  get: function () {
+    try {
+      const value = JSON.parse(localStorage.getItem(SYNC_STORAGE_KEY));
+      return value && typeof value === 'object' ? value : null;
+    } catch (e) {
+      return null;
+    }
+  },
+  set: function (value) {
+    try { localStorage.setItem(SYNC_STORAGE_KEY, JSON.stringify(value)); } catch (e) { /* 存不了：這次開著的期間照常同步，重開後要重新連結 */ }
+  },
+  clear: function () {
+    try { localStorage.removeItem(SYNC_STORAGE_KEY); } catch (e) { /* 沒有也沒關係 */ }
+  }
+};
+
+// 用「…/pos/#link=連結碼」開啟時，把網址裡的連結碼拿出來，並立刻從網址列拿掉（鑰匙不留在網址與瀏覽紀錄的這一頁）。
+// 回傳原本的網址；不是這種網址就回傳空字串。
+function takeLinkFromUrl() {
+  const href = location.href;
+  if ((location.hash || '').indexOf('#link=') !== 0) return '';
+  try {
+    history.replaceState(null, '', location.pathname + location.search);
+  } catch (e) {
+    location.hash = '';
+  }
+  return href;
+}
 
 // 頁首定位標示上的字。
 const GPS_CHIP_TEXT = { ok: '已定位', searching: '定位中', denied: '未允許', unsupported: '無定位' };
@@ -76,7 +111,14 @@ function initOffline() {
 }
 
 async function main() {
+  let linkFromUrl = takeLinkFromUrl();
   const store = await openStore();
+  // 多台共用的同步引擎。畫面都接好之後才啟動（見下面的 sync.start），別台的資料進來時畫面才收得到通知。
+  const sync = createSync({
+    store: store,
+    config: syncConfig,
+    isOnline: function () { return navigator.onLine !== false; }
+  });
   const state = {
     products: [],
     byBarcode: {},
@@ -97,6 +139,7 @@ async function main() {
   const ctx = {
     store: store,
     state: state,
+    sync: sync,
 
     on: function (name, fn) {
       (listeners[name] = listeners[name] || []).push(fn);
@@ -111,8 +154,7 @@ async function main() {
 
     reloadProducts: async function () {
       state.products = await store.getAllProducts();
-      state.byBarcode = {};
-      state.products.forEach(function (p) { if (p.barcode) state.byBarcode[p.barcode] = p; });
+      state.byBarcode = indexByBarcode(state.products);
       ctx.emit('products');
     },
 
@@ -161,9 +203,39 @@ async function main() {
       ctx.emit('sales');
     },
 
+    // ---------- 多台共用 ----------
+
+    // 這段文字如果是連結碼，就開啟連結確認並回傳 true。
+    tryLinkCode: function (text) {
+      return !!views.sync && views.sync.tryLink(text);
+    },
+
+    // 下載一份備份檔（連結時選「取代」之前會先做）。
+    downloadBackup: function () {
+      return views.more.downloadBackup();
+    },
+
+    // 整份資料可能都變了（剛連結、剛收到別台的資料）：全部重新讀取。
+    reloadAll: async function () {
+      state.settings.shopName = await store.getMeta('shopName', '');
+      await ctx.reloadProducts();
+      await ctx.reloadPromos();
+      applySettings();
+      await refreshToday();
+      await refreshBackupDot();
+      ctx.emit('sales');
+    },
+
+    layoutHeader: layoutHeader,
     switchTab: switchTab,
     applySettings: applySettings
   };
+
+  // 定位與同步兩個標示都在時，手機的頁首會太擠，交給樣式把正常的那個縮成只剩圖示。
+  function layoutHeader() {
+    const both = !$('#gpsChip').hidden && !$('#syncChip').hidden;
+    $('#top').classList.toggle('chips-2', both);
+  }
 
   function applySettings() {
     $('#shopName').textContent = state.settings.shopName || DEFAULT_SHOP_NAME;
@@ -198,6 +270,7 @@ async function main() {
     const info = $('#gpsInfo');
     info.textContent = on ? '定位狀態：' + gpsDetail() : '';
     info.hidden = !on || status === 'off';
+    layoutHeader();
   }
 
   // 開關打開就開始追蹤（第一次瀏覽器會詢問是否允許），關掉就停。
@@ -228,7 +301,12 @@ async function main() {
   }
 
   // 超過 7 天沒備份、期間又有新交易，就在「更多」分頁標一個提醒點。
+  // 已連結多台共用時不提醒：資料在雲端也有一份，還沒傳上去的由頁首的同步標示提醒。
   async function refreshBackupDot() {
+    if (sync.linked()) {
+      $('#tabs [data-tab="more"]').classList.remove('has-dot');
+      return;
+    }
     const last = await store.getMeta('lastBackupAt', null);
     const sales = last ? await store.getSalesInRange(dayKey(last), '9999-12-31') : await store.getAllSales();
     const due = backupDue(last, sales.map(function (s) { return s.time; }), Date.now());
@@ -250,6 +328,7 @@ async function main() {
       else b.removeAttribute('aria-current');
     });
     if (views[name] && views[name].show) views[name].show();
+    ctx.emit('tab');
     refocusScanBox();
   }
 
@@ -264,7 +343,37 @@ async function main() {
   views.sales = initSales(ctx);
   views.more = initMore(ctx);
   ctx.promos = initPromos(ctx);
+  views.sync = initSync(ctx);
   ctx.on('backup', refreshBackupDot);
+  ctx.on('linked', refreshBackupDot);
+
+  // 別台的資料套用進來之後，把受影響的畫面重新讀一次。
+  sync.onRemote(async function (changes) {
+    try {
+      if (changes.settings) {
+        state.settings.shopName = await store.getMeta('shopName', '');
+        applySettings();
+        if (state.tab === 'more' && document.activeElement !== $('#setShopName')) $('#setShopName').value = state.settings.shopName || '';
+      }
+      if (changes.products) await ctx.reloadProducts();
+      if (changes.promos || changes.settings) await ctx.reloadPromos();
+      if (changes.sales) {
+        await refreshToday();
+        ctx.emit('sales');
+      }
+    } catch (e) { /* 讀取失敗：下次同步或切換分頁時會再更新 */ }
+  });
+
+  // 之前連結過就接著同步。這時畫面還沒顯示、不能結帳，所以單號一定帶得到這台的代號。
+  await sync.start();
+
+  // 網路恢復、或回到這個 App 時，馬上同步一次（放在背景時計時器可能被暫停）。
+  window.addEventListener('online', function () {
+    if (sync.linked()) sync.syncNow();
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && sync.linked()) sync.syncNow();
+  });
 
   // 點完按鈕或關掉視窗後，焦點常會跑掉；稍等畫面更新完再放回條碼框。
   document.addEventListener('click', function () { setTimeout(refocusScanBox, 0); });
@@ -300,6 +409,8 @@ async function main() {
     const code = rawCode.trim();
     if (!code) return;
     ctx.pay.dismissIfFinished();   // 上一筆的完成畫面還開著就收起，繼續處理這次掃描
+    // 刷到的是「連結新裝置」的 QR 碼：開啟連結確認，不當成商品條碼。
+    if (ctx.tryLinkCode(code)) return;
     const dlg = topDialog();
     if (dlg && dlg.id === 'dlgProduct') { ctx.productForm.setBarcode(code); return; }
     if (dlg && dlg.id !== 'dlgPicker') {
@@ -358,6 +469,14 @@ async function main() {
   // 畫面顯示出來之後才能聚焦（隱藏中的元素收不到焦點）。
   refocusScanBox();
   initOffline();
+
+  // 用連結網址開啟（掃了「連結新裝置」的 QR 碼）：問要不要連結。App 已經開著時再掃一次也一樣。
+  if (linkFromUrl) ctx.tryLinkCode(linkFromUrl);
+  linkFromUrl = '';
+  window.addEventListener('hashchange', function () {
+    const href = takeLinkFromUrl();
+    if (href) ctx.tryLinkCode(href);
+  });
 }
 
 main().catch(function (e) {

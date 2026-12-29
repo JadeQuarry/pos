@@ -122,28 +122,43 @@ export function initMore(ctx) {
 
   async function renderBackupInfo() {
     const last = await store.getMeta('lastBackupAt', null);
-    $('#backupInfo').textContent = last
-      ? '上次備份：' + dateTimeText(last).slice(0, 16)
-      : '尚未備份。資料只存在這台裝置，建議每週下載一次備份檔。';
+    const when = last ? '上次備份：' + dateTimeText(last).slice(0, 16) + '。' : '';
+    if (ctx.sync.linked()) {
+      $('#backupInfo').textContent = when + '已連結多台共用，雲端的試算表也有一份資料；想另外留一份的話，隨時可以下載備份檔。';
+    } else {
+      $('#backupInfo').textContent = last ? when.slice(0, -1) : '尚未備份。資料只存在這台裝置，建議每週下載一次備份檔。';
+    }
+  }
+
+  // 下載一份備份檔。失敗會丟出錯誤。
+  async function downloadBackup() {
+    const data = await store.exportAll();
+    const now = Date.now();
+    const backup = buildBackup({ products: data.products, sales: data.sales, meta: data.meta, exportedAt: now });
+    downloadFile(backupFileName(now), JSON.stringify(backup), 'application/json');
+    await store.setMeta('lastBackupAt', now);
+    await renderBackupInfo();
+    ctx.emit('backup');
   }
 
   $('#btnBackup').addEventListener('click', async function () {
     try {
-      const data = await store.exportAll();
-      const now = Date.now();
-      const backup = buildBackup({ products: data.products, sales: data.sales, meta: data.meta, exportedAt: now });
-      downloadFile(backupFileName(now), JSON.stringify(backup), 'application/json');
-      await store.setMeta('lastBackupAt', now);
+      await downloadBackup();
     } catch (e) {
       toast('備份失敗：' + e.message, 'error');
       return;
     }
     toast('已下載備份檔');
-    await renderBackupInfo();
-    ctx.emit('backup');
   });
 
-  $('#btnRestore').addEventListener('click', function () { restoreInput.click(); });
+  $('#btnRestore').addEventListener('click', function () {
+    // 還原是把整份資料換掉；連結中這樣做，各台的資料會對不起來。
+    if (ctx.sync.linked()) {
+      toast('已連結多台共用時不能還原備份。要還原的話，先解除連結。', 'warn');
+      return;
+    }
+    restoreInput.click();
+  });
 
   restoreInput.addEventListener('change', async function () {
     const file = restoreInput.files && restoreInput.files[0];
@@ -231,7 +246,9 @@ export function initMore(ctx) {
   $('#btnWipe').addEventListener('click', async function () {
     const first = await confirmBox({
       title: '清除全部資料？',
-      message: '商品、交易紀錄與設定都會刪除，不能復原。\n建議先下載備份檔。',
+      message: ctx.sync.linked()
+        ? '這台的商品、交易紀錄與設定都會刪除，不能復原；這台也會解除連結。\n雲端和其他裝置的資料不受影響。建議先下載備份檔。'
+        : '商品、交易紀錄與設定都會刪除，不能復原。\n建議先下載備份檔。',
       okText: '繼續',
       danger: true
     });
@@ -244,6 +261,8 @@ export function initMore(ctx) {
     });
     if (!second) return;
     try {
+      // 先解除連結並丟掉這台的識別碼：流水號歸零之後，不能再沿用同一個裝置代號。
+      await ctx.sync.unlink({ forget: true });
       await store.clearAll();
     } catch (e) {
       toast('清除失敗：' + e.message, 'error');
@@ -251,6 +270,9 @@ export function initMore(ctx) {
     }
     restart();
   });
+
+  // 連結或解除連結之後，備份那一段的說明要跟著換。
+  ctx.on('linked', renderBackupInfo);
 
   function show() {
     $('#setShopName').value = settings.shopName || '';
@@ -265,5 +287,5 @@ export function initMore(ctx) {
     renderStorageInfo();
   }
 
-  return { show: show };
+  return { show: show, downloadBackup: downloadBackup };
 }

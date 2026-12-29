@@ -19,9 +19,15 @@ async function cachedFiles() {
 test('離線快取清單包含 js、css、fonts、icons 底下每一個會用到的檔案', async () => {
   const cached = await cachedFiles();
   const expected = [];
-  for (const dir of ['js', 'css']) {
-    for (const name of await readdir(path.join(ROOT, dir))) expected.push(dir + '/' + name);
-  }
+  // 子資料夾（例如 js/vendor）裡的檔案也要算。
+  const walk = async (dir) => {
+    for (const entry of await readdir(path.join(ROOT, dir), { withFileTypes: true })) {
+      if (entry.isDirectory()) await walk(dir + '/' + entry.name);
+      else expected.push(dir + '/' + entry.name);
+    }
+  };
+  for (const dir of ['js', 'css']) await walk(dir);
+  assert.ok(expected.indexOf('js/vendor/qrcode.js') >= 0, '應該要檢查到子資料夾裡的檔案');
   for (const name of await readdir(path.join(ROOT, 'fonts'))) {
     if (name.endsWith('.woff2')) expected.push('fonts/' + name);
   }

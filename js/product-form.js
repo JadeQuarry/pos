@@ -19,6 +19,7 @@ export function initProductForm(ctx) {
   let editing = null;
   let onSaved = null;
   let saving = false;
+  let stockAtOpen = '';   // 表單打開時庫存欄的內容，用來判斷使用者有沒有動過
 
   function setError(input, box, message) {
     box.textContent = message || '';
@@ -83,6 +84,7 @@ export function initProductForm(ctx) {
     fName.value = editing ? editing.name : '';
     fPrice.value = editing ? String(editing.price) : '';
     fStock.value = editing && editing.stock !== null && editing.stock !== undefined ? String(editing.stock) : '';
+    stockAtOpen = fStock.value;
     fCategory.value = editing ? editing.category : '';
     $('#pfDelete').hidden = !editing;
     $('#pfSave').disabled = false;
@@ -119,8 +121,11 @@ export function initProductForm(ctx) {
     const record = editing
       ? Object.assign({}, editing, checked.value, mark, { updatedAt: now })
       : Object.assign({ id: uid(), createdAt: now, updatedAt: now }, checked.value, mark);
+    // 修改時沒動庫存欄位：保留資料庫裡現在的數量。多台共用時，表單開著的期間別台可能剛賣掉幾個，
+    // 不能把打開表單當時的舊數字存回去。
+    const keepStock = !!editing && fStock.value.trim() === stockAtOpen;
     try {
-      await ctx.store.putProduct(record);
+      await ctx.store.putProduct(record, keepStock ? { keepStock: true } : undefined);
       await ctx.reloadProducts();
     } catch (e) {
       saving = false;
@@ -157,10 +162,12 @@ export function initProductForm(ctx) {
 
   async function generateBarcode() {
     let seq = await ctx.store.getMeta('barcodeSeq', 0);
+    // 多台共用時把這台的編號放進條碼，兩台才不會產生同一個；沒連結是 0，和以前產生的一樣。
+    const device = ctx.store.getSync();
     let code;
     do {
       seq += 1;
-      code = makeInternalBarcode(seq);
+      code = makeInternalBarcode(seq, device ? device.no : 0);
     } while (findDuplicateBarcode(ctx.state.products, code, null));
     await ctx.store.setMeta('barcodeSeq', seq);
     setBarcode(code);

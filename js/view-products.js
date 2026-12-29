@@ -1,11 +1,12 @@
 // 商品頁：清單、搜尋、分類篩選、新增與修改、CSV 批次匯入。
 
-import { searchProducts, categoriesOf, uid } from './core.js';
+import { searchProducts, categoriesOf, duplicateBarcodes, uid } from './core.js';
 import { decodeCsvBytes, parseCsv, mapImportRows, productTemplateCsv } from './csv.js';
 import { $, h, clear, money, toast, openDialog, closeDialog, downloadFile } from './ui.js';
 
 const MAX_ROWS = 500;
 const MAX_ERRORS_SHOWN = 5;
+const MAX_DUPS_SHOWN = 3;
 
 function tracksStock(p) {
   return p.stock !== null && p.stock !== undefined;
@@ -31,8 +32,23 @@ export function initProducts(ctx) {
 
   // ---------- 清單 ----------
 
+  // 多台合併之後，可能有兩個商品用了同一個條碼：提醒使用者處理。
+  function renderDupNote(products) {
+    const note = $('#prodDupNote');
+    const dups = duplicateBarcodes(products);
+    note.hidden = dups.length === 0;
+    if (dups.length === 0) { note.textContent = ''; return; }
+    const shown = dups.slice(0, MAX_DUPS_SHOWN).map(function (d) {
+      return d.barcode + '（' + d.products.map(function (p) { return '「' + p.name + '」'; }).join('') + '）';
+    });
+    note.textContent = '有商品用了同一個條碼：' + shown.join('、') +
+      (dups.length > MAX_DUPS_SHOWN ? '，另外還有 ' + (dups.length - MAX_DUPS_SHOWN) + ' 組' : '') +
+      '。刷條碼時會用比較晚修改的那一個；請把多的刪掉，或改掉其中一個的條碼。';
+  }
+
   function render() {
     const products = ctx.state.products;
+    renderDupNote(products);
     const cats = categoriesOf(products);
     if (cat && cats.indexOf(cat) < 0) cat = '';
 

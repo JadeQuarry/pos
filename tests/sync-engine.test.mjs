@@ -94,7 +94,7 @@ test('還沒連結：狀態是關閉，結帳不會連到雲端', async () => {
   const w = world();
   const a = await device(w);
   await a.sync.start();
-  assert.deepEqual(a.sync.status(), { state: 'off', pending: 0, lastSyncAt: null, error: '', clockOff: false, device: null, skipped: [], progress: null });
+  assert.deepEqual(a.sync.status(), { state: 'off', pending: 0, lastSyncAt: null, error: '', errorCode: '', clockOff: false, device: null, skipped: [], progress: null });
   assert.equal(a.sync.linked(), false);
   assert.equal(a.sync.linkCode(), '');
   await a.store.putProduct(TOTE);
@@ -140,10 +140,13 @@ test('第一台連結：原有的商品、交易、優惠、設定全部上傳�
 test('連結碼不對、鑰匙不對、連不上：連結失敗並說明原因，這台維持沒連結', async () => {
   const w = world();
   const a = await device(w);
-  await assert.rejects(() => a.sync.link('亂打的', { mode: 'merge' }), /連結碼不對/);
-  await assert.rejects(() => a.sync.link(formatLinkCode({ dep: DEP, key: 'wrongwrongwrongwrong' }), { mode: 'merge' }), /鑰匙/);
+  // 錯誤帶代碼（code），畫面用它決定要怎麼說明
+  await assert.rejects(() => a.sync.link('亂打的', { mode: 'merge' }), (e) => e.code === 'format' && /連結碼不對/.test(e.message));
+  await assert.rejects(() => a.sync.link(formatLinkCode({ dep: DEP, key: 'wrongwrongwrongwrong' }), { mode: 'merge' }), (e) => e.code === 'key' && /鑰匙/.test(e.message));
+  await assert.rejects(() => a.sync.cloudInfo(formatLinkCode({ dep: DEP, key: 'wrongwrongwrongwrong' })), (e) => e.code === 'key');
   a.online = false;
-  await assert.rejects(() => a.sync.link(CODE, { mode: 'merge' }), /連不上雲端/);
+  await assert.rejects(() => a.sync.link(CODE, { mode: 'merge' }), (e) => e.code === 'network' && /連不上雲端/.test(e.message));
+  await assert.rejects(() => a.sync.cloudInfo(CODE), (e) => e.code === 'network');
   assert.equal(a.sync.linked(), false);
   assert.equal(a.sync.status().state, 'off');
   assert.equal(a.store.getSync(), null);
@@ -246,9 +249,11 @@ test('雲端收到了但回應在半路不見：下次重送，別台的交易�
   await a.sync.syncNow();
   assert.equal(a.sync.status().state, 'error');
   assert.equal(a.sync.status().error, '連不上雲端');
+  assert.equal(a.sync.status().errorCode, 'network');
   assert.equal(a.sync.status().pending, 1);
   await a.sync.syncNow();
   assert.equal(a.sync.status().state, 'idle');
+  assert.equal(a.sync.status().errorCode, '');
   assert.equal(a.sync.status().pending, 0);
   await b.sync.syncNow();
   assert.equal((await b.store.getAllSales()).length, 1);
@@ -338,6 +343,7 @@ test('鑰匙被重設：狀態變成失敗並說明要重新連結，資料不�
   await a.sync.syncNow();
   assert.equal(a.sync.status().state, 'error');
   assert.equal(a.sync.status().error, '連結已失效，請重新連結');
+  assert.equal(a.sync.status().errorCode, 'key');
   assert.equal(a.sync.status().pending, 1);
   assert.equal(a.timers.length, 0);
   assert.equal((await a.store.getAllSales()).length, 1);
@@ -386,6 +392,24 @@ test('解除連結後結帳不再標成待上傳；重新連結後，這段期�
   assert.equal((await b.store.getAllSales()).length, 3, '解除前沒傳到的、解除期間賣的，重新連結後都補上');
   assert.equal(await a.stock('a'), 16);
   assert.equal(await b.stock('a'), 16);
+});
+
+test('unlink 的 forget：連這台的識別碼也丟掉（清除全部資料時用），之後再連結會拿到新的代號', async () => {
+  const w = world();
+  const { a, b } = await linkedPair(w);
+  await a.sync.unlink({ forget: true });
+  assert.equal(a.config(), null);
+  const back = await a.sync.link(CODE, { mode: 'merge' });
+  assert.deepEqual(back.device, { no: 3, code: 'C' });
+  // 還沒連結的裝置呼叫 unlink：不出錯；沒說要丟就保留識別碼
+  const c = await device(w);
+  await c.sync.cloudInfo(CODE);
+  const id = c.config().deviceId;
+  await c.sync.unlink();
+  assert.deepEqual(c.config(), { deviceId: id });
+  await c.sync.unlink({ forget: true });
+  assert.equal(c.config(), null);
+  assert.equal(b.sync.linked(), true);
 });
 
 test('資料很多時分批：一次最多上傳 ' + PUSH_LIMIT + ' 份、下載 ' + PULL_LIMIT + ' 列，直到全部做完', async () => {

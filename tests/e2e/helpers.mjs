@@ -60,6 +60,8 @@ export async function startHarness() {
       const context = await browser.newContext(settings);
       contexts.push(context);
       if (opts.initScript) await context.addInitScript(opts.initScript);
+      // 多台共用：頁面一開就可能連雲端（例如用 #link= 網址開啟），所以要在載入前就接上假雲端。
+      if (opts.cloud) await routeCloud(context, opts.cloud);
       const page = await context.newPage();
       page.errors = [];
       page.on('pageerror', function (e) { page.errors.push('pageerror: ' + e.message); });
@@ -84,6 +86,28 @@ export async function startHarness() {
       await server.close();
     }
   };
+}
+
+// 多台共用：把送往 Google 的連線交給假雲端（tests/mock-cloud.mjs 的 createCloud）。
+// target 可以是頁面或瀏覽器環境。cloud.offline = true 時讓連線失敗；cloud.requests 記下每一次連線。
+export async function routeCloud(target, cloud) {
+  const context = typeof target.context === 'function' ? target.context() : target;
+  cloud.requests = cloud.requests || [];
+  await context.route('https://script.google.com/**', async function (route) {
+    const request = route.request();
+    cloud.requests.push({ url: request.url(), method: request.method(), type: request.headers()['content-type'] || '' });
+    if (cloud.offline) { await route.abort('internetdisconnected'); return; }
+    let body = null;
+    try { body = JSON.parse(request.postData() || ''); } catch (e) { body = null; }
+    let result;
+    try { result = cloud.handle(body); } catch (e) { await route.abort('failed'); return; }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json; charset=utf-8',
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      body: JSON.stringify(result)
+    });
+  });
 }
 
 export async function ready(page) {

@@ -129,15 +129,21 @@ function makeStore(db) {
     return row ? row.value : undefined;
   }
 
-  async function applyStock(tx, items, sign) {
+  // 這台結帳（sign −1）或作廢（sign ＋1）時改庫存；at 是結帳或作廢的時間。
+  // 沒連結：直接加減。連結後：只有發生在「最後一次盤點」之後的才算——和套用別台資料時是同一條規則，
+  // 這樣就算某一台的時鐘比較快，各台算出來的庫存還是一樣。
+  async function applyStock(tx, items, sign, at) {
     const products = tx.objectStore('products');
     const changes = stockChanges(items, sign);
     for (let i = 0; i < changes.length; i++) {
       const product = await request(products.get(changes[i].productId));
-      if (tracksStock(product)) {
-        product.stock += changes[i].delta;
-        products.put(product);
+      if (!tracksStock(product)) continue;
+      if (syncDevice) {
+        const stock = await metaValue(tx, 'stock:' + product.id);
+        if (stock && stock.base !== null && stock.base !== undefined && !(at > stock.baseAt)) continue;
       }
+      product.stock += changes[i].delta;
+      products.put(product);
     }
   }
 
@@ -231,7 +237,7 @@ function makeStore(db) {
         });
         meta.put({ key: seqKey, value: seq });
         tx.objectStore('sales').put(sale);
-        await applyStock(tx, sale.items, -1);
+        await applyStock(tx, sale.items, -1, sale.time);
         mark(tx, 'sale', sale.id, sale.time);
         return sale;
       });
@@ -246,7 +252,7 @@ function makeStore(db) {
         sale.voided = true;
         sale.voidedAt = time;
         sales.put(sale);
-        await applyStock(tx, sale.items, 1);
+        await applyStock(tx, sale.items, 1, time);
         if (syncDevice) {
           const list = (await metaValue(tx, 'sync:voided')) || [];
           if (!list.some(function (e) { return e.id === sale.id; })) list.push(voidedEntry(sale));
@@ -269,6 +275,11 @@ function makeStore(db) {
 
     getAllSales: function () {
       return readAll('sales').then(function (list) { return list.sort(byTime); });
+    },
+
+    // 交易筆數（含作廢）。
+    countSales: function () {
+      return request(db.transaction('sales', 'readonly').objectStore('sales').count());
     },
 
     getMeta: function (key, fallback) {

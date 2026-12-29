@@ -202,6 +202,8 @@ export function initCheckout(ctx) {
   function submitText(text) {
     const q = String(text || '').trim();
     if (!q) return;
+    // 貼上或刷進來的是多台共用的連結碼：開啟連結確認，不當成條碼或品名。
+    if (ctx.tryLinkCode(q)) return;
     const product = ctx.findByBarcode(q);
     if (product) { add(product); return; }
     const matches = searchProducts(ctx.state.products, q, '');

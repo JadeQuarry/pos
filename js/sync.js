@@ -19,8 +19,8 @@ const MESSAGES = {
   network: '連不上雲端'
 };
 
-function syncError(code) {
-  const e = new Error(MESSAGES[code] || MESSAGES.network);
+function syncError(code, message) {
+  const e = new Error(message || MESSAGES[code] || MESSAGES.network);
   e.code = code;
   return e;
 }
@@ -81,6 +81,7 @@ export function createSync(deps) {
       pending: pending,
       lastSyncAt: lastSyncAt,
       error: error,
+      errorCode: errorCode,
       clockOff: clockOff,
       device: linked() ? { no: cfg.no, code: cfg.code } : null,
       skipped: skipped.map(function (s) { return { kind: s.kind, id: s.id }; }),
@@ -285,10 +286,11 @@ export function createSync(deps) {
     try {
       res = await post(link.dep, { v: 1, key: link.key, op: 'hello', device: { id: deviceId } });
     } catch (e) {
-      throw new Error(MESSAGES.network);
+      throw syncError('network');
     }
     if (!res || res.ok !== true) {
-      throw new Error(res && res.error === 'key' ? '連結碼不對，或鑰匙已經重設' : MESSAGES.server);
+      if (res && res.error === 'key') throw syncError('key', '連結碼不對，或鑰匙已經重設');
+      throw syncError(res && res.error === 'busy' ? 'busy' : 'server');
     }
     return res;
   }
@@ -328,7 +330,7 @@ export function createSync(deps) {
     // 連結前先問雲端目前有幾列資料（用來決定要不要問「合併」還是「取代」）。
     cloudInfo: async function (text) {
       const link = parseLinkCode(text);
-      if (!link) throw new Error('連結碼不對');
+      if (!link) throw syncError('format', '連結碼不對');
       const res = await hello(link, deviceIdOf());
       return { rows: res.rev };
     },
@@ -337,7 +339,7 @@ export function createSync(deps) {
     // 連結碼不對或連不上雲端會丟出錯誤；之後的同步如果沒做完，這台仍算已連結，會自動重試。
     link: async function (text, options) {
       const link = parseLinkCode(text);
-      if (!link) throw new Error('連結碼不對');
+      if (!link) throw syncError('format', '連結碼不對');
       if (linked()) throw new Error('這台已經連結了，要先解除連結');
       const deviceId = deviceIdOf();
       const res = await hello(link, deviceId);
@@ -351,16 +353,18 @@ export function createSync(deps) {
       return status();
     },
 
-    // 解除連結：這台的資料留著，不再同步。
-    unlink: async function () {
+    // 解除連結：這台的資料留著，不再同步。這台的識別碼也留著，之後連回來還是同一個代號。
+    // options.forget：連識別碼也丟掉（清除全部資料時用——流水號歸零了，不能再沿用同一個代號）。
+    unlink: async function (options) {
       cancel();
       if (running) {
         try { await running; } catch (ignore) { /* 做到哪裡算哪裡 */ }
       }
       cancel();
-      const deviceId = cfg ? cfg.deviceId : null;
+      const saved = config.get();
+      const deviceId = cfg ? cfg.deviceId : (saved && saved.deviceId ? saved.deviceId : null);
       cfg = null;
-      if (deviceId) config.set({ deviceId: deviceId });
+      if (deviceId && !(options && options.forget)) config.set({ deviceId: deviceId });
       else config.clear();
       store.setSync(null);
       await store.clearSyncState();

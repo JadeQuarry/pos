@@ -18,6 +18,8 @@ const FILES = [
   'js/store.js',
   'js/sync-core.js',
   'js/sync.js',
+  'js/view-sync.js',
+  'js/vendor/qrcode.js',
   'js/ui.js',
   'js/version.js',
   'js/product-form.js',

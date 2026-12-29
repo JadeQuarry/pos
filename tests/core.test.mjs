@@ -460,3 +460,54 @@ test('makeInternalBarcode：把裝置編號放進條碼，兩台不會產生同�
   assert.equal(makeInternalBarcode(5, 123).slice(0, 4), '2023', '裝置編號超過兩位數時取後兩位');
   assert.equal(makeInternalBarcode(5, 123).length, 13);
 });
+
+// ---------- 條碼對照與重複條碼（多台合併後可能出現） ----------
+
+test('indexByBarcode：條碼對到商品；沒有條碼的不列入', async () => {
+  const { indexByBarcode } = await import('../js/core.js');
+  const a = { id: 'a', barcode: '111', name: 'A', updatedAt: 5 };
+  const b = { id: 'b', barcode: '', name: 'B', updatedAt: 5 };
+  const map = indexByBarcode([a, b]);
+  assert.deepEqual(Object.keys(map), ['111']);
+  assert.equal(map['111'], a);
+});
+
+test('indexByBarcode：兩個商品同一個條碼時，用比較晚修改的；一樣晚就用排在前面的', async () => {
+  const { indexByBarcode } = await import('../js/core.js');
+  const older = { id: 'x1', barcode: '999', name: '舊', updatedAt: 100 };
+  const newer = { id: 'x2', barcode: '999', name: '新', updatedAt: 200 };
+  assert.equal(indexByBarcode([older, newer])['999'], newer);
+  assert.equal(indexByBarcode([newer, older])['999'], newer);
+  const tie = { id: 'x3', barcode: '999', name: '同時', updatedAt: 200 };
+  assert.equal(indexByBarcode([newer, tie])['999'], newer);
+  // 沒有修改時間的當成最舊
+  assert.equal(indexByBarcode([{ id: 'n', barcode: '999', name: '沒時間' }, older])['999'], older);
+});
+
+test('indexByBarcode：條碼剛好是 constructor、__proto__ 這類字也照常對照', async () => {
+  const { indexByBarcode } = await import('../js/core.js');
+  const c = { id: 'c', barcode: 'constructor', name: 'C', updatedAt: 1 };
+  const p = { id: 'p', barcode: '__proto__', name: 'P', updatedAt: 1 };
+  const map = indexByBarcode([c, p]);
+  assert.equal(Object.prototype.hasOwnProperty.call(map, 'constructor'), true);
+  assert.equal(map.constructor, c);
+  assert.equal(Object.prototype.hasOwnProperty.call(map, '__proto__'), true);
+  assert.equal(Object.prototype.hasOwnProperty.call(indexByBarcode([]), 'constructor'), false);
+});
+
+test('duplicateBarcodes：列出被兩個以上商品共用的條碼，各組裡比較晚修改的排前面', async () => {
+  const { duplicateBarcodes } = await import('../js/core.js');
+  const list = [
+    { id: 'a', barcode: '111', name: 'A', updatedAt: 1 },
+    { id: 'b', barcode: '222', name: 'B', updatedAt: 1 },
+    { id: 'c', barcode: '222', name: 'C', updatedAt: 9 },
+    { id: 'd', barcode: '', name: 'D', updatedAt: 1 },
+    { id: 'e', barcode: '', name: 'E', updatedAt: 1 }
+  ];
+  const dups = duplicateBarcodes(list);
+  assert.equal(dups.length, 1);
+  assert.equal(dups[0].barcode, '222');
+  assert.deepEqual(dups[0].products.map((p) => p.id), ['c', 'b']);
+  assert.deepEqual(duplicateBarcodes(list.slice(0, 2)), []);
+  assert.deepEqual(duplicateBarcodes([]), []);
+});

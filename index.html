@@ -25,6 +25,10 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.4"/></svg>
       <span id="gpsChipText"></span>
     </button>
+    <button id="syncChip" type="button" class="sync-chip" aria-label="多台共用的同步狀態，點一下看說明" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.2 18.5a4.4 4.4 0 0 1-.6-8.76 5.6 5.6 0 0 1 10.7 1.3A3.75 3.75 0 0 1 16.9 18.5z"/></svg>
+      <span id="syncChipText"></span>
+    </button>
     <button id="todayChip" type="button" aria-label="今日營業額，點一下看紀錄">
       <span class="chip-label">今日</span><b id="todayTotal" class="num">$0</b>
     </button>
@@ -70,6 +74,7 @@
         <button id="btnProdAdd" type="button" class="btn primary">新增商品</button>
       </div>
       <div id="prodCats" class="chips on-leaf" role="group" aria-label="分類"></div>
+      <p id="prodDupNote" class="note leaf-note" hidden></p>
       <div class="sheet sheet-flush">
         <p id="prodEmpty" class="sheet-empty" hidden></p>
         <ul id="prodList" class="rows"></ul>
@@ -153,6 +158,35 @@
             <button type="button" class="btn" data-export="products">下載</button>
           </li>
         </ul>
+      </div>
+
+      <div id="syncSheet" class="sheet">
+        <h2 class="sheet-title">多台共用</h2>
+        <div id="syncOff">
+          <p class="hint">讓手機、平板、電腦用同一份商品與交易。資料存到你自己 Google 雲端硬碟裡的一份試算表；沒有網路照常結帳，連上後自動補傳。</p>
+          <p class="hint sync-how">第一次要先在電腦上做一次 Google 設定，做法在下面的「使用說明 → 多台裝置共用」。已經有連結碼的話，貼在這裡：</p>
+          <div class="field">
+            <label for="syncCode">連結碼</label>
+            <div class="with-btn">
+              <input id="syncCode" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="600" placeholder="POS1. 開頭的一串字">
+              <button id="btnSyncLink" type="button" class="btn primary">連結</button>
+            </div>
+            <p id="syncCodeError" class="field-error" hidden></p>
+          </div>
+        </div>
+        <div id="syncOn" hidden>
+          <div class="sync-facts">
+            <div><span>這台裝置</span><b id="syncDevice" class="num"></b></div>
+            <div><span>上次同步</span><b id="syncLast"></b></div>
+            <div><span>還沒上傳</span><b id="syncPending"></b></div>
+          </div>
+          <p id="syncStatus" class="hint"></p>
+          <div class="btn-row">
+            <button id="btnSyncNow" type="button" class="btn primary">立即同步</button>
+            <button id="btnSyncShare" type="button" class="btn">連結新裝置</button>
+            <button id="btnSyncUnlink" type="button" class="btn danger">解除連結</button>
+          </div>
+        </div>
       </div>
 
       <div class="sheet">
@@ -510,6 +544,38 @@
   <p class="hint">新增或修改優惠請到「更多」分頁。</p>
   <div class="dlg-actions">
     <button id="btnPromoPickClose" type="button" class="btn">關閉</button>
+  </div>
+</dialog>
+
+<!-- 多台共用：連結確認 -->
+<dialog id="dlgSyncLink" class="dlg" tabindex="-1" aria-labelledby="syncLinkTitle">
+  <h2 id="syncLinkTitle" class="dlg-title">連結這台裝置</h2>
+  <p id="syncLinkInfo" class="confirm-message" aria-live="polite"></p>
+  <div id="syncModeBox" class="sync-mode" hidden>
+    <div id="syncMode" class="segments" role="group" aria-label="這台的資料要怎麼處理">
+      <button type="button" data-mode="merge" aria-pressed="false">合併</button>
+      <button type="button" data-mode="replace" aria-pressed="false">用雲端的取代這台</button>
+    </div>
+    <p id="syncModeHint" class="hint"></p>
+  </div>
+  <p id="syncLinkProgress" class="note sync-progress" aria-live="polite" hidden></p>
+  <div class="dlg-actions">
+    <button id="btnSyncLinkCancel" type="button" class="btn">取消</button>
+    <button id="btnSyncLinkGo" type="button" class="btn primary" disabled>連結</button>
+  </div>
+</dialog>
+
+<!-- 多台共用：連結新裝置 -->
+<dialog id="dlgSyncShare" class="dlg" tabindex="-1" aria-labelledby="syncShareTitle">
+  <h2 id="syncShareTitle" class="dlg-title">連結新裝置</h2>
+  <p class="hint">用新裝置的相機掃這個 QR 碼，會開啟 POS 並問要不要連結。</p>
+  <div class="qr-box"><canvas id="syncQr" width="1" height="1" role="img" aria-label="連結用的 QR 碼"></canvas></div>
+  <p class="hint">或在新裝置開 POS，到「更多 → 多台共用」貼上連結碼：</p>
+  <p id="syncShareCode" class="code-box"></p>
+  <p class="note">連結碼等於鑰匙，拿到的人可以讀寫整份資料。不要傳給別人，也不要把這個畫面截圖貼到公開的地方。</p>
+  <div class="dlg-actions">
+    <button id="btnSyncCopy" type="button" class="btn">複製連結碼</button>
+    <button id="btnSyncShareClose" type="button" class="btn primary">關閉</button>
   </div>
 </dialog>
 

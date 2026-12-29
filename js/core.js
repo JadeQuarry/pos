@@ -341,6 +341,31 @@ export function findDuplicateBarcode(products, barcode, exceptId) {
   return found || null;
 }
 
+// 條碼 → 商品 的對照表（刷條碼時用）。
+// 多台合併之後，可能有兩個商品用了同一個條碼：用比較晚修改的那一個；一樣晚就用排在前面的。
+export function indexByBarcode(products) {
+  const map = Object.create(null);   // 沒有原型，條碼是 constructor 之類的字也不會出錯
+  products.forEach(function (p) {
+    if (!p.barcode) return;
+    const current = map[p.barcode];
+    if (!current || (p.updatedAt || 0) > (current.updatedAt || 0)) map[p.barcode] = p;
+  });
+  return map;
+}
+
+// 被兩個以上商品共用的條碼：[{ barcode, products }]，各組裡比較晚修改的排前面（刷條碼時用的就是第一個）。
+export function duplicateBarcodes(products) {
+  const groups = Object.create(null);
+  products.forEach(function (p) {
+    if (!p.barcode) return;
+    (groups[p.barcode] = groups[p.barcode] || []).push(p);
+  });
+  return Object.keys(groups).filter(function (code) { return groups[code].length > 1; }).map(function (code) {
+    const list = groups[code].slice().sort(function (x, y) { return (y.updatedAt || 0) - (x.updatedAt || 0); });
+    return { barcode: code, products: list };
+  });
+}
+
 function byName(a, b) {
   return str(a.name).localeCompare(str(b.name), 'zh-Hant');
 }

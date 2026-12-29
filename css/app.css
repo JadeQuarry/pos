@@ -106,8 +106,8 @@ html:not([data-ready]) #app { visibility: hidden; }
 }
 #todayChip b { margin-left: 8px; color: #fff; font-size: 21px; }
 
-/* 定位標示：記錄位置開著時才出現。 */
-.gps-chip {
+/* 定位標示：記錄位置開著時才出現。同步標示：連結多台共用後才出現。兩個長得一樣。 */
+.gps-chip, .sync-chip {
   flex: none;
   margin-left: 8px;
   display: flex;
@@ -121,7 +121,7 @@ html:not([data-ready]) #app { visibility: hidden; }
   font-size: 13px;
   white-space: nowrap;
 }
-.gps-chip svg {
+.gps-chip svg, .sync-chip svg {
   width: 16px; height: 16px;
   margin-right: 3px;
   fill: none;
@@ -129,9 +129,15 @@ html:not([data-ready]) #app { visibility: hidden; }
   stroke-width: 1.8;
   stroke-linejoin: round;
 }
-.gps-chip.ok { color: #fff; }
-.gps-chip.bad { border-color: var(--sticker); color: var(--sticker); }
-.gps-chip + #todayChip { margin-left: 8px; }
+.gps-chip.ok, .sync-chip.ok { color: #fff; }
+.gps-chip.bad, .sync-chip.bad { border-color: var(--sticker); color: var(--sticker); }
+.sync-chip + #todayChip { margin-left: 8px; }
+/* 手機上兩個標示都在時位子不夠：一切正常的那個只留圖示，有狀況的才顯示文字。 */
+@media (max-width: 430px) {
+  #top.chips-2 .gps-chip.ok span, #top.chips-2 .sync-chip.ok span { display: none; }
+  #top.chips-2 .gps-chip.ok, #top.chips-2 .sync-chip.ok { padding: 0 7px; }
+  #top.chips-2 .gps-chip.ok svg, #top.chips-2 .sync-chip.ok svg { margin-right: 0; }
+}
 
 #main { flex: 1 1 auto; min-height: 0; }
 .view { height: 100%; }
@@ -950,3 +956,46 @@ html:not([data-ready]) #app { visibility: hidden; }
 /* 商品表單：還沒有優惠時的說明與「新增優惠」鍵 */
 .promo-empty .hint { margin: 0 0 8px; }
 #pfPromoNote { margin: 6px 0 0; }
+
+/* ---------- 多台共用 ---------- */
+
+.sync-how { margin-top: 8px; }
+#syncOff .field { margin: 10px 0 0; }
+.sync-facts { display: flex; padding-bottom: 10px; border-bottom: 1px dashed var(--rule); }
+.sync-facts div { flex: 1; min-width: 0; }
+.sync-facts span { display: block; font-size: 13px; color: var(--ink-soft); }
+.sync-facts b { display: block; font-weight: 500; }
+.sync-facts b.num { font-size: 25px; line-height: 1.1; font-weight: 600; }
+#syncStatus { margin-top: 10px; }
+
+.sync-mode { margin-top: 12px; }
+.sync-mode .segments { margin: 0 0 6px; }
+.sync-progress { margin: 12px 0 4px; }
+.sync-progress.failed { border-left-color: var(--alert); color: var(--alert); }
+
+.qr-box { margin: 12px 0; text-align: center; }
+.qr-box canvas {
+  display: inline-block;
+  max-width: 100%;
+  image-rendering: pixelated;
+  vertical-align: top;
+}
+.code-box {
+  margin: 6px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--paper-shade);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.45;
+  word-break: break-all;
+  -webkit-user-select: all;
+  user-select: all;
+}
+
+/* 深綠底上的提醒（商品頁：條碼重複） */
+.leaf-note { margin: 0 0 10px; border-radius: 4px; color: var(--ink); }
+@media (min-width: 900px) {
+  .sheet-view > .leaf-note { max-width: 760px; }
+}

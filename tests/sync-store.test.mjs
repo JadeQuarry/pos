@@ -134,6 +134,50 @@ test('結帳：單號帶裝置代號、交易待上傳；作廢：時間換成�
   assert.equal(voided.voided, true);
 });
 
+test('這台結帳與作廢也照同一條規則：時間在盤點之前的不動庫存（別台的時鐘比較快時，兩邊才會一致）', async () => {
+  const a = await linked(DEV_A);
+  // 別台（時鐘快 10 分鐘）剛把庫存盤點成 8
+  const count = stockDoc('a', { base: 8, baseAt: T + 600000 });
+  await a.applyRemote([count]);
+  assert.equal(await stockOf(a, 'a'), 8);
+  const sale = await a.createSale({ cart: cartOf([[TOTE, 2]]), payMethod: '現金', paid: 1000, time: T });
+  assert.equal(await stockOf(a, 'a'), 8, '賣出的時間在盤點之前：不扣');
+  // 另一台收到同一筆交易，結果相同
+  const b = await linked(DEV_B);
+  await b.applyRemote([count, saleDoc(sale)]);
+  assert.equal(await stockOf(b, 'a'), 8);
+  // 作廢的時間也在盤點之前：不加回
+  await a.voidSale(sale.id, T + 1000);
+  assert.equal(await stockOf(a, 'a'), 8);
+  // 盤點之後的交易照常扣、作廢照常加回
+  const later = await a.createSale({ cart: cartOf([[TOTE, 1]]), payMethod: '現金', paid: 1000, time: T + 700000 });
+  assert.equal(await stockOf(a, 'a'), 7);
+  await a.voidSale(later.id, T + 800000);
+  assert.equal(await stockOf(a, 'a'), 8);
+});
+
+test('盤點之前賣出、盤點之後才作廢：這台作廢會加回，和別台收到作廢後算出來的一樣', async () => {
+  const a = await linked(DEV_A);
+  const sale = await a.createSale({ cart: cartOf([[TOTE, 1]]), payMethod: '現金', paid: 1000, time: T });
+  assert.equal(await stockOf(a, 'a'), 4);
+  const count = stockDoc('a', { base: 4, baseAt: T + 10 });
+  await a.applyRemote([count]);
+  assert.equal(await stockOf(a, 'a'), 4);
+  const voided = await a.voidSale(sale.id, T + 20);
+  assert.equal(await stockOf(a, 'a'), 5);
+  const b = await linked(DEV_B);
+  await b.applyRemote([count, saleDoc(voided)]);
+  assert.equal(await stockOf(b, 'a'), 5);
+});
+
+test('連結到一半（還沒有庫存基準）時結帳：照常直接扣庫存', async () => {
+  const store = await fresh();
+  await store.putProducts([TOTE]);
+  store.setSync(DEV_A);   // 已經算連結，但 prepareForSync 還沒跑
+  await store.createSale({ cart: cartOf([[TOTE, 2]]), payMethod: '現金', paid: 1000, time: T });
+  assert.equal(await stockOf(store, 'a'), 3);
+});
+
 test('刪商品：留下刪除記號，上傳的是「已刪除」', async () => {
   const store = await linked();
   await store.deleteProduct('a', T + 9);
@@ -501,6 +545,16 @@ test('applyRemote：形狀不對的資料略過，不影響同一批其他資料
   assert.deepEqual((await store.getAllProducts()).map((p) => p.id).sort(), ['a', 'b']);
   assert.deepEqual((await store.getAllSales()).map((s) => s.id), ['0001']);
   assert.equal(await stockOf(store, 'a'), 4);
+});
+
+test('countSales：交易筆數（含作廢），不用把交易全部讀出來', async () => {
+  const store = await fresh();
+  assert.equal(await store.countSales(), 0);
+  await store.putProducts([TOTE]);
+  const sale = await store.createSale({ cart: cartOf([[TOTE, 1]]), payMethod: '現金', paid: 1000, time: T });
+  await store.createSale({ cart: cartOf([[TOTE, 1]]), payMethod: '現金', paid: 1000, time: T + 1 });
+  await store.voidSale(sale.id, T + 2);
+  assert.equal(await store.countSales(), 2);
 });
 
 test('下載進度：applyRemote 可以順便記下處理到第幾號；沒記過是 0', async () => {
