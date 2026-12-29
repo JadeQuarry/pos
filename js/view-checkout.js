@@ -1,9 +1,10 @@
 // 收銀頁：結帳清單、條碼輸入框、選商品、自訂品項。
 
 import {
-  emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, cartTotal,
+  emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine,
   searchProducts, categoriesOf, CART_STORAGE_KEY
 } from './core.js';
+import { lineTag } from './promo.js';
 import { $, $all, h, clear, money, toast, beep, openDialog, closeDialog, confirmBox, numberPad, createPad, isSubmitEnter } from './ui.js';
 
 const MAX_TILES = 240;
@@ -58,12 +59,36 @@ export function initCheckout(ctx) {
     return svg;
   }
 
+  // 優惠貼紙行與「優惠」鍵：有建立優惠才有鍵；有開優惠才有貼紙行。
+  function renderPromo(pricing) {
+    const promo = ctx.activePromo();
+    const btn = $('#btnPromo');
+    btn.hidden = ctx.state.promos.length === 0;
+    btn.setAttribute('aria-pressed', promo ? 'true' : 'false');
+    $('#cartPromo').hidden = !promo;
+    if (!promo) return;
+    $('#cartPromoName').textContent = promo.name;
+    const off = $('#cartPromoOff');
+    if (pricing.discount > 0) {
+      off.className = 'num';
+      off.textContent = '\u2212' + money(pricing.discount);
+    } else {
+      off.className = 'pending';
+      off.textContent = pricing.count > 0 ? '未達條件' : '';
+    }
+  }
+
   function render(flashKey) {
+    // 用目前開著的優惠算一次：每一行送幾件或折多少、整張單折多少。
+    const pricing = ctx.price(cart);
+    const promoType = pricing.promo ? pricing.promo.type : '';
     clear(linesBox);
-    cart.lines.forEach(function (l) {
+    cart.lines.forEach(function (l, i) {
+      const tag = lineTag(promoType, pricing.lines[i]);
       linesBox.appendChild(h('li', { class: 'line' + (l.key === flashKey ? ' flash' : ''), dataset: { key: l.key } }, [
         h('div', { class: 'line-top' }, [
           h('span', { class: 'line-name', text: l.name }),
+          tag ? h('span', { class: 'line-tag', text: tag }) : null,
           h('button', { type: 'button', class: 'line-remove', 'aria-label': '移除 ' + l.name }, [removeIcon()])
         ]),
         h('div', { class: 'line-bottom' }, [
@@ -77,12 +102,12 @@ export function initCheckout(ctx) {
         ])
       ]));
     });
-    const totals = cartTotal(cart);
-    $('#cartEmpty').hidden = totals.count > 0;
-    $('#cartQty').textContent = totals.qty + ' 件';
-    $('#cartTotal').textContent = money(totals.total);
-    $('#btnPay').disabled = totals.count === 0;
-    $('#btnClear').disabled = totals.count === 0;
+    $('#cartEmpty').hidden = pricing.count > 0;
+    $('#cartQty').textContent = pricing.qty + ' 件';
+    $('#cartTotal').textContent = money(pricing.total);
+    $('#btnPay').disabled = pricing.count === 0;
+    $('#btnClear').disabled = pricing.count === 0;
+    renderPromo(pricing);
     saveCart(cart);
     if (flashKey) {
       const el = $all('.line', linesBox).filter(function (n) { return n.getAttribute('data-key') === flashKey; })[0];
@@ -141,6 +166,11 @@ export function initCheckout(ctx) {
     const yes = await confirmBox({ title: '清空清單？', message: '清單上的品項會全部移除。', okText: '清空', danger: true });
     if (yes) { cart = emptyCart(); render(); }
   });
+
+  $('#btnPromo').addEventListener('click', function () { ctx.promos.openChooser(); });
+
+  // 優惠被開關、修改或刪除時，金額要重算。
+  ctx.on('promos', function () { render(); });
 
   $('#btnPay').addEventListener('click', function () {
     if (cart.lines.length === 0) return;
@@ -314,8 +344,11 @@ export function initCheckout(ctx) {
 
   return {
     handleScan: handleScan,
-    // 商品資料有變（新增、改價、庫存變動）時重畫商品清單。
-    refreshProducts: renderPicker,
+    // 商品資料有變（新增、改價、庫存變動、優惠標記）時重畫商品清單，折扣也重算。
+    refreshProducts: function () {
+      renderPicker();
+      render();
+    },
     // 「自動停在條碼輸入框」：設成不彈出螢幕鍵盤，讓內建掃描器把條碼填進來。
     applyAutoFocus: function (on) {
       if (on) scanBox.setAttribute('inputmode', 'none');

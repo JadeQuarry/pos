@@ -38,11 +38,16 @@
             <p id="cartEmpty" class="ticket-empty">刷條碼，或點「選商品」開始結帳。</p>
             <ul id="cartLines" class="lines"></ul>
           </div>
+          <div id="cartPromo" class="promo-line" hidden>
+            <span id="cartPromoName" class="promo-line-name"></span>
+            <b id="cartPromoOff" class="num"></b>
+          </div>
           <div class="ticket-edge" aria-hidden="true"></div>
         </div>
         <div class="cart-actions">
           <button id="btnPick" type="button" class="btn on-leaf">選商品</button>
           <button id="btnCustom" type="button" class="btn on-leaf">自訂品項</button>
+          <button id="btnPromo" type="button" class="btn on-leaf" aria-pressed="false" hidden>優惠</button>
           <span class="spacer"></span>
           <button id="btnClear" type="button" class="btn on-leaf quiet">清空</button>
         </div>
@@ -85,6 +90,7 @@
         <div class="summary-facts">
           <div><span>交易</span><b id="sumCount">0 筆</b></div>
           <div><span>件數</span><b id="sumQty">0 件</b></div>
+          <div><span>折扣</span><b id="sumDiscount">$0</b></div>
           <div><span>作廢</span><b id="sumVoid">0 筆</b></div>
         </div>
         <ul id="sumMethods" class="summary-methods"></ul>
@@ -287,6 +293,7 @@
   <div id="payForm">
     <h2 id="payTitle" class="dlg-title">結帳</h2>
     <div class="amount-row amount-total"><span>應收</span><b id="payTotal" class="num">$0</b></div>
+    <p id="payNote" class="pay-note" hidden></p>
     <div id="payMethods" class="segments" role="group" aria-label="付款方式"></div>
     <div id="payCash">
       <div class="amount-row"><span>實收</span><b id="payPaid" class="num">$0</b></div>
@@ -461,6 +468,16 @@
   </div>
 </dialog>
 
+<!-- 收銀頁切換優惠 -->
+<dialog id="dlgPromoPick" class="dlg dlg-narrow" tabindex="-1" aria-labelledby="promoPickTitle">
+  <h2 id="promoPickTitle" class="dlg-title">優惠</h2>
+  <div id="promoPickList" class="pick-list" role="group" aria-labelledby="promoPickTitle"></div>
+  <p class="hint">新增或修改優惠請到「更多」分頁。</p>
+  <div class="dlg-actions">
+    <button id="btnPromoPickClose" type="button" class="btn">關閉</button>
+  </div>
+</dialog>
+
 <!-- 匯入商品 -->
 <dialog id="dlgImport" class="dlg" tabindex="-1" aria-labelledby="importTitle">
   <h2 id="importTitle" class="dlg-title">匯入商品</h2>
@@ -480,6 +497,10 @@
   <h2 id="saleTitle" class="dlg-title">交易明細<span id="saleVoided" class="void-mark" hidden>作廢</span></h2>
   <p class="sale-head"><span id="saleNo" class="num"></span><span id="saleTime" class="num"></span></p>
   <ul id="saleItems" class="sale-items"></ul>
+  <div id="saleBreakdown" hidden>
+    <div class="amount-row amount-small"><span>原價</span><b id="saleSubtotal" class="num">$0</b></div>
+    <div class="amount-row amount-small"><span id="salePromoName">優惠</span><b id="saleDiscount" class="num">$0</b></div>
+  </div>
   <div class="amount-row"><span>合計</span><b id="saleTotal" class="num">$0</b></div>
   <p id="salePay" class="sale-pay"></p>
   <p id="saleVoidNote" class="sale-void-note" hidden></p>

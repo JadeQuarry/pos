@@ -1,8 +1,9 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  startHarness, PHONE, TOTE, POUCH, COASTER, B2G1, NINETY, marked,
-  seedPromos, dbPromos, dbProducts, dbMeta, waitText, waitCount, waitVisible, waitHidden, noErrors
+  startHarness, PHONE, TABLET, TOTE, POUCH, COASTER, B2G1, NINETY, marked,
+  scan, tapPad, seedPromos, dbPromos, dbProducts, dbSales, dbMeta,
+  waitText, waitCount, waitVisible, waitHidden, noErrors
 } from './helpers.mjs';
 
 let h;
@@ -360,5 +361,379 @@ test('商品標記的優惠已經不存在時，不顯示貼紙', async () => {
   const page = await openProducts([marked(TOTE, 'gone')], [B2G1]);
   await waitCount(page, '#prodList .row', 1);
   await waitCount(page, '#prodList .row-promo', 0);
+  noErrors(page);
+});
+
+// ---------- 收銀：自動套用優惠 ----------
+
+const MINUS = '\u2212';
+const CUP = { id: 'd', barcode: '4710000000004', name: '陶瓷杯', category: '餐桌', price: 150, stock: 10, createdAt: 4, updatedAt: 4 };
+// 帆布提袋 350、陶瓷杯 150 都標記買二送一；束口收納袋 880 沒標記。
+const SHELF = [marked(TOTE, 'p1'), POUCH, marked(CUP, 'p1')];
+const NTH_HALF = { id: 'p3', name: '第二件半價', type: 'nth', scope: 'all', nth: 2, pay: 50, createdAt: 30, updatedAt: 30 };
+const ANY3 = { id: 'p4', name: '任選 3 件 100', type: 'bundle', scope: 'marked', count: 3, price: 100, createdAt: 40, updatedAt: 40 };
+
+async function openCheckout(products, promos, activeId, viewport) {
+  const page = await h.open(viewport || PHONE, products);
+  if (promos) await seedPromos(page, promos, activeId);
+  return page;
+}
+
+const cartLine = (name) => '#cartLines .line:has(.line-name:text-is("' + name + '"))';
+
+async function scanAll(page, codes) {
+  for (const code of codes) await scan(page, code);
+}
+
+async function addCustom(page, name, amount) {
+  await page.locator('#btnCustom').click();
+  await waitVisible(page, '#dlgCustom');
+  await page.locator('#customName').fill(name);
+  await tapPad(page, '#customPad', String(amount));
+  await page.locator('#btnCustomAdd').click();
+  await waitHidden(page, '#dlgCustom');
+}
+
+test('買二送一開著：刷 350、350、150，150 那行標「送 1」，貼紙行顯示折扣，結帳鍵是折扣後的金額', async () => {
+  const page = await openCheckout(SHELF, [B2G1], 'p1');
+  await scanAll(page, [TOTE.barcode, TOTE.barcode, CUP.barcode]);
+  await waitCount(page, '#cartLines .line', 2);
+  await waitText(page, cartLine('陶瓷杯') + ' .line-tag', '送 1');
+  await waitCount(page, cartLine('帆布提袋') + ' .line-tag', 0);
+  await waitVisible(page, '#cartPromo');
+  await waitText(page, '#cartPromoName', '買二送一');
+  await waitText(page, '#cartPromoOff', MINUS + '$150');
+  await waitText(page, '#cartTotal', '$700');
+  await waitText(page, '#cartQty', '3 件');
+  noErrors(page);
+});
+
+test('優惠開著但還沒湊滿：貼紙行顯示未達條件，金額是原價', async () => {
+  const page = await openCheckout(SHELF, [B2G1], 'p1');
+  await scanAll(page, [TOTE.barcode, TOTE.barcode]);
+  await waitText(page, '#cartPromoOff', '未達條件');
+  await waitText(page, '#cartTotal', '$700');
+  await waitCount(page, '#cartLines .line-tag', 0);
+});
+
+test('清單是空的時候，貼紙行仍顯示目前開著哪個優惠', async () => {
+  const page = await openCheckout(SHELF, [B2G1], 'p1');
+  await waitVisible(page, '#cartPromo');
+  await waitText(page, '#cartPromoName', '買二送一');
+  await waitText(page, '#cartPromoOff', '');
+});
+
+test('沒標記的商品不算件數', async () => {
+  const page = await openCheckout(SHELF, [B2G1], 'p1');
+  await scanAll(page, [TOTE.barcode, TOTE.barcode, POUCH.barcode]);
+  await waitText(page, '#cartPromoOff', '未達條件');
+  await waitText(page, '#cartTotal', '$1,580');
+});
+
+test('沒有建立優惠時，收銀頁沒有「優惠」鍵，也沒有貼紙行', async () => {
+  const page = await openCheckout(SHELF);
+  await scanAll(page, [TOTE.barcode, TOTE.barcode, CUP.barcode]);
+  await waitHidden(page, '#btnPromo');
+  await waitHidden(page, '#cartPromo');
+  await waitText(page, '#cartTotal', '$850');
+});
+
+test('有優惠但沒開：點「優惠」鍵可以開啟，鍵會亮起來，金額跟著變', async () => {
+  const page = await openCheckout(SHELF, [B2G1, NINETY]);
+  await scanAll(page, [TOTE.barcode, TOTE.barcode, CUP.barcode]);
+  await waitVisible(page, '#btnPromo');
+  assert.equal(await pressed(page, '#btnPromo'), 'false');
+  await waitHidden(page, '#cartPromo');
+  await waitText(page, '#cartTotal', '$850');
+
+  await page.locator('#btnPromo').click();
+  await waitVisible(page, '#dlgPromoPick');
+  await waitCount(page, '#promoPickList [data-pick]', 3);
+  assert.equal(await pressed(page, '#promoPickList [data-pick=""]'), 'true');
+  await page.locator('#promoPickList [data-pick="p1"]').click();
+  await waitHidden(page, '#dlgPromoPick');
+  assert.equal(await pressed(page, '#btnPromo'), 'true');
+  await waitText(page, '#cartPromoOff', MINUS + '$150');
+  await waitText(page, '#cartTotal', '$700');
+  assert.equal(await dbMeta(page, 'activePromo'), 'p1');
+  noErrors(page);
+});
+
+test('在收銀頁換成另一個優惠、再關掉：金額每次都重算', async () => {
+  const page = await openCheckout(SHELF, [B2G1, NINETY], 'p1');
+  await scanAll(page, [TOTE.barcode, TOTE.barcode, CUP.barcode]);
+  await waitText(page, '#cartTotal', '$700');
+
+  await page.locator('#btnPromo').click();
+  assert.equal(await pressed(page, '#promoPickList [data-pick="p1"]'), 'true');
+  await page.locator('#promoPickList [data-pick="p2"]').click();
+  await waitHidden(page, '#dlgPromoPick');
+  await waitText(page, '#cartPromoName', '全館 9 折');
+  await waitText(page, '#cartPromoOff', MINUS + '$85');
+  await waitText(page, '#cartTotal', '$765');
+  await waitCount(page, '#cartLines .line-tag', 0);
+
+  await page.locator('#btnPromo').click();
+  await page.locator('#promoPickList [data-pick=""]').click();
+  await waitHidden(page, '#dlgPromoPick');
+  await waitHidden(page, '#cartPromo');
+  await waitText(page, '#cartTotal', '$850');
+  assert.equal(await pressed(page, '#btnPromo'), 'false');
+  assert.equal(await dbMeta(page, 'activePromo'), null);
+});
+
+test('結帳：應收是折扣後金額並註明原價；寫入的交易與畫面一致；送的那件也扣庫存（審查重點 2、3）', async () => {
+  const page = await openCheckout(SHELF, [B2G1], 'p1');
+  await scanAll(page, [TOTE.barcode, TOTE.barcode, CUP.barcode]);
+  await page.locator('#btnPay').click();
+  await waitVisible(page, '#dlgPay');
+  await waitText(page, '#payTotal', '$700');
+  await waitText(page, '#payNote', '原價 $850 買二送一 ' + MINUS + '$150');
+  await tapPad(page, '#payPad', '1000');
+  await waitText(page, '#payChange', '$300');
+  await page.locator('#btnPayDone').click();
+  await waitVisible(page, '#payDone');
+  await waitText(page, '#payDoneChange', '$300');
+  await page.locator('#btnPayNext').click();
+  await waitHidden(page, '#dlgPay');
+  await waitCount(page, '#cartLines .line', 0);
+  await waitText(page, '#todayTotal', '$700');
+
+  const sales = await dbSales(page);
+  assert.equal(sales.length, 1);
+  const sale = sales[0];
+  assert.deepEqual([sale.subtotal, sale.discount, sale.total, sale.paid, sale.change, sale.qty], [850, 150, 700, 1000, 300, 3]);
+  assert.deepEqual(sale.promo, { id: 'p1', name: '買二送一', type: 'bxgy', text: '買 2 送 1' });
+  assert.deepEqual(sale.items.map(it => [it.name, it.qty, it.subtotal, it.discount, it.gift]),
+    [['帆布提袋', 2, 700, 0, 0], ['陶瓷杯', 1, 150, 150, 1]]);
+  const products = await dbProducts(page);
+  assert.equal(products.find(p => p.id === 'a').stock, 3);
+  assert.equal(products.find(p => p.id === 'd').stock, 9);
+  noErrors(page);
+});
+
+test('結帳視窗的「剛好」鍵用折扣後的金額；沒折扣時不顯示原價註記', async () => {
+  const page = await openCheckout(SHELF, [B2G1], 'p1');
+  await scanAll(page, [TOTE.barcode, TOTE.barcode, CUP.barcode]);
+  await page.locator('#btnPay').click();
+  await page.locator('#payQuick [data-quick="exact"]').click();
+  await waitText(page, '#payPaid', '$700');
+  await waitText(page, '#payChange', '$0');
+  await page.locator('#btnPayCancel').click();
+  await waitHidden(page, '#dlgPay');
+
+  await page.locator(cartLine('陶瓷杯') + ' .line-remove').click();
+  await page.locator('#btnPay').click();
+  await waitText(page, '#payTotal', '$700');
+  await waitHidden(page, '#payNote');
+});
+
+test('非現金付款也用折扣後的金額入帳', async () => {
+  const page = await openCheckout(SHELF, [B2G1], 'p1');
+  await scanAll(page, [TOTE.barcode, TOTE.barcode, CUP.barcode]);
+  await page.locator('#btnPay').click();
+  await page.locator('#payMethods [data-method="轉帳"]').click();
+  await page.locator('#btnPayDone').click();
+  await waitVisible(page, '#payDone');
+  await waitText(page, '#payDoneChange', '$700');
+  const sale = (await dbSales(page))[0];
+  assert.deepEqual([sale.total, sale.paid, sale.change, sale.discount], [700, 700, 0, 150]);
+});
+
+test('第二件半價：便宜的那行標出折多少', async () => {
+  const page = await openCheckout(SHELF, [NTH_HALF], 'p3');
+  await scanAll(page, [TOTE.barcode, CUP.barcode]);
+  await waitText(page, cartLine('陶瓷杯') + ' .line-tag', MINUS + '$75');
+  await waitText(page, '#cartPromoName', '第二件半價');
+  await waitText(page, '#cartPromoOff', MINUS + '$75');
+  await waitText(page, '#cartTotal', '$425');
+});
+
+test('全館 9 折（全部商品）：自訂品項一起折，行上不另外標', async () => {
+  const page = await openCheckout(SHELF, [NINETY], 'p2');
+  await scan(page, TOTE.barcode);
+  await addCustom(page, '客製禮盒', 1200);
+  await waitCount(page, '#cartLines .line', 2);
+  await waitText(page, '#cartPromoOff', MINUS + '$155');
+  await waitText(page, '#cartTotal', '$1,395');
+  await waitCount(page, '#cartLines .line-tag', 0);
+});
+
+test('任選 3 件 100：三件 50 元的商品共收 100', async () => {
+  const items = [
+    { id: 'x', barcode: '4710000000011', name: '明信片', category: '紙品', price: 50, stock: null, promoId: 'p4', createdAt: 1, updatedAt: 1 },
+    { id: 'y', barcode: '4710000000012', name: '書籤', category: '紙品', price: 50, stock: null, promoId: 'p4', createdAt: 2, updatedAt: 2 }
+  ];
+  const page = await openCheckout(items, [ANY3], 'p4');
+  await scanAll(page, ['4710000000011', '4710000000011', '4710000000012']);
+  await waitText(page, '#cartPromoOff', MINUS + '$50');
+  await waitText(page, '#cartTotal', '$100');
+  await waitText(page, cartLine('明信片') + ' .line-tag', MINUS + '$34');
+  await waitText(page, cartLine('書籤') + ' .line-tag', MINUS + '$16');
+});
+
+test('優惠開著時改數量、刪品項，折扣跟著重算', async () => {
+  const page = await openCheckout(SHELF, [B2G1], 'p1');
+  await scanAll(page, [TOTE.barcode, TOTE.barcode, CUP.barcode]);
+  await waitText(page, '#cartTotal', '$700');
+  await page.locator(cartLine('陶瓷杯') + ' .line-plus').click();
+  // 四件仍只送一件（最便宜的 150）：350×2 + 150×2 − 150
+  await waitText(page, '#cartTotal', '$850');
+  await waitText(page, cartLine('陶瓷杯') + ' .line-tag', '送 1');
+  await page.locator(cartLine('陶瓷杯') + ' .line-remove').click();
+  await waitText(page, '#cartTotal', '$700');
+  await waitText(page, '#cartPromoOff', '未達條件');
+});
+
+test('改了單價，送的是改價後最便宜的那件', async () => {
+  const page = await openCheckout(SHELF, [B2G1], 'p1');
+  await scanAll(page, [TOTE.barcode, CUP.barcode, CUP.barcode]);
+  await waitText(page, cartLine('陶瓷杯') + ' .line-tag', '送 1');
+  await page.locator(cartLine('帆布提袋') + ' .line-price').click();
+  await waitVisible(page, '#dlgPad');
+  await tapPad(page, '#padKeys', '100');
+  await page.locator('#btnPadOk').click();
+  await waitHidden(page, '#dlgPad');
+  await waitText(page, cartLine('帆布提袋') + ' .line-tag', '送 1');
+  await waitCount(page, cartLine('陶瓷杯') + ' .line-tag', 0);
+  await waitText(page, '#cartTotal', '$300');
+});
+
+test('在商品頁把標記拿掉後，回到收銀頁那個商品就不算了', async () => {
+  const page = await openCheckout(SHELF, [B2G1], 'p1');
+  await scanAll(page, [TOTE.barcode, TOTE.barcode, CUP.barcode]);
+  await waitText(page, '#cartTotal', '$700');
+  await page.locator('#tabs [data-tab="products"]').click();
+  await page.locator(prodRow('陶瓷杯')).click();
+  await waitVisible(page, '#dlgProduct');
+  await page.locator('#pfPromo').selectOption('');
+  await page.locator('#pfSave').click();
+  await waitHidden(page, '#dlgProduct');
+  await page.locator('#tabs [data-tab="checkout"]').click();
+  await waitText(page, '#cartTotal', '$850');
+  await waitText(page, '#cartPromoOff', '未達條件');
+});
+
+test('重新整理後，清單與折扣都還在', async () => {
+  const page = await openCheckout(SHELF, [B2G1], 'p1');
+  await scanAll(page, [TOTE.barcode, TOTE.barcode, CUP.barcode]);
+  await waitText(page, '#cartTotal', '$700');
+  await page.reload();
+  await waitCount(page, '#cartLines .line', 2);
+  await waitText(page, '#cartTotal', '$700');
+  await waitText(page, cartLine('陶瓷杯') + ' .line-tag', '送 1');
+});
+
+test('平板橫式：「優惠」鍵與貼紙行正常顯示', async () => {
+  const page = await openCheckout(SHELF, [B2G1], 'p1', TABLET);
+  await scanAll(page, [TOTE.barcode, TOTE.barcode, CUP.barcode]);
+  await waitVisible(page, '#btnPromo');
+  await waitText(page, '#cartPromoOff', MINUS + '$150');
+  await waitText(page, '#cartTotal', '$700');
+  noErrors(page);
+});
+
+test('小螢幕手機（360×640）：三行品項加貼紙行時，動作列、貼紙行與結帳鍵都在畫面內', async () => {
+  const page = await openCheckout(SHELF, [B2G1], 'p1', { width: 360, height: 640 });
+  await scanAll(page, [TOTE.barcode, POUCH.barcode, CUP.barcode, CUP.barcode]);
+  await waitCount(page, '#cartLines .line', 3);
+  for (const selector of ['#cartPromo', '#btnPromo', '#btnClear', '#btnPay']) {
+    const box = await page.locator(selector).boundingBox();
+    assert.ok(box, selector + ' 應該看得到');
+    assert.ok(box.x >= 0 && box.x + box.width <= 360, selector + ' 左右超出畫面：' + JSON.stringify(box));
+    assert.ok(box.y >= 0 && box.y + box.height <= 640, selector + ' 上下超出畫面：' + JSON.stringify(box));
+  }
+});
+
+test('更窄的手機（320 寬）：動作列的四顆鍵排得下', async () => {
+  const page = await openCheckout(SHELF, [B2G1], 'p1', { width: 320, height: 640 });
+  for (const selector of ['#btnPick', '#btnCustom', '#btnPromo', '#btnClear']) {
+    const box = await page.locator(selector).boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= 320, selector + ' 超出畫面：' + JSON.stringify(box));
+  }
+});
+
+// ---------- 紀錄：顯示折扣 ----------
+
+async function openSales(page) {
+  await page.locator('#tabs [data-tab="sales"]').click();
+  await waitVisible(page, '#view-sales');
+}
+
+test('紀錄頁：當日折扣、交易列的優惠名稱，明細列出原價、折扣與合計', async () => {
+  const page = await openCheckout(SHELF, [B2G1], 'p1');
+  await scanAll(page, [TOTE.barcode, TOTE.barcode, CUP.barcode]);
+  await page.locator('#btnPay').click();
+  await page.locator('#payQuick [data-quick="exact"]').click();
+  await page.locator('#btnPayDone').click();
+  await waitVisible(page, '#payDone');
+  await page.locator('#btnPayNext').click();
+  await waitHidden(page, '#dlgPay');
+
+  await openSales(page);
+  await waitText(page, '#sumTotal', '$700');
+  await waitText(page, '#sumDiscount', '$150');
+  await waitText(page, '#salesList .row .row-price', '$700');
+  await waitText(page, '#salesList .row .row-promo', '買二送一');
+  await page.locator('#salesList .row').click();
+  await waitVisible(page, '#dlgSale');
+  await waitVisible(page, '#saleBreakdown');
+  await waitText(page, '#saleSubtotal', '$850');
+  await waitText(page, '#salePromoName', '買二送一');
+  await waitText(page, '#saleDiscount', MINUS + '$150');
+  await waitText(page, '#saleTotal', '$700');
+  await waitText(page, '#saleItems li:nth-child(2) .item-tag', '送 1');
+  await waitCount(page, '#saleItems li:nth-child(1) .item-tag', 0);
+  noErrors(page);
+});
+
+test('沒有折扣的交易：明細不顯示原價與折扣，當日折扣為 $0', async () => {
+  const page = await openCheckout(SHELF);
+  await scan(page, TOTE.barcode);
+  await page.locator('#btnPay').click();
+  await page.locator('#payQuick [data-quick="exact"]').click();
+  await page.locator('#btnPayDone').click();
+  await waitVisible(page, '#payDone');
+  await page.locator('#btnPayNext').click();
+  await openSales(page);
+  await waitText(page, '#sumDiscount', '$0');
+  await waitCount(page, '#salesList .row-promo', 0);
+  await page.locator('#salesList .row').click();
+  await waitVisible(page, '#dlgSale');
+  await waitHidden(page, '#saleBreakdown');
+  await waitText(page, '#saleTotal', '$350');
+});
+
+test('1.0.0 留下的舊交易（沒有折扣與位置欄位）照常顯示，可以作廢（審查重點 5）', async () => {
+  const page = await openCheckout([TOTE]);
+  await page.evaluate(async function () {
+    const store = await (await import('./js/store.js')).openStore();
+    const core = await import('./js/core.js');
+    const now = Date.now();
+    const day = core.dayKey(now);
+    const dump = await store.exportAll();
+    dump.sales = [{
+      id: 'old1', no: core.saleNo(day, 1), time: now, day: day,
+      items: [{ productId: 'a', barcode: '4710000000001', name: '帆布提袋', category: '提袋', price: 350, qty: 1, subtotal: 350 }],
+      total: 350, qty: 1, payMethod: '現金', paid: 500, change: 150, voided: false, voidedAt: null
+    }];
+    await store.importAll(dump);
+  });
+  await page.reload();
+  await waitText(page, '#todayTotal', '$350');
+  await openSales(page);
+  await waitText(page, '#sumTotal', '$350');
+  await waitText(page, '#sumDiscount', '$0');
+  await waitCount(page, '#salesList .row-promo', 0);
+  await page.locator('#salesList .row').click();
+  await waitVisible(page, '#dlgSale');
+  await waitHidden(page, '#saleBreakdown');
+  await waitText(page, '#saleTotal', '$350');
+  await waitCount(page, '#saleItems .item-tag', 0);
+  await page.locator('#btnSaleVoid').click();
+  await page.locator('#btnConfirmOk').click();
+  await waitHidden(page, '#dlgSale');
+  await waitText(page, '#sumTotal', '$0');
+  assert.equal((await dbProducts(page))[0].stock, 6);
   noErrors(page);
 });

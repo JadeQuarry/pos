@@ -199,6 +199,8 @@ html:not([data-ready]) #app { visibility: hidden; }
 .btn.on-leaf { border-color: var(--leaf-line); background: transparent; color: #fff; }
 .btn.on-leaf:active { background: var(--leaf-deep); }
 .btn.on-leaf.quiet { border-color: transparent; color: var(--stem); }
+.btn.on-leaf[aria-pressed="true"] { border-color: var(--sticker); background: var(--sticker); color: var(--ink); font-weight: 700; }
+.btn.on-leaf[aria-pressed="true"]:active { background: var(--sticker-press); }
 .btn.wide { width: 100%; min-height: 52px; }
 .btn:disabled { opacity: .45; cursor: default; }
 .spacer { flex: 1; }
@@ -258,6 +260,31 @@ html:not([data-ready]) #app { visibility: hidden; }
 }
 .ticket-empty { padding: 20px 16px 18px; color: var(--ink-soft); }
 
+/* 優惠貼紙行：固定在紙條底部，清單再長也看得到。 */
+.promo-line {
+  flex: none;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 4px 14px 5px;
+  border-top: 1px dashed var(--rule);
+  background: var(--paper);
+  color: var(--ink);
+}
+.promo-line-name {
+  min-width: 0;
+  padding: 1px 9px;
+  border-radius: 3px;
+  background: var(--sticker);
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.promo-line b { flex: none; margin-left: auto; padding-left: 10px; font-size: 25px; }
+.promo-line b.pending { font-size: 14px; font-weight: 400; color: var(--ink-soft); }
+
 .lines { margin: 0; padding: 0 14px; list-style: none; }
 .line { padding: 8px 0 10px; border-bottom: 1px dashed var(--rule); }
 .line:last-child { border-bottom: 0; }
@@ -276,6 +303,20 @@ html:not([data-ready]) #app { visibility: hidden; }
   line-height: 1.35;
   word-break: break-word;
 }
+.line-tag, .item-tag {
+  flex: none;
+  padding: 0 7px;
+  border-radius: 3px;
+  background: var(--sticker);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.line-tag { margin: 8px 0 0 8px; }
+.item-tag { display: inline-block; margin-left: 8px; font-size: 13px; vertical-align: 2px; }
 .line-remove {
   flex: none;
   width: 44px; height: 40px;
@@ -340,6 +381,10 @@ html:not([data-ready]) #app { visibility: hidden; }
 
 .cart-actions { flex: none; display: flex; align-items: center; margin-top: 10px; }
 .cart-actions .btn + .btn { margin-left: 8px; }
+@media (max-width: 380px) {
+  .cart-actions .btn { padding: 0 10px; }
+  .cart-actions .btn + .btn { margin-left: 6px; }
+}
 
 .pay {
   flex: none;
@@ -485,6 +530,10 @@ html:not([data-ready]) #app { visibility: hidden; }
 .amount-row b { font-size: 32px; line-height: 1.2; }
 .amount-total b { font-size: 46px; line-height: 1.1; }
 .amount-change { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--rule); }
+.amount-small { color: var(--ink-soft); }
+.amount-small b { color: var(--ink); font-size: 21px; }
+.pay-note { margin: -2px 0 6px; text-align: right; color: var(--ink-soft); font-size: 15px; }
+.pay-note span + span { margin-left: 10px; }
 .amount-change b.short { color: var(--alert); }
 
 .segments { display: flex; margin: 8px 0 10px; border: 1px solid var(--ink); border-radius: 4px; overflow: hidden; }
@@ -757,6 +806,25 @@ html:not([data-ready]) #app { visibility: hidden; }
 .field .hint { font-size: 14px; }
 .promo-cond .switch { padding-top: 0; border-top: 0; }
 .cond-error { margin: -6px 0 12px; }
+
+.pick-list button {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--ink);
+  text-align: left;
+}
+.pick-list button:active { background: var(--paper-shade); }
+.pick-list button[aria-pressed="true"] { border-color: var(--sticker-press); background: var(--sticker); }
+.pick-list b { display: block; font-weight: 700; word-break: break-word; }
+.pick-list small { display: block; font-size: 14px; color: var(--ink-soft); }
+.pick-list button[aria-pressed="true"] small { color: var(--ink); }
+.dlg .hint { margin-top: 4px; }
 
 /* 優惠貼紙：開著的是實心黃色；優惠沒開時是空心的。 */
 .row-promo {

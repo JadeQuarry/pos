@@ -1,7 +1,8 @@
 // 結帳對話框：選付款方式、輸入實收、算找零、寫入交易。
 
-import { PAY_METHODS, calcChange, cartTotal } from './core.js';
-import { $, $all, h, money, toast, beep, openDialog, closeDialog, createPad } from './ui.js';
+import { PAY_METHODS, calcChange } from './core.js';
+import { priceCart } from './promo.js';
+import { $, $all, h, clear, money, toast, beep, openDialog, closeDialog, createPad } from './ui.js';
 
 export function initPayDialog(ctx) {
   const dlg = $('#dlgPay');
@@ -9,6 +10,7 @@ export function initPayDialog(ctx) {
   const methodsBox = $('#payMethods');
 
   let cart = null;
+  let promoIn = { promo: null, markedIds: {} };   // 開啟結帳視窗當下的優惠，畫面與寫入都用這一份
   let total = 0;
   let method = '現金';
   let busy = false;
@@ -45,13 +47,24 @@ export function initPayDialog(ctx) {
   // onDone(sale)：交易寫入後呼叫，讓收銀頁清空清單。
   function open(currentCart, onDone) {
     cart = currentCart;
-    total = cartTotal(cart).total;
+    promoIn = ctx.promoInput();
+    const pricing = priceCart(cart, promoIn.promo, promoIn.markedIds);
+    total = pricing.total;
     method = '現金';
     busy = false;
     finished = false;
     afterSale = onDone;
     pad.set(0, false);
     $('#payTotal').textContent = money(total);
+    // 有折扣時註明原價與折了多少。
+    const note = $('#payNote');
+    clear(note);
+    note.hidden = !(pricing.discount > 0);
+    if (pricing.discount > 0) {
+      note.appendChild(h('span', { text: '原價 ' + money(pricing.subtotal) }));
+      note.appendChild(document.createTextNode(' '));
+      note.appendChild(h('span', { text: pricing.promo.name + ' \u2212' + money(pricing.discount) }));
+    }
     showForm();
     update();
     openDialog(dlg);
@@ -70,7 +83,9 @@ export function initPayDialog(ctx) {
         cart: cart,
         payMethod: method,
         paid: cash ? pad.get() : null,
-        time: Date.now()
+        time: Date.now(),
+        promo: promoIn.promo,
+        markedIds: promoIn.markedIds
       });
     } catch (e) {
       busy = false;

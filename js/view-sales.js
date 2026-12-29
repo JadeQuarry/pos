@@ -2,6 +2,7 @@
 
 import { PAY_METHODS, dayKey, shiftDay, timeText, dateTimeText } from './core.js';
 import { dailySummary } from './csv.js';
+import { lineTag } from './promo.js';
 import { $, h, clear, money, toast, openDialog, closeDialog, confirmBox } from './ui.js';
 
 function today() {
@@ -9,6 +10,15 @@ function today() {
 }
 
 // 清單上的一行摘要：「帆布提袋 等 3 項」或「帆布提袋 × 2」。
+// 1.0.0 的交易沒有折扣欄位，當成 0。
+function discountOf(record) {
+  return Number.isInteger(record.discount) && record.discount > 0 ? record.discount : 0;
+}
+
+function promoNameOf(sale) {
+  return sale.promo && typeof sale.promo.name === 'string' ? sale.promo.name : '優惠';
+}
+
 function describe(sale) {
   const first = sale.items[0];
   if (sale.items.length > 1) return first.name + ' 等 ' + sale.items.length + ' 項';
@@ -34,10 +44,11 @@ export function initSales(ctx) {
     dayInput.value = day;
     $('#btnDayNext').disabled = day >= today();
 
-    const s = dailySummary(sales)[0] || { count: 0, qty: 0, total: 0, byMethod: {}, voidCount: 0 };
+    const s = dailySummary(sales)[0] || { count: 0, qty: 0, total: 0, byMethod: {}, voidCount: 0, discount: 0 };
     $('#sumTotal').textContent = money(s.total);
     $('#sumCount').textContent = s.count + ' 筆';
     $('#sumQty').textContent = s.qty + ' 件';
+    $('#sumDiscount').textContent = money(s.discount);
     $('#sumVoid').textContent = s.voidCount + ' 筆';
     const methods = $('#sumMethods');
     clear(methods);
@@ -54,6 +65,7 @@ export function initSales(ctx) {
         h('span', { class: 'row-code num', text: sale.no }),
         h('span', { class: 'row-cat', text: sale.payMethod })
       ];
+      if (discountOf(sale) > 0) meta.push(h('span', { class: 'row-promo', text: promoNameOf(sale) }));
       if (sale.voided) meta.push(h('span', { class: 'row-void', text: '作廢' }));
       box.appendChild(h('li', { class: 'row' + (sale.voided ? ' voided' : ''), dataset: { id: sale.id } }, [
         h('button', { type: 'button', class: 'row-main' }, [
@@ -94,15 +106,26 @@ export function initSales(ctx) {
     $('#saleTime').textContent = dateTimeText(sale.time);
     const items = $('#saleItems');
     clear(items);
+    const promoType = sale.promo && typeof sale.promo.type === 'string' ? sale.promo.type : '';
     sale.items.forEach(function (it) {
+      // 被送或被折的品項標出來（滿額折、打折這類整筆折扣不標在品項上）。
+      const tag = lineTag(promoType, { discount: discountOf(it), gift: Number.isInteger(it.gift) ? it.gift : 0 });
       items.appendChild(h('li', null, [
         h('span', { class: 'item-text' }, [
           h('span', { class: 'item-name', text: it.name }),
-          h('span', { class: 'item-calc num', text: money(it.price) + ' × ' + it.qty })
+          h('span', { class: 'item-calc num' }, [
+            money(it.price) + ' × ' + it.qty,
+            tag ? h('span', { class: 'item-tag', text: tag }) : null
+          ])
         ]),
         h('span', { class: 'item-subtotal num', text: money(it.subtotal) })
       ]));
     });
+    const off = discountOf(sale);
+    $('#saleBreakdown').hidden = off === 0;
+    $('#saleSubtotal').textContent = money(sale.total + off);
+    $('#salePromoName').textContent = promoNameOf(sale);
+    $('#saleDiscount').textContent = '\u2212' + money(off);
     $('#saleTotal').textContent = money(sale.total);
     const pay = $('#salePay');
     clear(pay);

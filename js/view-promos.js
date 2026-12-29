@@ -108,6 +108,39 @@ export function initPromos(ctx) {
 
   $('#btnPromoAdd').addEventListener('click', function () { open(null); });
 
+  // ---------- 收銀頁的切換視窗 ----------
+
+  const dlgPick = $('#dlgPromoPick');
+  const pickList = $('#promoPickList');
+
+  function openChooser() {
+    const activeId = ctx.state.activePromoId;
+    clear(pickList);
+    const option = function (id, name, note) {
+      return h('button', {
+        type: 'button', dataset: { pick: id },
+        'aria-pressed': (id || null) === (activeId || null) ? 'true' : 'false'
+      }, [h('b', { text: name }), note ? h('small', { text: note }) : null]);
+    };
+    pickList.appendChild(option('', '不使用優惠', ''));
+    ctx.state.promos.forEach(function (p) { pickList.appendChild(option(p.id, p.name, summaryOf(p))); });
+    openDialog(dlgPick);
+  }
+
+  let picking = false;
+  pickList.addEventListener('click', async function (e) {
+    const btn = e.target.closest('[data-pick]');
+    if (!btn || picking) return;
+    const id = btn.getAttribute('data-pick') || null;
+    picking = true;
+    // 先切換完成再關視窗：視窗一關，收銀頁的金額就已經是新的。
+    if (id !== ctx.state.activePromoId) await activate(id);
+    picking = false;
+    closeDialog(dlgPick);
+  });
+
+  $('#btnPromoPickClose').addEventListener('click', function () { closeDialog(dlgPick); });
+
   // ---------- 表單 ----------
 
   function readForm() {
@@ -272,5 +305,5 @@ export function initPromos(ctx) {
   ctx.on('products', renderList);
   renderList();
 
-  return { show: renderList, activate: activate };
+  return { show: renderList, activate: activate, openChooser: openChooser };
 }
