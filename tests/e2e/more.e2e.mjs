@@ -90,10 +90,10 @@ test('每日彙總（全部）：每天一列，作廢不計入營業額', async
   const file = await download(page, '[data-export="daily"]');
   assert.equal(file.name, '每日彙總_全部.csv');
   const rows = lines(file.text);
-  assert.equal(rows[0], '日期,交易筆數,銷售件數,營業額,現金,轉帳,行動支付,信用卡,其他,作廢筆數,作廢金額,折扣合計');
+  assert.equal(rows[0], '日期,交易筆數,銷售件數,營業額,現金,轉帳,LINE Pay,台灣Pay,作廢筆數,作廢金額,折扣合計');
   assert.equal(rows.length, 1 + 2);
-  assert.match(rows[1], /^\d{4}-\d{2}-\d{2},1,1,880,880,0,0,0,0,0,0,0$/);
-  assert.match(rows[2], /^\d{4}-\d{2}-\d{2},1,3,850,850,0,0,0,0,1,350,0$/);
+  assert.match(rows[1], /^\d{4}-\d{2}-\d{2},1,1,880,880,0,0,0,0,0,0$/);
+  assert.match(rows[2], /^\d{4}-\d{2}-\d{2},1,3,850,850,0,0,0,1,350,0$/);
 });
 
 test('有優惠、有記錄位置的交易：銷售明細與交易清單帶出折扣、優惠名稱、緯度、經度', async () => {
@@ -122,7 +122,7 @@ test('有優惠、有記錄位置的交易：銷售明細與交易清單帶出�
   assert.match(list[1], /,正常,現金,2,3,700,700,0,850,150,買二送一,24\.123456,120\.654321,12$/);
 
   const daily = lines((await download(page, '[data-export="daily"]')).text);
-  assert.match(daily[1], /^\d{4}-\d{2}-\d{2},1,3,700,700,0,0,0,0,0,0,150$/);
+  assert.match(daily[1], /^\d{4}-\d{2}-\d{2},1,3,700,700,0,0,0,0,0,150$/);
   noErrors(page);
 });
 

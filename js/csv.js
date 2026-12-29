@@ -1,6 +1,6 @@
 // CSV 的編碼與解析、各種匯出、商品匯入對應、每日彙總、備份格式。純邏輯，不碰畫面。
 
-import { PAY_METHODS, dayKey, timeText, dateTimeText, monthStart, validateProduct, toHalfWidth, cleanLoc } from './core.js';
+import { PAY_METHODS, OLD_PAY_METHODS, payMethodOf, dayKey, timeText, dateTimeText, monthStart, validateProduct, toHalfWidth, cleanLoc } from './core.js';
 import { isPromo } from './promo.js';
 
 const BOM = '\uFEFF';
@@ -167,7 +167,7 @@ export function dailySummary(sales) {
     let d = byDay[s.day];
     if (!d) {
       d = byDay[s.day] = { day: s.day, count: 0, qty: 0, total: 0, byMethod: {}, voidCount: 0, voidTotal: 0, discount: 0 };
-      PAY_METHODS.forEach(function (m) { d.byMethod[m] = 0; });
+      PAY_METHODS.concat(OLD_PAY_METHODS).forEach(function (m) { d.byMethod[m] = 0; });
     }
     if (s.voided) {
       d.voidCount += 1;
@@ -178,17 +178,21 @@ export function dailySummary(sales) {
     d.qty += s.qty;
     d.total += s.total;
     d.discount += discountOf(s);
-    const method = PAY_METHODS.indexOf(s.payMethod) >= 0 ? s.payMethod : '其他';
-    d.byMethod[method] += s.total;
+    d.byMethod[payMethodOf(s.payMethod)] += s.total;
   });
   return Object.keys(byDay).sort().map(function (k) { return byDay[k]; });
 }
 
 export function dailySummaryCsv(sales) {
-  const rows = [['日期', '交易筆數', '銷售件數', '營業額'].concat(PAY_METHODS, ['作廢筆數', '作廢金額', '折扣合計'])];
-  dailySummary(sales).forEach(function (d) {
+  const days = dailySummary(sales);
+  // 以前的付款方式：匯出的期間裡有金額才列出那一欄，這樣各欄加起來一定等於營業額。
+  const methods = PAY_METHODS.concat(OLD_PAY_METHODS.filter(function (m) {
+    return days.some(function (d) { return d.byMethod[m] > 0; });
+  }));
+  const rows = [['日期', '交易筆數', '銷售件數', '營業額'].concat(methods, ['作廢筆數', '作廢金額', '折扣合計'])];
+  days.forEach(function (d) {
     rows.push([d.day, d.count, d.qty, d.total].concat(
-      PAY_METHODS.map(function (m) { return d.byMethod[m]; }),
+      methods.map(function (m) { return d.byMethod[m]; }),
       [d.voidCount, d.voidTotal, d.discount]
     ));
   });

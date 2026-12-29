@@ -98,7 +98,8 @@ export function initPayDialog(ctx) {
     busy = false;
     finished = true;
     $('#payDoneNo').textContent = sale.no;
-    $('#payDoneLabel').textContent = cash ? '找零' : sale.payMethod + '收款';
+    // 名稱是英文結尾的（LINE Pay、台灣Pay），和「收款」之間空一格比較好讀。
+    $('#payDoneLabel').textContent = cash ? '找零' : sale.payMethod + (/[A-Za-z0-9]$/.test(sale.payMethod) ? ' 收款' : '收款');
     $('#payDoneChange').textContent = money(cash ? sale.change : sale.total);
     $('#payForm').hidden = true;
     $('#payDone').hidden = false;

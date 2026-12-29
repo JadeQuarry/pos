@@ -495,7 +495,7 @@ html:not([data-ready]) #app { visibility: hidden; }
   clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
 }
 .tile:active { background: var(--paper-shade); }
-/* 已選的商品牌：變成價格貼紙的黃色，右上角只有 1 件時打勾、2 件以上標出數量；再點一次就取消。 */
+/* 已選的商品牌：變成價格貼紙的黃色，右上角標出清單裡的數量；再點一次就取消。 */
 .tile { position: relative; }
 .tile.picked { background: var(--sticker); }
 .tile.picked:active { background: var(--sticker-press); }
@@ -513,17 +513,6 @@ html:not([data-ready]) #app { visibility: hidden; }
   font-size: 19px;
   line-height: 26px;
   text-align: center;
-}
-/* 只有 1 件：不寫數字，畫一個勾。用框線畫，不靠字型裡有沒有「✓」這個符號（舊的 Android 可能沒有，會變成方框）。 */
-.tile-count.check::after {
-  content: '';
-  position: absolute;
-  left: 9px; top: 4px;
-  width: 6px; height: 12px;
-  border: solid #fff;
-  border-width: 0 3px 3px 0;
-  -webkit-transform: rotate(45deg);
-  transform: rotate(45deg);
 }
 .tile-name {
   padding-right: 8px;
@@ -587,6 +576,18 @@ html:not([data-ready]) #app { visibility: hidden; }
 .dlg-sheet[open] { display: flex; flex-direction: column; }
 .dlg-head { flex: none; display: flex; align-items: center; margin-bottom: 10px; }
 .dlg-head .dlg-title { flex: 1; margin-bottom: 0; }
+/* 「選商品」標題旁：目前選了幾項、共幾件。沒選時是空的，一樣佔著中間的位置，把「完成」推到右邊。 */
+#dlgPicker .dlg-title { flex: none; }
+.picker-picked {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0 10px;
+  overflow: hidden;
+  color: var(--sticker);
+  font-size: 15px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 #pickerSlot { flex: 1 1 auto; min-height: 0; }
 
 .amount-row { display: flex; align-items: baseline; justify-content: space-between; padding: 2px 0; }
@@ -628,8 +629,17 @@ html:not([data-ready]) #app { visibility: hidden; }
   font-weight: 600;
   font-size: 21px;
 }
-.quick button[data-quick="exact"] { font-family: var(--sans); font-weight: 500; font-size: 16px; }
 .quick button:active { background: var(--rule); }
+/* 「剛好」最常用：價格貼紙的黃色、粗體，寬度是旁邊加值鍵的兩倍。 */
+.quick button[data-quick="exact"] {
+  flex: 2;
+  border-color: var(--sticker);
+  background: var(--sticker);
+  font-family: var(--sans);
+  font-weight: 700;
+  font-size: 18px;
+}
+.quick button[data-quick="exact"]:active { border-color: var(--sticker-press); background: var(--sticker-press); }
 
 .pad { display: grid; grid-template-columns: repeat(3, 1fr); grid-gap: 8px; }
 .pad button {

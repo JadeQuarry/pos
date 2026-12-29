@@ -200,22 +200,7 @@ test('沒有條碼的商品可從「選商品」點選加入', async () => {
 
 const pickedCount = (page, name) => page.locator('#pickerList .tile', { hasText: name }).locator('.tile-count');
 
-// 右上角的標示：只有 1 件是打勾（不寫數字），2 件以上才寫數量。
-// 勾是用框線畫出來的，不靠字型裡有沒有這個符號，所以「有沒有畫出來」也一起看。
-const markOf = (page, name) => pickedCount(page, name).evaluate((el) => {
-  const s = getComputedStyle(el, '::after');
-  return {
-    text: el.textContent,
-    check: el.classList.contains('check'),
-    drawn: s.content !== 'none' && s.transform !== 'none'
-      && parseFloat(s.borderRightWidth) >= 2 && parseFloat(s.borderBottomWidth) >= 2
-      && s.borderRightColor === 'rgb(255, 255, 255)'
-  };
-});
-const CHECK = { text: '', check: true, drawn: true };
-const numberMark = (n) => ({ text: String(n), check: false, drawn: false });
-
-test('「選商品」：點一下加入並標成已選，右上角是打勾（只有 1 件不寫數字）；再點一次就取消', async () => {
+test('「選商品」：點一下加入並標成已選，右上角是數量；再點一次就取消', async () => {
   const page = await h.open(PHONE, ALL);
   await page.locator('#btnPick').click();
   await waitVisible(page, '#dlgPicker');
@@ -227,13 +212,7 @@ test('「選商品」：點一下加入並標成已選，右上角是打勾（�
   await waitCount(page, '#pickerList .tile.picked', 1);
   assert.equal(await tile.getAttribute('aria-pressed'), 'true');
   assert.equal(await pickedCount(page, '木質杯墊').isVisible(), true);
-  assert.deepEqual(await markOf(page, '木質杯墊'), CHECK);
-  // 打勾的圓點是正圓，不是放數字用的長圓
-  assert.deepEqual(await pickedCount(page, '木質杯墊').evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    return [Math.round(r.width), Math.round(r.height)];
-  }), [26, 26]);
-  // 給報讀軟體的說明照樣有件數
+  assert.equal(await pickedCount(page, '木質杯墊').textContent(), '1');
   assert.match(await tile.getAttribute('aria-label'), /木質杯墊.*已選 1 件.*再點一次取消/);
   await waitText(page, '#cartQty', '1 件');
   // 已選的商品牌是價格貼紙的黃色
@@ -244,7 +223,6 @@ test('「選商品」：點一下加入並標成已選，右上角是打勾（�
   assert.equal(await tile.getAttribute('aria-pressed'), 'false');
   assert.equal(await tile.getAttribute('aria-label'), null);
   assert.equal(await pickedCount(page, '木質杯墊').isVisible(), false);
-  assert.equal((await markOf(page, '木質杯墊')).check, false);
   await page.waitForFunction(() => Array.from(document.querySelectorAll('#toasts .toast')).some(t => t.textContent === '已取消「木質杯墊」'));
   await page.locator('#btnPickerDone').click();
   await waitHidden(page, '#dlgPicker');
@@ -254,24 +232,17 @@ test('「選商品」：點一下加入並標成已選，右上角是打勾（�
   noErrors(page);
 });
 
-test('只有 1 件是打勾，2 件以上才顯示數量，減回 1 件又變回打勾；數量是 3 的時候再點一次，整項取消', async () => {
+test('已選的數量跟著清單變；數量是 3 的時候再點一次，整項取消', async () => {
   const page = await h.open(TABLET, ALL);
   await page.locator('#pickerList .tile', { hasText: '帆布提袋' }).click();
   await waitText(page, '#cartLines .line .line-qty', '1');
-  assert.deepEqual(await markOf(page, '帆布提袋'), CHECK);
   await page.locator('.line-plus').click();
   await page.locator('.line-plus').click();
   await waitText(page, '#cartLines .line .line-qty', '3');
-  assert.deepEqual(await markOf(page, '帆布提袋'), numberMark(3));
+  assert.equal(await pickedCount(page, '帆布提袋').textContent(), '3');
   await page.locator('.line-minus').click();
-  await waitText(page, '#cartLines .line .line-qty', '2');
-  assert.deepEqual(await markOf(page, '帆布提袋'), numberMark(2));
-  await page.locator('.line-minus').click();
-  await waitText(page, '#cartLines .line .line-qty', '1');
-  assert.deepEqual(await markOf(page, '帆布提袋'), CHECK);
+  assert.equal(await pickedCount(page, '帆布提袋').textContent(), '2');
   await page.locator('.line-plus').click();
-  await page.locator('.line-plus').click();
-  await waitText(page, '#cartLines .line .line-qty', '3');
   await page.locator('#pickerList .tile', { hasText: '帆布提袋' }).click();
   await waitCount(page, '#cartLines .line', 0);
   await waitCount(page, '#pickerList .tile.picked', 0);
@@ -289,7 +260,7 @@ test('掃描槍刷到的商品在「選商品」也標成已選；再刷一次�
   await page.locator('#btnPick').click();
   await waitVisible(page, '#dlgPicker');
   await waitCount(page, '#pickerList .tile.picked', 1);
-  assert.deepEqual(await markOf(page, '帆布提袋'), numberMark(2));
+  assert.equal(await pickedCount(page, '帆布提袋').textContent(), '2');
   assert.equal(await page.locator('#pickerList .tile', { hasText: '束口收納袋' }).getAttribute('aria-pressed'), 'false');
 });
 
@@ -332,14 +303,14 @@ test('搜尋、切換分類、重新整理頁面之後，已選的標示還在',
   await waitCount(page, '#pickerList .tile.picked', 1);
   await page.locator('#pickerCats [data-cat="餐桌"]').click();
   await waitCount(page, '#pickerList .tile.picked', 1);
-  assert.deepEqual(await markOf(page, '木質杯墊'), CHECK);
+  assert.equal(await pickedCount(page, '木質杯墊').textContent(), '1');
 
   await page.reload();
   await page.waitForFunction(() => document.documentElement.getAttribute('data-ready') === '1');
   await page.locator('#btnPick').click();
   await waitVisible(page, '#dlgPicker');
   await waitCount(page, '#pickerList .tile.picked', 1);
-  assert.deepEqual(await markOf(page, '木質杯墊'), CHECK);
+  assert.equal(await pickedCount(page, '木質杯墊').textContent(), '1');
 });
 
 test('庫存不夠的商品點選時照樣提醒，取消後再選也一樣', async () => {
@@ -583,4 +554,157 @@ test('更矮的螢幕（320×520）：「完成結帳」仍固定在視窗底部
 test('清單是空的時候不能結帳', async () => {
   const page = await h.open(PHONE, ALL);
   assert.equal(await page.locator('#btnPay').isDisabled(), true);
+});
+
+// ---------- 選商品：目前選了幾項 ----------
+
+test('手機的「選商品」視窗，標題旁顯示目前選了幾項、共幾件；沒選時不顯示', async () => {
+  const page = await h.open(PHONE, ALL);
+  await page.locator('#btnPick').click();
+  await waitVisible(page, '#dlgPicker');
+  assert.equal(await page.locator('#pickerPicked').textContent(), '');
+  // 沒有計數的時候，「完成」還是靠在視窗右邊
+  const doneAtRight = () => page.evaluate(() => {
+    const done = document.querySelector('#btnPickerDone').getBoundingClientRect();
+    const search = document.querySelector('#pickerSearch').getBoundingClientRect();
+    return Math.abs(done.right - search.right) <= 1;
+  });
+  assert.equal(await doneAtRight(), true);
+  await page.locator('#pickerList .tile', { hasText: '木質杯墊' }).click();
+  await waitText(page, '#pickerPicked', '已選 1 項・1 件');
+  assert.equal(await doneAtRight(), true);
+  assert.equal(await page.locator('#pickerPicked').isVisible(), true);
+  await page.locator('#pickerList .tile', { hasText: '帆布提袋' }).click();
+  await waitText(page, '#pickerPicked', '已選 2 項・2 件');
+  // 再點一次取消，跟著減
+  await page.locator('#pickerList .tile', { hasText: '木質杯墊' }).click();
+  await waitText(page, '#pickerPicked', '已選 1 項・1 件');
+  await page.locator('#pickerList .tile', { hasText: '帆布提袋' }).click();
+  await waitCount(page, '#pickerList .tile.picked', 0);
+  assert.equal(await page.locator('#pickerPicked').textContent(), '');
+  assert.equal(await doneAtRight(), true);
+  noErrors(page);
+});
+
+test('「已選幾項」算的是整張清單：同一個商品刷兩次是 1 項 2 件，自訂品項也算一項', async () => {
+  const page = await h.open({ width: 360, height: 640 }, ALL);
+  await scan(page, TOTE.barcode);
+  await scan(page, TOTE.barcode);
+  await page.locator('#btnCustom').click();
+  await tapPad(page, '#customPad', '120');
+  await page.locator('#btnCustomAdd').click();
+  await waitCount(page, '#cartLines .line', 2);
+  await page.locator('#btnPick').click();
+  await waitVisible(page, '#dlgPicker');
+  await waitText(page, '#pickerPicked', '已選 2 項・3 件');
+  // 窄手機上：標題、計數、「完成」排在同一列，互不重疊，也沒有被切掉
+  const row = await page.evaluate(() => {
+    const box = (sel) => document.querySelector(sel).getBoundingClientRect();
+    const title = box('#pickerTitle'), picked = box('#pickerPicked'), done = box('#btnPickerDone');
+    const el = document.querySelector('#pickerPicked');
+    // 標題的字實際到哪裡（不是標題那一格到哪裡）
+    const words = document.createRange();
+    words.selectNodeContents(document.querySelector('#pickerTitle'));
+    return {
+      order: title.right <= picked.left && picked.right <= done.left,
+      nextToTitle: picked.left - words.getBoundingClientRect().right <= 16,
+      sameRow: picked.top >= done.top && picked.bottom <= done.bottom,
+      whole: el.scrollWidth <= el.clientWidth,
+      inView: done.right <= window.innerWidth
+    };
+  });
+  assert.deepEqual(row, { order: true, nextToTitle: true, sameRow: true, whole: true, inView: true });
+  // 結完帳就歸零
+  await page.locator('#btnPickerDone').click();
+  await page.locator('#btnPay').click();
+  await page.locator('#payQuick [data-quick="exact"]').click();
+  await page.locator('#btnPayDone').click();
+  await waitVisible(page, '#payDone');
+  await page.locator('#btnPayNext').click();
+  await waitHidden(page, '#dlgPay');
+  await page.locator('#btnPick').click();
+  await waitVisible(page, '#dlgPicker');
+  assert.equal(await page.locator('#pickerPicked').textContent(), '');
+});
+
+// ---------- 結帳：付款方式與「剛好」鍵 ----------
+
+const textFitsIn = (selector) => (page) => page.evaluate((sel) => Array.from(document.querySelectorAll(sel)).every((b) => {
+  const r = document.createRange();
+  r.selectNodeContents(b);
+  const t = r.getBoundingClientRect(), o = b.getBoundingClientRect();
+  return t.left >= o.left && t.right <= o.right;
+}), selector);
+
+test('結帳畫面的付款方式只有四種：現金、轉帳、LINE Pay、台灣Pay；窄手機上字不會被切掉', async () => {
+  const page = await h.open({ width: 360, height: 640 }, ALL);
+  await scan(page, POUCH.barcode);
+  await page.locator('#btnPay').click();
+  await waitVisible(page, '#dlgPay');
+  assert.deepEqual(await page.locator('#payMethods button').allTextContents(), ['現金', '轉帳', 'LINE Pay', '台灣Pay']);
+  assert.equal(await page.locator('#payMethods [aria-pressed="true"]').textContent(), '現金');
+  assert.equal(await textFitsIn('#payMethods button')(page), true);
+});
+
+test('用 LINE Pay、台灣Pay 結帳：不必輸入實收，完成畫面寫出是哪一種收款，交易照樣記下來', async () => {
+  const page = await h.open(PHONE, ALL);
+  for (const m of ['LINE Pay', '台灣Pay']) {
+    await scan(page, POUCH.barcode);
+    await page.locator('#btnPay').click();
+    await waitVisible(page, '#dlgPay');
+    await page.locator('#payMethods [data-method="' + m + '"]').click();
+    assert.equal(await page.locator('#payCash').isVisible(), false);
+    assert.equal(await page.locator('#btnPayDone').isDisabled(), false);
+    await page.locator('#btnPayDone').click();
+    await waitVisible(page, '#payDone');
+    await waitText(page, '#payDoneLabel', m + ' 收款');
+    await waitText(page, '#payDoneChange', '$880');
+    await page.locator('#btnPayNext').click();
+    await waitHidden(page, '#dlgPay');
+  }
+  const sales = await dbSales(page);
+  assert.deepEqual(sales.map(s => [s.payMethod, s.paid, s.change]).sort(), [['LINE Pay', 880, 0], ['台灣Pay', 880, 0]]);
+  noErrors(page);
+});
+
+test('轉帳結帳的完成畫面寫「轉帳收款」', async () => {
+  const page = await h.open(PHONE, ALL);
+  await scan(page, POUCH.barcode);
+  await page.locator('#btnPay').click();
+  await page.locator('#payMethods [data-method="轉帳"]').click();
+  await page.locator('#btnPayDone').click();
+  await waitVisible(page, '#payDone');
+  await waitText(page, '#payDoneLabel', '轉帳收款');
+});
+
+test('「剛好」鍵是黃色粗體，寬度大約是旁邊加值鍵的兩倍，還在同一排；窄手機上結帳視窗一樣放得下', async () => {
+  for (const vp of [PHONE, { width: 360, height: 640 }]) {
+    const page = await h.open(vp, ALL);
+    await scan(page, POUCH.barcode);
+    await page.locator('#btnPay').click();
+    await waitVisible(page, '#dlgPay');
+    const look = await page.evaluate(() => {
+      const exact = document.querySelector('#payQuick [data-quick="exact"]');
+      const plus = Array.from(document.querySelectorAll('#payQuick [data-quick]:not([data-quick="exact"])'));
+      const s = getComputedStyle(exact);
+      const dlg = document.querySelector('#dlgPay');
+      const box = dlg.getBoundingClientRect();
+      return {
+        bg: s.backgroundColor,
+        bold: Number(s.fontWeight) >= 700,
+        plusBg: getComputedStyle(plus[0]).backgroundColor,
+        ratio: Math.round(10 * exact.getBoundingClientRect().width / plus[0].getBoundingClientRect().width) / 10,
+        plusEqual: plus.every(b => Math.abs(b.getBoundingClientRect().width - plus[0].getBoundingClientRect().width) < 1),
+        sameRow: plus.every(b => Math.abs(b.getBoundingClientRect().top - exact.getBoundingClientRect().top) < 1),
+        first: exact === document.querySelector('#payQuick').firstElementChild,
+        inView: box.top >= 0 && box.bottom <= window.innerHeight,
+        noScroll: dlg.scrollHeight <= dlg.clientHeight
+      };
+    });
+    assert.equal(look.bg, 'rgb(255, 210, 63)', '剛好鍵要是價格貼紙的黃色');
+    assert.equal(look.plusBg, 'rgb(238, 243, 238)', '加值鍵維持淡色');
+    assert.ok(look.ratio >= 1.8 && look.ratio <= 2.2, '寬度比 ' + look.ratio);
+    assert.deepEqual([look.bold, look.plusEqual, look.sameRow, look.first, look.inView, look.noScroll], [true, true, true, true, true, true], JSON.stringify(look));
+    assert.equal(await textFitsIn('#payQuick button')(page), true);
+  }
 });

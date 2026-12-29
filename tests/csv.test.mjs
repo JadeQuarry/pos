@@ -201,12 +201,12 @@ test('dailySummary 依日期彙總，作廢不計入營業額但另外計數', (
   assert.deepEqual(dailySummary([SALE_3_VOID, SALE_2, SALE_1]), [
     {
       day: '2026-12-28', count: 1, qty: 3, total: 1900,
-      byMethod: { '現金': 1900, '轉帳': 0, '行動支付': 0, '信用卡': 0, '其他': 0 },
+      byMethod: { '現金': 1900, '轉帳': 0, 'LINE Pay': 0, '台灣Pay': 0, '行動支付': 0, '信用卡': 0, '其他': 0 },
       voidCount: 0, voidTotal: 0, discount: 0
     },
     {
       day: '2026-12-29', count: 1, qty: 4, total: 600,
-      byMethod: { '現金': 0, '轉帳': 600, '行動支付': 0, '信用卡': 0, '其他': 0 },
+      byMethod: { '現金': 0, '轉帳': 600, 'LINE Pay': 0, '台灣Pay': 0, '行動支付': 0, '信用卡': 0, '其他': 0 },
       voidCount: 1, voidTotal: 350, discount: 0
     }
   ]);
@@ -231,16 +231,51 @@ test('dailySummaryCsv 每天一列', () => {
   assert.equal(
     dailySummaryCsv(SALES),
     BOM +
-    '日期,交易筆數,銷售件數,營業額,現金,轉帳,行動支付,信用卡,其他,作廢筆數,作廢金額,折扣合計\r\n' +
-    '2026-12-28,1,3,1900,1900,0,0,0,0,0,0,0\r\n' +
-    '2026-12-29,1,4,600,0,600,0,0,0,1,350,0\r\n'
+    '日期,交易筆數,銷售件數,營業額,現金,轉帳,LINE Pay,台灣Pay,作廢筆數,作廢金額,折扣合計\r\n' +
+    '2026-12-28,1,3,1900,1900,0,0,0,0,0,0\r\n' +
+    '2026-12-29,1,4,600,0,600,0,0,1,350,0\r\n'
   );
+});
+
+// 付款方式不同的交易（每筆 4 件）。
+const paidBy = (id, day, method, total, voided) => Object.assign({}, SALE_2, {
+  id: id, day: day, payMethod: method, total: total, paid: total, voided: !!voided
+});
+
+test('dailySummary：LINE Pay、台灣Pay 各自統計；以前的付款方式照原名，不認得的歸到「其他」', () => {
+  const days = dailySummary([
+    paidBy('a', '2026-12-29', 'LINE Pay', 100), paidBy('b', '2026-12-29', '台灣Pay', 200),
+    paidBy('c', '2026-12-29', '信用卡', 300), paidBy('d', '2026-12-29', '比特幣', 400),
+    paidBy('e', '2026-12-29', 'LINE Pay', 50)
+  ]);
+  assert.equal(days.length, 1);
+  assert.deepEqual(days[0].byMethod, { '現金': 0, '轉帳': 0, 'LINE Pay': 150, '台灣Pay': 200, '行動支付': 0, '信用卡': 300, '其他': 400 });
+  assert.equal(days[0].total, 1050);
+});
+
+test('dailySummaryCsv：以前的付款方式只有在匯出的期間裡有金額時才多出那一欄；各欄加起來等於營業額', () => {
+  const rows = parseCsv(dailySummaryCsv([
+    paidBy('a', '2026-12-28', 'LINE Pay', 100), paidBy('b', '2026-12-28', '信用卡', 300),
+    paidBy('c', '2026-12-29', '台灣Pay', 200), paidBy('d', '2026-12-29', '比特幣', 400)
+  ]));
+  assert.deepEqual(rows[0], ['日期', '交易筆數', '銷售件數', '營業額', '現金', '轉帳', 'LINE Pay', '台灣Pay', '信用卡', '其他', '作廢筆數', '作廢金額', '折扣合計']);
+  assert.deepEqual(rows[1], ['2026-12-28', '2', '8', '400', '0', '0', '100', '0', '300', '0', '0', '0', '0']);
+  assert.deepEqual(rows[2], ['2026-12-29', '2', '8', '600', '0', '0', '0', '200', '0', '400', '0', '0', '0']);
+  rows.slice(1).forEach((r) => {
+    assert.equal(r.slice(4, 10).reduce((sum, v) => sum + Number(v), 0), Number(r[3]));
+  });
+});
+
+test('dailySummaryCsv：以前的付款方式如果只有作廢的交易，不會多出那一欄', () => {
+  const rows = parseCsv(dailySummaryCsv([paidBy('a', '2026-12-28', '現金', 100), paidBy('b', '2026-12-28', '信用卡', 300, true)]));
+  assert.deepEqual(rows[0], ['日期', '交易筆數', '銷售件數', '營業額', '現金', '轉帳', 'LINE Pay', '台灣Pay', '作廢筆數', '作廢金額', '折扣合計']);
+  assert.deepEqual(rows[1], ['2026-12-28', '1', '4', '100', '100', '0', '0', '0', '1', '300', '0']);
 });
 
 test('dailySummaryCsv 最後一欄是當天的折扣合計', () => {
   const rows = parseCsv(dailySummaryCsv([SALE_4_PROMO]));
   assert.equal(rows[0][rows[0].length - 1], '折扣合計');
-  assert.deepEqual(rows[1], ['2026-12-30', '1', '3', '700', '700', '0', '0', '0', '0', '0', '0', '150']);
+  assert.deepEqual(rows[1], ['2026-12-30', '1', '3', '700', '700', '0', '0', '0', '0', '0', '150']);
 });
 
 test('productTemplateCsv 的表頭可被匯入程式辨識，範例列不會被匯入', () => {

@@ -4,7 +4,7 @@ process.env.TZ = 'Asia/Taipei';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseAmount, formatMoney, dayKey, timeText, dateTimeText, saleNo, uid, PAY_METHODS,
+  parseAmount, formatMoney, dayKey, timeText, dateTimeText, saleNo, uid, PAY_METHODS, OLD_PAY_METHODS, payMethodOf,
   emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, cartTotal,
   calcChange, buildSale, stockChanges, validateProduct, findDuplicateBarcode,
   searchProducts, categoriesOf, ean13CheckDigit, makeInternalBarcode, shiftDay, monthStart,
@@ -231,10 +231,30 @@ test('buildSale 拒絕現金實收不足', () => {
   assert.throws(() => buildSale({ id: 's4', cart: sampleCart(), payMethod: '現金', paid: 1000, time: Date.now(), seq: 1 }), /實收金額不足/);
 });
 
-test('buildSale 遇到不認得的付款方式記為「其他」', () => {
-  const sale = buildSale({ id: 's5', cart: sampleCart(), payMethod: '比特幣', paid: null, time: Date.now(), seq: 1 });
-  assert.equal(sale.payMethod, '其他');
-  assert.deepEqual(PAY_METHODS, ['現金', '轉帳', '行動支付', '信用卡', '其他']);
+test('結帳畫面提供的付款方式是現金、轉帳、LINE Pay、台灣Pay 四種；以前有過的三種另外列著，給舊交易用', () => {
+  assert.deepEqual(PAY_METHODS, ['現金', '轉帳', 'LINE Pay', '台灣Pay']);
+  assert.deepEqual(OLD_PAY_METHODS, ['行動支付', '信用卡', '其他']);
+});
+
+test('payMethodOf：現在的與以前的付款方式照原名，其餘（不認得、沒填）歸到「其他」', () => {
+  ['現金', '轉帳', 'LINE Pay', '台灣Pay', '行動支付', '信用卡', '其他'].forEach((m) => assert.equal(payMethodOf(m), m));
+  ['比特幣', '', undefined, null, 'line pay', 'toString'].forEach((m) => assert.equal(payMethodOf(m), '其他'));
+});
+
+test('buildSale：LINE Pay、台灣Pay 和轉帳一樣，實收等於合計、找零為 0', () => {
+  ['LINE Pay', '台灣Pay'].forEach((m) => {
+    const sale = buildSale({ id: 's5', cart: sampleCart(), payMethod: m, paid: null, time: Date.now(), seq: 1 });
+    assert.equal(sale.payMethod, m);
+    assert.equal(sale.paid, 1800);
+    assert.equal(sale.change, 0);
+  });
+});
+
+test('buildSale 遇到不認得的付款方式記為「其他」；以前的付款方式照原名記', () => {
+  const of = (m) => buildSale({ id: 's5', cart: sampleCart(), payMethod: m, paid: null, time: Date.now(), seq: 1 }).payMethod;
+  assert.equal(of('比特幣'), '其他');
+  assert.equal(of('信用卡'), '信用卡');
+  assert.equal(of('行動支付'), '行動支付');
 });
 
 // ---------- 交易：優惠 ----------

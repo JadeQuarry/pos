@@ -1,7 +1,10 @@
 // 純邏輯：金額、日期、購物車、交易、商品。不碰畫面，也不碰資料庫。
 // 語法以舊版 Android Chrome 能跑為準（不用 ?. 與 ??）。
 
-export const PAY_METHODS = ['現金', '轉帳', '行動支付', '信用卡', '其他'];
+// 結帳畫面可以選的付款方式。
+export const PAY_METHODS = ['現金', '轉帳', 'LINE Pay', '台灣Pay'];
+// 以前可以選、現在不再提供的付款方式。舊交易（還有尚未更新的裝置傳來的交易）照原本的名稱顯示與統計。
+export const OLD_PAY_METHODS = ['行動支付', '信用卡', '其他'];
 export const MAX_AMOUNT = 9999999;
 export const MAX_QTY = 9999;
 export const CART_STORAGE_KEY = 'pos.cart.v1';   // 結帳清單暫存在 localStorage 的名稱
@@ -235,12 +238,17 @@ function lastLineLoc(cart) {
   return null;
 }
 
+// 付款方式的名稱：認得的（現在的與以前的）照原名，其餘歸到「其他」。
+export function payMethodOf(name) {
+  return PAY_METHODS.indexOf(name) >= 0 || OLD_PAY_METHODS.indexOf(name) >= 0 ? name : '其他';
+}
+
 // input：{ id, cart, payMethod, paid, time, seq, pricing, loc }
 // pricing 是 priceCart 的結果（沒開優惠可省略）；loc 是結帳當下的位置（沒有可省略）。
 export function buildSale(input) {
   const cart = input.cart;
   if (!cart || cart.lines.length === 0) throw new Error('清單是空的');
-  const method = PAY_METHODS.indexOf(input.payMethod) >= 0 ? input.payMethod : '其他';
+  const method = payMethodOf(input.payMethod);
   const pricing = input.pricing || plainPricing(cart);
   checkPricing(cart, pricing);
   const total = pricing.total;

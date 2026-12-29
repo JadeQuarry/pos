@@ -246,13 +246,17 @@ export function initCheckout(ctx) {
 
   // ---------- 選商品 ----------
 
-  // 已選的標示：清單裡有的商品，商品牌變成黃色，右上角只有 1 件時打勾、2 件以上才標數量；再點一次就取消。
+  // 已選的標示：清單裡有的商品，商品牌變成黃色、右上角標出數量；再點一次就取消。
   // 清單每次有變（刷條碼、加減數量、移除、清空、結完帳）都會重新標一次。
   function markPicked() {
     const qtyById = {};
+    let pieces = 0;
     cart.lines.forEach(function (l) {
       if (l.key.indexOf('p:') === 0) qtyById[l.key.slice(2)] = l.qty;
+      pieces += l.qty;
     });
+    // 手機的「選商品」視窗會蓋住清單，在標題旁寫出整張清單目前有幾項、共幾件（刷條碼與自訂品項也算）。
+    $('#pickerPicked').textContent = cart.lines.length > 0 ? '已選 ' + cart.lines.length + ' 項・' + pieces + ' 件' : '';
     $all('.tile', $('#pickerList')).forEach(function (tile) {
       const id = tile.getAttribute('data-id');
       const qty = Object.prototype.hasOwnProperty.call(qtyById, id) ? qtyById[id] : 0;
@@ -261,21 +265,13 @@ export function initCheckout(ctx) {
         tile.classList.add('picked');
         tile.setAttribute('aria-pressed', 'true');
         tile.setAttribute('aria-label', $('.tile-name', tile).textContent + '，' + $('.tile-price', tile).textContent + '，已選 ' + qty + ' 件，再點一次取消');
-        // 只有 1 件：打勾就好，不寫「1」（勾是 CSS 畫的）。2 件以上才寫數量，提醒這一項不只一件。
-        if (qty === 1) {
-          count.textContent = '';
-          count.classList.add('check');
-        } else {
-          count.textContent = String(qty);
-          count.classList.remove('check');
-        }
+        count.textContent = String(qty);
         count.hidden = false;
       } else {
         tile.classList.remove('picked');
         tile.setAttribute('aria-pressed', 'false');
         tile.removeAttribute('aria-label');
         count.textContent = '';
-        count.classList.remove('check');
         count.hidden = true;
       }
     });

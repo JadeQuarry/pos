@@ -1,6 +1,6 @@
 // 紀錄頁：選日期、看當日營業額與每筆交易、作廢。
 
-import { PAY_METHODS, dayKey, shiftDay, timeText, dateTimeText, cleanLoc, distanceMeters } from './core.js';
+import { PAY_METHODS, OLD_PAY_METHODS, dayKey, shiftDay, timeText, dateTimeText, cleanLoc, distanceMeters } from './core.js';
 import { dailySummary } from './csv.js';
 import { lineTag } from './promo.js';
 import { $, h, clear, money, toast, openDialog, closeDialog, confirmBox } from './ui.js';
@@ -65,7 +65,8 @@ export function initSales(ctx) {
     $('#sumVoid').textContent = s.voidCount + ' 筆';
     const methods = $('#sumMethods');
     clear(methods);
-    PAY_METHODS.forEach(function (m) {
+    // 現在的付款方式在前，以前的（舊交易才有）排在後面；有金額的才列。
+    PAY_METHODS.concat(OLD_PAY_METHODS).forEach(function (m) {
       if (s.byMethod[m] > 0) {
         methods.appendChild(h('li', null, [h('span', { text: m }), ' ', h('b', { class: 'num', text: money(s.byMethod[m]) })]));
       }

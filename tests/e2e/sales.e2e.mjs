@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  startHarness, PHONE, TOTE, POUCH, COASTER, ready,
+  startHarness, PHONE, TOTE, POUCH, COASTER, ready, seedSales,
   scan, dbSales, dbProducts, waitText, waitCount, waitVisible, waitHidden, noErrors
 } from './helpers.mjs';
 
@@ -53,6 +53,26 @@ test('當日摘要列出各付款方式的金額', async () => {
   await waitCount(page, '#sumMethods li', 2);
   await waitText(page, '#sumMethods li:nth-child(1)', '現金 $350');
   await waitText(page, '#sumMethods li:nth-child(2)', '轉帳 $1,230');
+});
+
+test('當日摘要：LINE Pay、台灣Pay 各自列出；以前用「信用卡」記的交易照原名顯示，排在後面', async () => {
+  const page = await h.open(PHONE, ALL);
+  const now = Date.now();
+  await seedSales(page, [
+    { items: [[TOTE, 1]], method: 'LINE Pay', time: now - 4000 },      // 350
+    { items: [[POUCH, 1]], method: '台灣Pay', time: now - 3000 },      // 880
+    { items: [[COASTER, 1]], method: '信用卡', time: now - 2000 },     // 150（以前的付款方式）
+    { items: [[COASTER, 2]], method: 'LINE Pay', time: now - 1000 }    // 300
+  ]);
+  await openSales(page);
+  await waitText(page, '#sumTotal', '$1,680');
+  await waitCount(page, '#sumMethods li', 3);
+  await waitText(page, '#sumMethods li:nth-child(1)', 'LINE Pay $650');
+  await waitText(page, '#sumMethods li:nth-child(2)', '台灣Pay $880');
+  await waitText(page, '#sumMethods li:nth-child(3)', '信用卡 $150');
+  // 每一筆交易的列上寫著付款方式（新的在上）
+  assert.deepEqual(await page.locator('#salesList .row .row-cat').allTextContents(), ['LINE Pay', '信用卡', '台灣Pay', 'LINE Pay']);
+  noErrors(page);
 });
 
 test('點一筆交易可看明細：品項、合計、實收與找零', async () => {
