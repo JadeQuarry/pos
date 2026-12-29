@@ -495,7 +495,7 @@ html:not([data-ready]) #app { visibility: hidden; }
   clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
 }
 .tile:active { background: var(--paper-shade); }
-/* 已選的商品牌：變成價格貼紙的黃色，右上角標出清單裡的數量；再點一次就取消。 */
+/* 已選的商品牌：變成價格貼紙的黃色，右上角只有 1 件時打勾、2 件以上標出數量；再點一次就取消。 */
 .tile { position: relative; }
 .tile.picked { background: var(--sticker); }
 .tile.picked:active { background: var(--sticker-press); }
@@ -513,6 +513,17 @@ html:not([data-ready]) #app { visibility: hidden; }
   font-size: 19px;
   line-height: 26px;
   text-align: center;
+}
+/* 只有 1 件：不寫數字，畫一個勾。用框線畫，不靠字型裡有沒有「✓」這個符號（舊的 Android 可能沒有，會變成方框）。 */
+.tile-count.check::after {
+  content: '';
+  position: absolute;
+  left: 9px; top: 4px;
+  width: 6px; height: 12px;
+  border: solid #fff;
+  border-width: 0 3px 3px 0;
+  -webkit-transform: rotate(45deg);
+  transform: rotate(45deg);
 }
 .tile-name {
   padding-right: 8px;

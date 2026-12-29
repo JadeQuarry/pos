@@ -200,7 +200,22 @@ test('沒有條碼的商品可從「選商品」點選加入', async () => {
 
 const pickedCount = (page, name) => page.locator('#pickerList .tile', { hasText: name }).locator('.tile-count');
 
-test('「選商品」：點一下加入並標成已選，右上角是數量；再點一次就取消', async () => {
+// 右上角的標示：只有 1 件是打勾（不寫數字），2 件以上才寫數量。
+// 勾是用框線畫出來的，不靠字型裡有沒有這個符號，所以「有沒有畫出來」也一起看。
+const markOf = (page, name) => pickedCount(page, name).evaluate((el) => {
+  const s = getComputedStyle(el, '::after');
+  return {
+    text: el.textContent,
+    check: el.classList.contains('check'),
+    drawn: s.content !== 'none' && s.transform !== 'none'
+      && parseFloat(s.borderRightWidth) >= 2 && parseFloat(s.borderBottomWidth) >= 2
+      && s.borderRightColor === 'rgb(255, 255, 255)'
+  };
+});
+const CHECK = { text: '', check: true, drawn: true };
+const numberMark = (n) => ({ text: String(n), check: false, drawn: false });
+
+test('「選商品」：點一下加入並標成已選，右上角是打勾（只有 1 件不寫數字）；再點一次就取消', async () => {
   const page = await h.open(PHONE, ALL);
   await page.locator('#btnPick').click();
   await waitVisible(page, '#dlgPicker');
@@ -212,7 +227,13 @@ test('「選商品」：點一下加入並標成已選，右上角是數量；�
   await waitCount(page, '#pickerList .tile.picked', 1);
   assert.equal(await tile.getAttribute('aria-pressed'), 'true');
   assert.equal(await pickedCount(page, '木質杯墊').isVisible(), true);
-  assert.equal(await pickedCount(page, '木質杯墊').textContent(), '1');
+  assert.deepEqual(await markOf(page, '木質杯墊'), CHECK);
+  // 打勾的圓點是正圓，不是放數字用的長圓
+  assert.deepEqual(await pickedCount(page, '木質杯墊').evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return [Math.round(r.width), Math.round(r.height)];
+  }), [26, 26]);
+  // 給報讀軟體的說明照樣有件數
   assert.match(await tile.getAttribute('aria-label'), /木質杯墊.*已選 1 件.*再點一次取消/);
   await waitText(page, '#cartQty', '1 件');
   // 已選的商品牌是價格貼紙的黃色
@@ -223,6 +244,7 @@ test('「選商品」：點一下加入並標成已選，右上角是數量；�
   assert.equal(await tile.getAttribute('aria-pressed'), 'false');
   assert.equal(await tile.getAttribute('aria-label'), null);
   assert.equal(await pickedCount(page, '木質杯墊').isVisible(), false);
+  assert.equal((await markOf(page, '木質杯墊')).check, false);
   await page.waitForFunction(() => Array.from(document.querySelectorAll('#toasts .toast')).some(t => t.textContent === '已取消「木質杯墊」'));
   await page.locator('#btnPickerDone').click();
   await waitHidden(page, '#dlgPicker');
@@ -232,17 +254,24 @@ test('「選商品」：點一下加入並標成已選，右上角是數量；�
   noErrors(page);
 });
 
-test('已選的數量跟著清單變；數量是 3 的時候再點一次，整項取消', async () => {
+test('只有 1 件是打勾，2 件以上才顯示數量，減回 1 件又變回打勾；數量是 3 的時候再點一次，整項取消', async () => {
   const page = await h.open(TABLET, ALL);
   await page.locator('#pickerList .tile', { hasText: '帆布提袋' }).click();
   await waitText(page, '#cartLines .line .line-qty', '1');
+  assert.deepEqual(await markOf(page, '帆布提袋'), CHECK);
   await page.locator('.line-plus').click();
   await page.locator('.line-plus').click();
   await waitText(page, '#cartLines .line .line-qty', '3');
-  assert.equal(await pickedCount(page, '帆布提袋').textContent(), '3');
+  assert.deepEqual(await markOf(page, '帆布提袋'), numberMark(3));
   await page.locator('.line-minus').click();
-  assert.equal(await pickedCount(page, '帆布提袋').textContent(), '2');
+  await waitText(page, '#cartLines .line .line-qty', '2');
+  assert.deepEqual(await markOf(page, '帆布提袋'), numberMark(2));
+  await page.locator('.line-minus').click();
+  await waitText(page, '#cartLines .line .line-qty', '1');
+  assert.deepEqual(await markOf(page, '帆布提袋'), CHECK);
   await page.locator('.line-plus').click();
+  await page.locator('.line-plus').click();
+  await waitText(page, '#cartLines .line .line-qty', '3');
   await page.locator('#pickerList .tile', { hasText: '帆布提袋' }).click();
   await waitCount(page, '#cartLines .line', 0);
   await waitCount(page, '#pickerList .tile.picked', 0);
@@ -260,7 +289,7 @@ test('掃描槍刷到的商品在「選商品」也標成已選；再刷一次�
   await page.locator('#btnPick').click();
   await waitVisible(page, '#dlgPicker');
   await waitCount(page, '#pickerList .tile.picked', 1);
-  assert.equal(await pickedCount(page, '帆布提袋').textContent(), '2');
+  assert.deepEqual(await markOf(page, '帆布提袋'), numberMark(2));
   assert.equal(await page.locator('#pickerList .tile', { hasText: '束口收納袋' }).getAttribute('aria-pressed'), 'false');
 });
 
@@ -303,14 +332,14 @@ test('搜尋、切換分類、重新整理頁面之後，已選的標示還在',
   await waitCount(page, '#pickerList .tile.picked', 1);
   await page.locator('#pickerCats [data-cat="餐桌"]').click();
   await waitCount(page, '#pickerList .tile.picked', 1);
-  assert.equal(await pickedCount(page, '木質杯墊').textContent(), '1');
+  assert.deepEqual(await markOf(page, '木質杯墊'), CHECK);
 
   await page.reload();
   await page.waitForFunction(() => document.documentElement.getAttribute('data-ready') === '1');
   await page.locator('#btnPick').click();
   await waitVisible(page, '#dlgPicker');
   await waitCount(page, '#pickerList .tile.picked', 1);
-  assert.equal(await pickedCount(page, '木質杯墊').textContent(), '1');
+  assert.deepEqual(await markOf(page, '木質杯墊'), CHECK);
 });
 
 test('庫存不夠的商品點選時照樣提醒，取消後再選也一樣', async () => {

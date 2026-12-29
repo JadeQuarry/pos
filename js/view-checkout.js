@@ -246,7 +246,7 @@ export function initCheckout(ctx) {
 
   // ---------- 選商品 ----------
 
-  // 已選的標示：清單裡有的商品，商品牌變成黃色、右上角標出數量；再點一次就取消。
+  // 已選的標示：清單裡有的商品，商品牌變成黃色，右上角只有 1 件時打勾、2 件以上才標數量；再點一次就取消。
   // 清單每次有變（刷條碼、加減數量、移除、清空、結完帳）都會重新標一次。
   function markPicked() {
     const qtyById = {};
@@ -261,13 +261,21 @@ export function initCheckout(ctx) {
         tile.classList.add('picked');
         tile.setAttribute('aria-pressed', 'true');
         tile.setAttribute('aria-label', $('.tile-name', tile).textContent + '，' + $('.tile-price', tile).textContent + '，已選 ' + qty + ' 件，再點一次取消');
-        count.textContent = String(qty);
+        // 只有 1 件：打勾就好，不寫「1」（勾是 CSS 畫的）。2 件以上才寫數量，提醒這一項不只一件。
+        if (qty === 1) {
+          count.textContent = '';
+          count.classList.add('check');
+        } else {
+          count.textContent = String(qty);
+          count.classList.remove('check');
+        }
         count.hidden = false;
       } else {
         tile.classList.remove('picked');
         tile.setAttribute('aria-pressed', 'false');
         tile.removeAttribute('aria-label');
         count.textContent = '';
+        count.classList.remove('check');
         count.hidden = true;
       }
     });
