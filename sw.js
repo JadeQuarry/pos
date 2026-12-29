@@ -17,6 +17,7 @@ const FILES = [
   'js/scanner.js',
   'js/store.js',
   'js/sync-core.js',
+  'js/sync.js',
   'js/ui.js',
   'js/version.js',
   'js/product-form.js',

@@ -397,6 +397,18 @@ function makeStore(db) {
 
     // ---------- 多台共用 ----------
 
+    // 連結時選「取代」：清掉各台共用的資料（商品、交易、優惠、店名）與同步用的紀錄，換成雲端的。
+    // 這台自己的設定、當日流水號、條碼序號留著——流水號接著編，才不會和這台以前開過的單號重複。
+    clearShared: function () {
+      return write(function (tx) {
+        tx.objectStore('products').clear();
+        tx.objectStore('sales').clear();
+        const meta = tx.objectStore('meta');
+        ['promos'].concat(SHARED_SETTINGS).forEach(function (key) { meta.delete(key); });
+        ['dirty:', 'sync:', 'stock:', 'tomb:', 'at:'].forEach(function (prefix) { meta.delete(prefixRange(prefix)); });
+      });
+    },
+
     // device：{ no, code }；傳 null 表示沒連結。
     setSync: function (device) {
       syncDevice = device && device.code ? { no: device.no, code: device.code } : null;

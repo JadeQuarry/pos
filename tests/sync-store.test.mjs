@@ -271,6 +271,39 @@ test('clearSyncState：清掉待上傳、進度與庫存基準；商品、交易
 
 // ---------- 套用別台的資料 ----------
 
+test('clearShared（連結時選「取代」）：清掉商品、交易、優惠、店名與同步紀錄；這台自己的設定、流水號、條碼序號留著', async () => {
+  const store = await linked();
+  await store.savePromo(B2G1);
+  await store.setActivePromo('p1', T);
+  await store.setMeta('shopName', '小店', T);
+  await store.setMeta('sound', false);
+  await store.setMeta('gps', true);
+  await store.setMeta('barcodeSeq', 7);
+  await store.setMeta('lastBackupAt', T - 5);
+  const sale = await store.createSale({ cart: cartOf([[TOTE, 1]]), payMethod: '現金', paid: 1000, time: T });
+  await store.voidSale(sale.id, T + 10);
+  await store.deleteProduct('b', T + 20);
+  await store.applyRemote([], 12);
+
+  await store.clearShared();
+
+  assert.deepEqual(await store.getAllProducts(), []);
+  assert.deepEqual(await store.getAllSales(), []);
+  assert.deepEqual(await store.getPromos(), []);
+  assert.equal(await store.getActivePromoId(), null);
+  assert.equal(await store.getMeta('shopName', ''), '');
+  assert.equal(await store.countDirty(), 0);
+  assert.equal(await store.getCursor(), 0);
+  const keys = (await store.exportAll()).meta.map((m) => m.key).sort();
+  assert.deepEqual(keys, ['barcodeSeq', 'gps', 'lastBackupAt', 'seq:2026-12-29', 'sound']);
+  assert.equal(await store.getMeta('sound', true), false);
+  assert.equal(await store.getMeta('barcodeSeq', 0), 7);
+  // 當日流水號接著編，不會和這台以前開過的單號重複
+  await store.putProduct(TOTE);
+  const next = await store.createSale({ cart: cartOf([[TOTE, 1]]), payMethod: '現金', paid: 1000, time: T + 100 });
+  assert.equal(next.no, '20261229-A0002');
+});
+
 test('applyRemote：新商品與它的庫存；不會把收到的資料又標成待上傳', async () => {
   const store = await fresh();
   store.setSync(DEV_B);

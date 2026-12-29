@@ -1,0 +1,534 @@
+process.env.TZ = 'Asia/Taipei';
+
+import 'fake-indexeddb/auto';
+import { IDBFactory } from 'fake-indexeddb';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openStore } from '../js/store.js';
+import { emptyCart, addProduct } from '../js/core.js';
+import { createSync } from '../js/sync.js';
+import { formatLinkCode, PUSH_LIMIT, PULL_LIMIT } from '../js/sync-core.js';
+import { createCloud } from './mock-cloud.mjs';
+
+// 測試用的假部署編號與假鑰匙。
+const DEP = 'AKfycb' + 'x1B2c3D4e5F6g7H8i9J0'.repeat(3);
+const KEY = 'testkeyTESTKEY0123456789';
+const CODE = formatLinkCode({ dep: DEP, key: KEY });
+const T = new Date(2026, 11, 29, 10, 0, 0).getTime();
+
+const TOTE = { id: 'a', barcode: '4710000000001', name: '帆布提袋', category: '提袋', price: 350, stock: 20, createdAt: 1, updatedAt: 100 };
+const POUCH = { id: 'b', barcode: '4710000000002', name: '束口收納袋', category: '收納', price: 880, stock: null, createdAt: 2, updatedAt: 100 };
+const B2G1 = { id: 'p1', name: '買二送一', type: 'bxgy', scope: 'marked', buy: 2, free: 1, createdAt: 10, updatedAt: 10 };
+
+function cartOf(pairs) {
+  let cart = emptyCart();
+  pairs.forEach(([product, qty]) => { cart = addProduct(cart, product, qty); });
+  return cart;
+}
+
+// 一個測試世界：一個假雲端、一個大家共用的時鐘。
+function world() {
+  const clock = { now: T };
+  const cloud = createCloud({ key: KEY, now: () => clock.now });
+  return { clock, cloud };
+}
+
+// 一台裝置：自己的資料庫、自己的設定、自己的計時器（測試手動觸發）。
+// from：傳入之前的裝置，表示「同一台重新開啟 App」——同一個資料庫與設定，資料層和引擎是新的。
+async function device(w, from) {
+  const idb = from ? from.idb : new IDBFactory();
+  const box = from ? from.box : { saved: null };
+  const store = await openStore('pos-test', idb);
+  const timers = [];
+  let nextId = 1;
+  const d = { store: store, timers: timers, online: true, posts: 0, clockSkew: 0, idb: idb, box: box };
+  d.sync = createSync({
+    store: store,
+    config: {
+      get: () => (box.saved ? JSON.parse(JSON.stringify(box.saved)) : null),
+      set: (value) => { box.saved = JSON.parse(JSON.stringify(value)); },
+      clear: () => { box.saved = null; }
+    },
+    post: async (dep, body) => {
+      d.posts += 1;
+      if (!d.online) throw new Error('offline');
+      assert.equal(dep, DEP);
+      return w.cloud.handle(body);
+    },
+    now: () => w.clock.now + d.clockSkew,
+    setTimer: (fn, ms) => { const id = nextId++; timers.push({ id: id, fn: fn, ms: ms }); return id; },
+    clearTimer: (id) => { const n = timers.findIndex((t) => t.id === id); if (n >= 0) timers.splice(n, 1); },
+    isOnline: () => d.online
+  });
+  d.config = () => box.saved;
+  // 觸發排定的下一次同步，並等它做完。
+  d.fire = async () => { const t = timers.shift(); assert.ok(t, '沒有排定的同步'); await t.fn(); };
+  d.sale = (pairs, time) => store.createSale({ cart: cartOf(pairs), payMethod: '現金', paid: 100000, time: time });
+  d.stock = async (id) => (await store.getAllProducts()).find((p) => p.id === id).stock;
+  return d;
+}
+
+async function linkedPair(w) {
+  const a = await device(w);
+  await a.store.putProducts([TOTE, POUCH]);
+  await a.sync.link(CODE, { mode: 'merge' });
+  const b = await device(w);
+  await b.sync.link(CODE, { mode: 'merge' });
+  return { a, b };
+}
+
+const snapshot = async (d) => {
+  const all = await d.store.exportAll();
+  return {
+    products: all.products.slice().sort((x, y) => (x.id < y.id ? -1 : 1)),
+    sales: all.sales.map((s) => [s.id, s.no, s.total, s.voided]),
+    promos: await d.store.getPromos(),
+    active: await d.store.getActivePromoId(),
+    shop: await d.store.getMeta('shopName', '')
+  };
+};
+
+// ---------- 連結 ----------
+
+test('還沒連結：狀態是關閉，結帳不會連到雲端', async () => {
+  const w = world();
+  const a = await device(w);
+  await a.sync.start();
+  assert.deepEqual(a.sync.status(), { state: 'off', pending: 0, lastSyncAt: null, error: '', clockOff: false, device: null, skipped: [], progress: null });
+  assert.equal(a.sync.linked(), false);
+  assert.equal(a.sync.linkCode(), '');
+  await a.store.putProduct(TOTE);
+  await a.sale([[TOTE, 1]], T);
+  assert.equal(a.posts, 0);
+  assert.equal(a.timers.length, 0);
+  assert.equal(w.cloud.rows.length, 0);
+});
+
+test('第一台連結：原有的商品、交易、優惠、設定全部上傳；第二台連結後拿到一模一樣的資料', async () => {
+  const w = world();
+  const a = await device(w);
+  await a.store.putProducts([TOTE, POUCH]);
+  await a.store.savePromo(B2G1);
+  await a.store.setActivePromo('p1');
+  await a.store.setMeta('shopName', '小店');
+  const s1 = await a.sale([[TOTE, 2]], T - 5000);
+  const s2 = await a.sale([[TOTE, 1], [POUCH, 1]], T - 4000);
+  await a.store.voidSale(s2.id, T - 3000);
+  assert.equal(await a.stock('a'), 18);
+
+  const result = await a.sync.link(CODE, { mode: 'merge' });
+  assert.equal(result.state, 'idle');
+  assert.equal(result.pending, 0);
+  assert.deepEqual(result.device, { no: 1, code: 'A' });
+  assert.equal(a.sync.linked(), true);
+  assert.equal(a.sync.linkCode(), CODE);
+  assert.equal(a.sync.status().lastSyncAt, T);
+  // 2 商品＋2 庫存＋1 優惠＋2 交易＋2 設定
+  assert.equal(w.cloud.rows.length, 9);
+  assert.deepEqual(a.config(), { dep: DEP, key: KEY, deviceId: a.config().deviceId, no: 1, code: 'A', fresh: false });
+
+  const b = await device(w);
+  const linked = await b.sync.link(CODE, { mode: 'merge' });
+  assert.deepEqual(linked.device, { no: 2, code: 'B' });
+  assert.deepEqual(await snapshot(b), await snapshot(a));
+  assert.equal(await b.stock('a'), 18);
+  assert.equal(await b.stock('b'), null);
+  assert.equal(w.cloud.rows.length, 9, '第二台不會把剛下載的資料再傳一次');
+  assert.deepEqual((await b.store.getAllSales()).map((s) => s.id), [s1.id, s2.id]);
+});
+
+test('連結碼不對、鑰匙不對、連不上：連結失敗並說明原因，這台維持沒連結', async () => {
+  const w = world();
+  const a = await device(w);
+  await assert.rejects(() => a.sync.link('亂打的', { mode: 'merge' }), /連結碼不對/);
+  await assert.rejects(() => a.sync.link(formatLinkCode({ dep: DEP, key: 'wrongwrongwrongwrong' }), { mode: 'merge' }), /鑰匙/);
+  a.online = false;
+  await assert.rejects(() => a.sync.link(CODE, { mode: 'merge' }), /連不上雲端/);
+  assert.equal(a.sync.linked(), false);
+  assert.equal(a.sync.status().state, 'off');
+  assert.equal(a.store.getSync(), null);
+  assert.equal(w.cloud.rows.length, 0);
+});
+
+test('cloudInfo：連結前先問雲端有沒有資料', async () => {
+  const w = world();
+  const a = await device(w);
+  assert.deepEqual(await a.sync.cloudInfo(CODE), { rows: 0 });
+  await a.store.putProducts([TOTE]);
+  await a.sync.link(CODE, { mode: 'merge' });
+  const b = await device(w);
+  assert.deepEqual(await b.sync.cloudInfo(CODE), { rows: 2 });
+  assert.equal(b.sync.linked(), false);
+  await assert.rejects(() => b.sync.cloudInfo('亂打的'), /連結碼不對/);
+});
+
+test('第二台原本有資料——合併：兩邊的都留；取代：這台只剩雲端的', async () => {
+  const w = world();
+  const a = await device(w);
+  await a.store.putProducts([TOTE]);
+  await a.sync.link(CODE, { mode: 'merge' });
+
+  const b = await device(w);
+  const own = { id: 'z', barcode: '4719999999999', name: '這台自己的', category: '', price: 50, stock: 3, createdAt: 5, updatedAt: 5 };
+  await b.store.putProduct(own);
+  await b.sale([[own, 1]], T - 100);
+  await b.sync.link(CODE, { mode: 'merge' });
+  assert.deepEqual((await b.store.getAllProducts()).map((p) => p.id).sort(), ['a', 'z']);
+  assert.equal((await b.store.getAllSales()).length, 1);
+  await a.sync.syncNow();
+  assert.deepEqual((await a.store.getAllProducts()).map((p) => p.id).sort(), ['a', 'z']);
+  assert.equal(await a.stock('z'), 2);
+
+  const c = await device(w);
+  const gone = { id: 'y', barcode: '', name: '要被取代的', category: '', price: 1, stock: 1, createdAt: 6, updatedAt: 6 };
+  await c.store.putProduct(gone);
+  await c.sale([[gone, 1]], T - 50);
+  await c.store.setMeta('sound', false);
+  await c.store.setMeta('barcodeSeq', 7);
+  await c.sync.link(CODE, { mode: 'replace' });
+  assert.deepEqual((await c.store.getAllProducts()).map((p) => p.id).sort(), ['a', 'z']);
+  assert.deepEqual((await c.store.getAllSales()).map((s) => s.no), ['20261229-0001'], '只剩雲端那一筆（第二台賣的）');
+  assert.equal(await c.store.getMeta('sound', true), false, '這台自己的設定不受影響');
+  assert.equal(await c.store.getMeta('barcodeSeq', 0), 7);
+  assert.equal((await c.sale([[TOTE, 1]], T + 10)).no, '20261229-C0002', '當日流水號接著編');
+});
+
+// ---------- 平常的同步 ----------
+
+test('一台結帳，另一台同步後看到同一筆交易，庫存也一樣；單號帶各自的裝置代號', async () => {
+  const w = world();
+  const { a, b } = await linkedPair(w);
+  const sa = await a.sale([[TOTE, 3]], T + 1000);
+  assert.equal(sa.no, '20261229-A0001');
+  assert.equal(await a.store.countDirty(), 1);
+  await a.sync.syncNow();
+  assert.equal(a.sync.status().pending, 0);
+  await b.sync.syncNow();
+  assert.deepEqual((await b.store.getAllSales()).map((s) => s.no), ['20261229-A0001']);
+  assert.equal(await b.stock('a'), 17);
+  const sb = await b.sale([[TOTE, 1]], T + 2000);
+  assert.equal(sb.no, '20261229-B0001');
+  await b.sync.syncNow();
+  await a.sync.syncNow();
+  assert.equal(await a.stock('a'), 16);
+  assert.deepEqual(await snapshot(a), await snapshot(b));
+});
+
+test('兩台各自離線賣同一個商品，連上後兩邊庫存相同，等於原本的數量減掉兩台賣出的總和（審查重點 1）', async () => {
+  const w = world();
+  const { a, b } = await linkedPair(w);
+  a.online = false;
+  b.online = false;
+  await a.sale([[TOTE, 2]], T + 1000);
+  await b.sale([[TOTE, 5]], T + 1100);
+  await a.sale([[TOTE, 1]], T + 1200);
+  const bs = await b.sale([[TOTE, 4]], T + 1300);
+  await b.store.voidSale(bs.id, T + 1400);
+  assert.equal(await a.stock('a'), 17);
+  assert.equal(await b.stock('a'), 15);
+  await a.sync.syncNow();
+  assert.equal(a.sync.status().state, 'offline');
+  a.online = true;
+  b.online = true;
+  await b.sync.syncNow();
+  await a.sync.syncNow();
+  await b.sync.syncNow();
+  assert.equal(await a.stock('a'), 12);
+  assert.equal(await b.stock('a'), 12);
+  assert.deepEqual(await snapshot(a), await snapshot(b));
+});
+
+test('雲端收到了但回應在半路不見：下次重送，別台的交易與庫存只算一次（審查重點 2）', async () => {
+  const w = world();
+  const { a, b } = await linkedPair(w);
+  await a.sale([[TOTE, 2]], T + 1000);
+  w.cloud.loseNext(1);
+  await a.sync.syncNow();
+  assert.equal(a.sync.status().state, 'error');
+  assert.equal(a.sync.status().error, '連不上雲端');
+  assert.equal(a.sync.status().pending, 1);
+  await a.sync.syncNow();
+  assert.equal(a.sync.status().state, 'idle');
+  assert.equal(a.sync.status().pending, 0);
+  await b.sync.syncNow();
+  assert.equal((await b.store.getAllSales()).length, 1);
+  assert.equal(await b.stock('a'), 18);
+  assert.equal(await a.stock('a'), 18);
+});
+
+test('離線時照常結帳，待上傳累計；恢復連線後自動補齊（審查重點 3）', async () => {
+  const w = world();
+  const { a, b } = await linkedPair(w);
+  a.online = false;
+  await a.sale([[TOTE, 1]], T + 1000);
+  await a.sale([[TOTE, 1]], T + 2000);
+  assert.equal(a.timers.length, 1, '有變動後會排一次同步');
+  assert.equal(a.timers[0].ms, 2000);
+  await a.fire();
+  assert.equal(a.sync.status().state, 'offline');
+  assert.equal(a.sync.status().pending, 2);
+  assert.equal(a.timers.length, 1, '失敗後會排重試');
+  a.online = true;
+  await a.fire();
+  assert.equal(a.sync.status().state, 'idle');
+  assert.equal(a.sync.status().pending, 0);
+  await b.sync.syncNow();
+  assert.equal(await b.stock('a'), 18);
+});
+
+test('連續失敗時重試間隔是 5 秒、15 秒、1 分鐘、5 分鐘，之後維持 5 分鐘；成功後回到每分鐘一次', async () => {
+  const w = world();
+  const { a } = await linkedPair(w);
+  a.online = false;
+  await a.sale([[TOTE, 1]], T + 1000);
+  const seen = [];
+  for (let n = 0; n < 6; n++) {
+    await a.fire();
+    seen.push(a.timers[0].ms);
+    assert.equal(a.timers.length, 1);
+  }
+  assert.deepEqual(seen, [5000, 15000, 60000, 300000, 300000, 300000]);
+  a.online = true;
+  await a.fire();
+  assert.equal(a.sync.status().state, 'idle');
+  assert.deepEqual(a.timers.map((t) => t.ms), [60000]);
+});
+
+test('start：已連結的裝置重新開啟後，單號照樣帶裝置代號、變動照樣待上傳，並立刻接著同步', async () => {
+  const w = world();
+  const { a, b } = await linkedPair(w);
+  await b.sale([[TOTE, 2]], T + 500);
+  await b.sync.syncNow();
+
+  const again = await device(w, a);
+  assert.equal(again.store.getSync(), null, '剛開啟、還沒 start 之前不知道自己連結過');
+  await again.sync.start();
+  assert.equal(again.sync.linked(), true);
+  assert.deepEqual(again.store.getSync(), { no: 1, code: 'A' });
+  assert.deepEqual(again.sync.status().device, { no: 1, code: 'A' });
+  assert.deepEqual(again.timers.map((t) => t.ms), [0], 'start 之後馬上排一次同步');
+  await again.fire();
+  assert.equal(again.sync.status().state, 'idle');
+  assert.equal(await again.stock('a'), 18);
+
+  const s = await again.sale([[TOTE, 1]], T + 1000);
+  assert.equal(s.no, '20261229-A0001');
+  assert.equal(await again.store.countDirty(), 1);
+  assert.deepEqual(again.timers.map((t) => t.ms), [2000], '本機有變動後約 2 秒同步');
+  await again.fire();
+  await b.sync.syncNow();
+  assert.equal(await b.stock('a'), 17);
+});
+
+test('start：沒連結過的裝置什麼都不做', async () => {
+  const w = world();
+  const a = await device(w);
+  await a.sync.start();
+  assert.equal(a.sync.linked(), false);
+  assert.equal(a.store.getSync(), null);
+  assert.equal(a.timers.length, 0);
+  assert.equal(a.posts, 0);
+});
+
+test('鑰匙被重設：狀態變成失敗並說明要重新連結，資料不動，也不再自動重試', async () => {
+  const w = world();
+  const { a } = await linkedPair(w);
+  await a.sale([[TOTE, 1]], T + 1000);
+  w.cloud.setKey('anotherkeyANOTHERKEY0000');
+  await a.sync.syncNow();
+  assert.equal(a.sync.status().state, 'error');
+  assert.equal(a.sync.status().error, '連結已失效，請重新連結');
+  assert.equal(a.sync.status().pending, 1);
+  assert.equal(a.timers.length, 0);
+  assert.equal((await a.store.getAllSales()).length, 1);
+  assert.equal(a.sync.linked(), true);
+});
+
+test('雲端不認得這台（裝置名單被清掉）：自動重新登記後繼續同步', async () => {
+  const w = world();
+  const { a, b } = await linkedPair(w);
+  w.cloud.devices.length = 0;
+  await a.sale([[TOTE, 1]], T + 1000);
+  await a.sync.syncNow();
+  assert.equal(a.sync.status().state, 'idle');
+  assert.equal(a.sync.status().pending, 0);
+  assert.equal(w.cloud.devices.length, 1);
+  await b.sync.syncNow();
+  assert.equal(await b.stock('a'), 19);
+});
+
+test('解除連結後結帳不再標成待上傳；重新連結後，這段期間的交易會補上雲端', async () => {
+  const w = world();
+  const { a, b } = await linkedPair(w);
+  const id = a.config().deviceId;
+  a.online = false;
+  await a.sale([[TOTE, 1]], T + 800);
+  assert.equal(await a.store.countDirty(), 1);
+  await a.sync.unlink();
+  a.online = true;
+  assert.equal(await a.store.countDirty(), 0, '解除連結後不留待上傳的記號');
+  assert.equal(await a.store.getCursor(), 0);
+  assert.equal(a.sync.linked(), false);
+  assert.equal(a.sync.status().state, 'off');
+  assert.equal(a.store.getSync(), null);
+  assert.deepEqual(a.config(), { deviceId: id });
+  const s = await a.sale([[TOTE, 2]], T + 1000);
+  assert.equal(s.no, '20261229-0002');
+  assert.equal(await a.store.countDirty(), 0);
+  assert.equal(a.timers.length, 0);
+
+  await b.sale([[TOTE, 1]], T + 1500);
+  await b.sync.syncNow();
+
+  const back = await a.sync.link(CODE, { mode: 'merge' });
+  assert.deepEqual(back.device, { no: 1, code: 'A' }, '同一台裝置重新連結，代號不變');
+  await b.sync.syncNow();
+  assert.equal((await b.store.getAllSales()).length, 3, '解除前沒傳到的、解除期間賣的，重新連結後都補上');
+  assert.equal(await a.stock('a'), 16);
+  assert.equal(await b.stock('a'), 16);
+});
+
+test('資料很多時分批：一次最多上傳 ' + PUSH_LIMIT + ' 份、下載 ' + PULL_LIMIT + ' 列，直到全部做完', async () => {
+  const w = world();
+  const a = await device(w);
+  const many = [];
+  for (let n = 0; n < 320; n++) many.push({ id: 'm' + String(n).padStart(4, '0'), barcode: '', name: '商品' + n, category: '', price: n + 1, stock: n, createdAt: n + 1, updatedAt: n + 1 });
+  await a.store.putProducts(many);
+  await a.sync.link(CODE, { mode: 'merge' });
+  assert.equal(w.cloud.rows.length, 640);
+  const pushes = w.cloud.calls.filter((c) => c.op === 'sync' && c.docs && c.docs.length > 0);
+  assert.equal(pushes.length, 7);
+  assert.ok(pushes.every((c) => c.docs.length <= PUSH_LIMIT));
+
+  const b = await device(w);
+  const before = w.cloud.calls.length;
+  await b.sync.link(CODE, { mode: 'merge' });
+  const pulls = w.cloud.calls.slice(before).filter((c) => c.op === 'sync');
+  assert.ok(pulls.length >= 2);
+  assert.equal((await b.store.getAllProducts()).length, 320);
+  assert.equal(await b.stock('m0319'), 319);
+  assert.equal(w.cloud.rows.length, 640);
+});
+
+test('已連結的裝置一次同步要收的資料超過 ' + PULL_LIMIT + ' 列：同一次同步內分批收完', async () => {
+  const w = world();
+  const { a, b } = await linkedPair(w);
+  const many = [];
+  for (let n = 0; n < 320; n++) many.push({ id: 'm' + String(n).padStart(4, '0'), barcode: '', name: '商品' + n, category: '', price: n + 1, stock: n, createdAt: n + 1, updatedAt: n + 1 });
+  await a.store.putProducts(many);
+  await a.sync.syncNow();
+  assert.equal(a.sync.status().pending, 0);
+  const before = w.cloud.calls.length;
+  await b.sync.syncNow();
+  assert.equal(b.sync.status().state, 'idle');
+  assert.equal((await b.store.getAllProducts()).length, 322);
+  assert.equal(await b.stock('m0319'), 319);
+  assert.equal(w.cloud.calls.slice(before).length, 2, '640 列分兩次收');
+});
+
+test('這台的時間和雲端差超過 5 分鐘：提醒時間不準，仍然照常同步', async () => {
+  const w = world();
+  const { a } = await linkedPair(w);
+  assert.equal(a.sync.status().clockOff, false);
+  a.clockSkew = 6 * 60 * 1000;
+  await a.sync.syncNow();
+  assert.equal(a.sync.status().clockOff, true);
+  assert.equal(a.sync.status().state, 'idle');
+  a.clockSkew = 4 * 60 * 1000;
+  await a.sync.syncNow();
+  assert.equal(a.sync.status().clockOff, false);
+});
+
+test('內容太長的一筆不上傳，其餘照常；狀態裡指出是哪一筆', async () => {
+  const w = world();
+  const { a, b } = await linkedPair(w);
+  await a.store.putProduct({ id: 'big', barcode: '', name: '長'.repeat(200001), category: '', price: 1, stock: null, createdAt: 9, updatedAt: 900 });
+  await a.sale([[TOTE, 1]], T + 1000);
+  await a.sync.syncNow();
+  assert.equal(a.sync.status().state, 'idle');
+  assert.equal(a.sync.status().pending, 0);
+  assert.deepEqual(a.sync.status().skipped, [{ kind: 'product', id: 'big' }]);
+  await b.sync.syncNow();
+  assert.equal(await b.stock('a'), 19);
+  assert.equal((await b.store.getAllProducts()).some((p) => p.id === 'big'), false);
+
+  // 之後把它改短：照常上傳，並從名單拿掉
+  await a.store.putProduct({ id: 'big', barcode: '', name: '改短了', category: '', price: 1, stock: null, createdAt: 9, updatedAt: 1900 });
+  await a.sync.syncNow();
+  assert.deepEqual(a.sync.status().skipped, []);
+  assert.deepEqual(await a.store.getMeta('sync:skipped', null), []);
+  await b.sync.syncNow();
+  assert.equal((await b.store.getAllProducts()).find((p) => p.id === 'big').name, '改短了');
+});
+
+test('雲端說還有資料卻一筆都沒給：當成雲端出錯，等一下再試，不會一直重複問', async () => {
+  const w = world();
+  const { a } = await linkedPair(w);
+  const realHandle = w.cloud.handle;
+  let asked = 0;
+  w.cloud.handle = (req) => {
+    if (req.op !== 'sync') return realHandle(req);
+    asked += 1;
+    return { ok: true, rev: 99, time: w.clock.now, docs: [], more: true };
+  };
+  await a.sync.syncNow();
+  assert.equal(asked, 1);
+  assert.equal(a.sync.status().state, 'error');
+  assert.equal(a.sync.status().error, '雲端出錯了，等一下會再試');
+  assert.deepEqual(a.timers.map((t) => t.ms), [5000]);
+});
+
+test('onRemote：套用了別台的資料才通知，並說明哪些要重讀；只有自己的資料時不通知', async () => {
+  const w = world();
+  const { a, b } = await linkedPair(w);
+  const seen = [];
+  b.sync.onRemote((changes) => seen.push(changes));
+  await b.sale([[TOTE, 1]], T + 500);
+  await b.sync.syncNow();
+  assert.deepEqual(seen, []);
+  await a.sale([[TOTE, 1]], T + 1000);
+  await a.store.setMeta('shopName', '新店名', T + 1100);
+  await a.sync.syncNow();
+  await b.sync.syncNow();
+  assert.deepEqual(seen, [{ products: true, sales: true, promos: false, settings: true }]);
+});
+
+test('onStatus：狀態改變時通知', async () => {
+  const w = world();
+  const { a } = await linkedPair(w);
+  const states = [];
+  a.sync.onStatus(() => states.push(a.sync.status().state));
+  await a.sale([[TOTE, 1]], T + 1000);
+  await a.sync.syncNow();
+  assert.ok(states.indexOf('syncing') >= 0);
+  assert.equal(states[states.length - 1], 'idle');
+});
+
+test('連結到一半斷線：這台算是已連結，之後自動接著做完，資料不會漏傳', async () => {
+  const w = world();
+  const a = await device(w);
+  const many = [];
+  for (let n = 0; n < 150; n++) many.push({ id: 'm' + String(n).padStart(4, '0'), barcode: '', name: '商品' + n, category: '', price: n + 1, stock: n, createdAt: n + 1, updatedAt: n + 1 });
+  await a.store.putProducts(many);
+  await a.sync.link(CODE, { mode: 'merge' });
+
+  const b = await device(w);
+  const own = { id: 'z', barcode: '', name: '這台自己的', category: '', price: 50, stock: 3, createdAt: 5, updatedAt: 5 };
+  await b.store.putProduct(own);
+  // 第 1 次是登記裝置，第 2 次開始下載時斷線
+  let count = 0;
+  const realHandle = w.cloud.handle;
+  w.cloud.handle = (req) => { count += 1; if (count === 2) throw new Error('斷線'); return realHandle(req); };
+  const result = await b.sync.link(CODE, { mode: 'merge' });
+  assert.equal(result.state, 'error');
+  assert.equal(b.sync.linked(), true);
+  assert.equal(b.config().fresh, true);
+  w.cloud.handle = realHandle;
+  await b.fire();
+  assert.equal(b.sync.status().state, 'idle');
+  assert.equal(b.config().fresh, false);
+  assert.equal((await b.store.getAllProducts()).length, 151);
+  await a.sync.syncNow();
+  assert.equal((await a.store.getAllProducts()).some((p) => p.id === 'z'), true);
+  assert.equal(w.cloud.rows.length, 302);
+});
