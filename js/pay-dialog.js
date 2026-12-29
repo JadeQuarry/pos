@@ -85,7 +85,8 @@ export function initPayDialog(ctx) {
         paid: cash ? pad.get() : null,
         time: Date.now(),
         promo: promoIn.promo,
-        markedIds: promoIn.markedIds
+        markedIds: promoIn.markedIds,
+        loc: ctx.currentLoc()
       });
     } catch (e) {
       busy = false;

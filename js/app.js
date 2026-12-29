@@ -5,6 +5,7 @@ import { dayKey } from './core.js';
 import { dailySummary, backupDue } from './csv.js';
 import { priceCart, markedIdsFor } from './promo.js';
 import { createScanDetector, classifyKey, keyCharFromEvent } from './scanner.js';
+import { createLocator } from './geo.js';
 import { $, $all, money, toast, beep, setSound, initDialogs, topDialog } from './ui.js';
 import { initProductForm } from './product-form.js';
 import { initPayDialog } from './pay-dialog.js';
@@ -15,6 +16,9 @@ import { initMore } from './view-more.js';
 import { initPromos } from './view-promos.js';
 
 const DEFAULT_SHOP_NAME = 'POS 收銀';
+
+// 頁首定位標示上的字。
+const GPS_CHIP_TEXT = { ok: '已定位', searching: '定位中', denied: '未允許', unsupported: '無定位' };
 
 function isEditable(el) {
   if (!el || el.disabled || el.readOnly) return false;
@@ -82,9 +86,11 @@ async function main() {
     settings: {
       shopName: await store.getMeta('shopName', ''),
       sound: await store.getMeta('sound', true),
-      autoFocus: await store.getMeta('autoFocus', false)
+      autoFocus: await store.getMeta('autoFocus', false),
+      gps: await store.getMeta('gps', false)
     }
   };
+  const locator = createLocator(navigator.geolocation || null);
   const views = {};
   const listeners = {};
 
@@ -108,6 +114,13 @@ async function main() {
       state.byBarcode = {};
       state.products.forEach(function (p) { if (p.barcode) state.byBarcode[p.barcode] = p; });
       ctx.emit('products');
+    },
+
+    // ---------- 位置 ----------
+
+    // 加入品項或結帳當下要記的位置；沒開「記錄位置」或還沒定到位時是 null，不會等。
+    currentLoc: function () {
+      return state.settings.gps ? locator.current() : null;
     },
 
     // ---------- 優惠 ----------
@@ -157,8 +170,53 @@ async function main() {
     document.title = state.settings.shopName ? state.settings.shopName + '｜POS 收銀' : DEFAULT_SHOP_NAME;
     setSound(state.settings.sound);
     views.checkout.applyAutoFocus(state.settings.autoFocus);
+    applyGps();
     refocusScanBox();
   }
+
+  // ---------- 定位 ----------
+
+  function gpsDetail() {
+    const status = locator.status();
+    if (status === 'ok') {
+      const loc = locator.current();
+      return '已定位' + (loc && loc.acc !== null ? '，誤差約 ' + loc.acc + ' 公尺' : '') + '。';
+    }
+    if (status === 'searching') return '定位中。在戶外或靠窗比較快；還沒定到位就加入的品項，結帳時會用當下的位置補上。';
+    if (status === 'denied') return '瀏覽器沒有允許定位，目前不會記錄位置。請到瀏覽器的網站設定把「位置」改成允許，再把這個開關關掉重開。';
+    if (status === 'unsupported') return '這台裝置或瀏覽器不支援定位，不會記錄位置。';
+    return '';
+  }
+
+  function renderGps() {
+    const on = !!state.settings.gps;
+    const status = locator.status();
+    const chip = $('#gpsChip');
+    chip.hidden = !on || status === 'off';
+    chip.className = 'gps-chip' + (status === 'ok' ? ' ok' : (status === 'searching' ? '' : ' bad'));
+    $('#gpsChipText').textContent = GPS_CHIP_TEXT[status] || '';
+    const info = $('#gpsInfo');
+    info.textContent = on ? '定位狀態：' + gpsDetail() : '';
+    info.hidden = !on || status === 'off';
+  }
+
+  // 開關打開就開始追蹤（第一次瀏覽器會詢問是否允許），關掉就停。
+  function applyGps() {
+    const on = !!state.settings.gps;
+    if (on && locator.status() === 'off') locator.start();
+    else if (!on && locator.status() !== 'off') locator.stop();
+    renderGps();
+  }
+
+  locator.onChange(renderGps);
+  $('#gpsChip').addEventListener('click', function () {
+    toast(gpsDetail(), locator.status() === 'ok' ? undefined : 'warn');
+  });
+  // App 到背景時停止追蹤省電；回到前景再接著追，位置太舊就重新定位。
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') locator.resume();
+    else locator.pause();
+  });
 
   // 「自動停在條碼輸入框」開啟時：在收銀頁、沒有視窗開著、使用者也沒在別的欄位打字，就把焦點放回條碼框。
   function refocusScanBox() {

@@ -141,6 +141,16 @@ export async function seedPromos(page, promos, activeId) {
   await ready(page);
 }
 
+// 直接把「記錄位置」打開，再重新載入頁面。
+export async function enableGps(page) {
+  await page.evaluate(async function () {
+    const m = await import('./js/store.js');
+    await (await m.openStore()).setMeta('gps', true);
+  });
+  await page.reload();
+  await ready(page);
+}
+
 export function dbPromos(page) {
   return page.evaluate(async function () {
     const m = await import('./js/store.js');

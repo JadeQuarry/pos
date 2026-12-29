@@ -1,7 +1,7 @@
 // 收銀頁：結帳清單、條碼輸入框、選商品、自訂品項。
 
 import {
-  emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine,
+  emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, setLineLoc,
   searchProducts, categoriesOf, CART_STORAGE_KEY
 } from './core.js';
 import { lineTag } from './promo.js';
@@ -122,6 +122,8 @@ export function initCheckout(ctx) {
   function add(product) {
     cart = addProduct(cart, product);
     const key = 'p:' + product.id;
+    // 記下加入當下的位置（沒開記錄位置或還沒定到位時不會記，也不會等）。
+    cart = setLineLoc(cart, key, ctx.currentLoc());
     render(key);
     beep('ok');
     // 手機的選商品視窗會蓋住清單，另外提示一下有加進去。
@@ -334,8 +336,10 @@ export function initCheckout(ctx) {
     const amount = customPad.get();
     if (amount <= 0) return;
     cart = addCustomItem(cart, $('#customName').value, amount);
+    const key = cart.lines[cart.lines.length - 1].key;
+    cart = setLineLoc(cart, key, ctx.currentLoc());
     closeDialog(dlgCustom);
-    render(cart.lines[cart.lines.length - 1].key);
+    render(key);
   });
 
   placePicker();

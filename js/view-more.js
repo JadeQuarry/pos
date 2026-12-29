@@ -208,6 +208,12 @@ export function initMore(ctx) {
     ctx.applySettings();
   });
 
+  $('#setGps').addEventListener('change', async function () {
+    settings.gps = $('#setGps').checked;
+    await store.setMeta('gps', settings.gps);
+    ctx.applySettings();
+  });
+
   // ---------- 資料與版本 ----------
 
   async function renderStorageInfo() {
@@ -250,6 +256,7 @@ export function initMore(ctx) {
     $('#setShopName').value = settings.shopName || '';
     $('#setSound').checked = !!settings.sound;
     $('#setAutoFocus').checked = !!settings.autoFocus;
+    $('#setGps').checked = !!settings.gps;
     $('#appVersion').textContent = APP_VERSION;
     const shareable = canShareFiles();
     $all('[data-share]').forEach(function (b) { b.hidden = !shareable; });

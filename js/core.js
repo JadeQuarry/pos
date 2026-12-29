@@ -182,6 +182,14 @@ export function cleanLoc(loc) {
   return { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6, acc: acc };
 }
 
+// 兩個位置相距幾公尺（近距離用的簡算，誤差遠小於 GPS 本身）。
+export function distanceMeters(a, b) {
+  const toRad = Math.PI / 180;
+  const x = (b.lng - a.lng) * toRad * Math.cos((a.lat + b.lat) / 2 * toRad);
+  const y = (b.lat - a.lat) * toRad;
+  return Math.sqrt(x * x + y * y) * 6371000;
+}
+
 // ---------- 找零與交易 ----------
 
 export function calcChange(total, paid) {

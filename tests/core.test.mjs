@@ -8,7 +8,7 @@ import {
   emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, cartTotal,
   calcChange, buildSale, stockChanges, validateProduct, findDuplicateBarcode,
   searchProducts, categoriesOf, ean13CheckDigit, makeInternalBarcode, shiftDay, monthStart,
-  cleanLoc, setLineLoc
+  cleanLoc, setLineLoc, distanceMeters
 } from '../js/core.js';
 import { priceCart } from '../js/promo.js';
 
@@ -311,6 +311,15 @@ test('cleanLoc 不合理的位置回 null', () => {
     { lat: NaN, lng: 120 }, { lat: '24.1', lng: 120.6 }, { lat: Infinity, lng: 0 }].forEach((v) => {
     assert.equal(cleanLoc(v), null, JSON.stringify(v));
   });
+});
+
+test('distanceMeters 算兩個位置相距幾公尺', () => {
+  const a = { lat: 24, lng: 120 };
+  assert.equal(distanceMeters(a, a), 0);
+  // 緯度差 0.001 度約 111 公尺；在北緯 24 度，經度差 0.001 度約 102 公尺。
+  assert.ok(Math.abs(distanceMeters(a, { lat: 24.001, lng: 120 }) - 111.2) < 1);
+  assert.ok(Math.abs(distanceMeters(a, { lat: 24, lng: 120.001 }) - 101.6) < 1);
+  assert.equal(distanceMeters(a, { lat: 24.001, lng: 120.001 }), distanceMeters({ lat: 24.001, lng: 120.001 }, a));
 });
 
 test('setLineLoc 在指定的行記下位置，不改動原本的清單', () => {

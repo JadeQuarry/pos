@@ -21,6 +21,10 @@
 <div id="app">
   <header id="top">
     <h1 id="shopName">POS 收銀</h1>
+    <button id="gpsChip" type="button" class="gps-chip" aria-label="定位狀態，點一下看說明" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.4"/></svg>
+      <span id="gpsChipText"></span>
+    </button>
     <button id="todayChip" type="button" aria-label="今日營業額，點一下看紀錄">
       <span class="chip-label">今日</span><b id="todayTotal" class="num">$0</b>
     </button>
@@ -178,6 +182,11 @@
           <input id="setAutoFocus" type="checkbox">
           <span class="switch-text">收銀頁自動停在條碼輸入框<small>POS 機內建的掃描器刷了沒反應時再開啟；一般的藍牙或 USB 掃描槍不需要。</small></span>
         </label>
+        <label class="switch">
+          <input id="setGps" type="checkbox">
+          <span class="switch-text">記錄刷條碼當下的位置（GPS）<small>打開後，每加入一個品項就記下當時的經緯度，存進交易紀錄與匯出的 CSV。位置只存在這台裝置，不會上傳。</small></span>
+        </label>
+        <p id="gpsInfo" class="hint gps-info" hidden></p>
       </div>
 
       <div class="sheet help">
@@ -503,6 +512,7 @@
   </div>
   <div class="amount-row"><span>合計</span><b id="saleTotal" class="num">$0</b></div>
   <p id="salePay" class="sale-pay"></p>
+  <p id="saleLoc" class="sale-loc" hidden></p>
   <p id="saleVoidNote" class="sale-void-note" hidden></p>
   <div class="dlg-actions">
     <button id="btnSaleVoid" type="button" class="btn danger">作廢這筆交易</button>

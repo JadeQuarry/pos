@@ -1,6 +1,6 @@
 // 紀錄頁：選日期、看當日營業額與每筆交易、作廢。
 
-import { PAY_METHODS, dayKey, shiftDay, timeText, dateTimeText } from './core.js';
+import { PAY_METHODS, dayKey, shiftDay, timeText, dateTimeText, cleanLoc, distanceMeters } from './core.js';
 import { dailySummary } from './csv.js';
 import { lineTag } from './promo.js';
 import { $, h, clear, money, toast, openDialog, closeDialog, confirmBox } from './ui.js';
@@ -10,6 +10,19 @@ function today() {
 }
 
 // 清單上的一行摘要：「帆布提袋 等 3 項」或「帆布提袋 × 2」。
+// 品項的位置和整筆交易的位置差超過這個距離，才在明細裡另外標出來。
+const FAR_METERS = 30;
+
+// 位置的座標文字，點了用 Google 地圖開啟（要有網路；點了才會把座標送給地圖）。
+function mapLink(loc) {
+  return h('a', {
+    href: 'https://www.google.com/maps/search/?api=1&query=' + loc.lat + ',' + loc.lng,
+    target: '_blank',
+    rel: 'noopener noreferrer',
+    text: loc.lat + ', ' + loc.lng
+  });
+}
+
 // 1.0.0 的交易沒有折扣欄位，當成 0。
 function discountOf(record) {
   return Number.isInteger(record.discount) && record.discount > 0 ? record.discount : 0;
@@ -107,7 +120,10 @@ export function initSales(ctx) {
     const items = $('#saleItems');
     clear(items);
     const promoType = sale.promo && typeof sale.promo.type === 'string' ? sale.promo.type : '';
+    const saleLoc = cleanLoc(sale.loc);
     sale.items.forEach(function (it) {
+      const itemLoc = cleanLoc(it.loc);
+      const moved = itemLoc && saleLoc && distanceMeters(itemLoc, saleLoc) > FAR_METERS;
       // 被送或被折的品項標出來（滿額折、打折這類整筆折扣不標在品項上）。
       const tag = lineTag(promoType, { discount: discountOf(it), gift: Number.isInteger(it.gift) ? it.gift : 0 });
       items.appendChild(h('li', null, [
@@ -116,7 +132,8 @@ export function initSales(ctx) {
           h('span', { class: 'item-calc num' }, [
             money(it.price) + ' × ' + it.qty,
             tag ? h('span', { class: 'item-tag', text: tag }) : null
-          ])
+          ]),
+          moved ? h('span', { class: 'item-loc' }, ['加入時的位置 ', mapLink(itemLoc)]) : null
         ]),
         h('span', { class: 'item-subtotal num', text: money(it.subtotal) })
       ]));
@@ -136,6 +153,16 @@ export function initSales(ctx) {
       pay.appendChild(h('span', { text: '實收 ' + money(sale.paid) }));
       pay.appendChild(document.createTextNode(' '));
       pay.appendChild(h('span', { text: '找零 ' + money(sale.change) }));
+    }
+    const locBox = $('#saleLoc');
+    clear(locBox);
+    locBox.hidden = !saleLoc;
+    if (saleLoc) {
+      locBox.appendChild(document.createTextNode('位置 '));
+      const link = mapLink(saleLoc);
+      link.id = 'saleLocLink';
+      locBox.appendChild(link);
+      if (saleLoc.acc !== null) locBox.appendChild(document.createTextNode('（誤差約 ' + saleLoc.acc + ' 公尺）'));
     }
     const note = $('#saleVoidNote');
     note.textContent = sale.voided ? '已於 ' + dateTimeText(sale.voidedAt) + ' 作廢' : '';

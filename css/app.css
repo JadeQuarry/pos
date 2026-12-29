@@ -106,6 +106,33 @@ html:not([data-ready]) #app { visibility: hidden; }
 }
 #todayChip b { margin-left: 8px; color: #fff; font-size: 21px; }
 
+/* 定位標示：記錄位置開著時才出現。 */
+.gps-chip {
+  flex: none;
+  margin-left: 8px;
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 10px 0 7px;
+  border: 1px solid var(--leaf-line);
+  border-radius: 999px;
+  background: none;
+  color: var(--stem);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.gps-chip svg {
+  width: 16px; height: 16px;
+  margin-right: 3px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+.gps-chip.ok { color: #fff; }
+.gps-chip.bad { border-color: var(--sticker); color: var(--sticker); }
+.gps-chip + #todayChip { margin-left: 8px; }
+
 #main { flex: 1 1 auto; min-height: 0; }
 .view { height: 100%; }
 
@@ -763,6 +790,11 @@ html:not([data-ready]) #app { visibility: hidden; }
 .sale-pay { display: flex; flex-wrap: wrap; color: var(--ink-soft); }
 .sale-pay span { margin-right: 14px; }
 .sale-void-note { margin-top: 6px; color: var(--alert); font-size: 15px; }
+.sale-loc { color: var(--ink-soft); font-size: 15px; }
+.sale-loc a, .item-loc a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.sale-loc a { display: inline-block; padding: 9px 2px; }
+.item-loc { display: block; font-family: var(--sans); font-size: 13px; font-weight: 400; letter-spacing: 0; color: var(--ink-soft); }
+.item-loc a { display: inline-block; padding: 4px 0; }
 
 /* ---------- 更多 ---------- */
 
@@ -783,6 +815,7 @@ html:not([data-ready]) #app { visibility: hidden; }
 .switch { display: flex; align-items: flex-start; padding: 12px 0 10px; border-top: 1px dashed var(--rule); cursor: pointer; }
 .switch input { flex: none; width: 24px; height: 24px; margin: 2px 12px 0 0; accent-color: var(--ink); }
 .switch-text small { display: block; color: var(--ink-soft); font-size: 14px; }
+.gps-info { margin: -4px 0 6px 36px; font-size: 14px; }
 
 .help details { border-top: 1px dashed var(--rule); }
 .help summary { padding: 12px 0; font-weight: 500; cursor: pointer; }
