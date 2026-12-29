@@ -341,6 +341,35 @@ export function buildBackup(data) {
   };
 }
 
+function absent(v) {
+  return v === undefined || v === null;
+}
+
+function amountOk(v) {
+  return v === undefined || (Number.isInteger(v) && v >= 0);
+}
+
+function locOk(v) {
+  return absent(v) || cleanLoc(v) !== null;
+}
+
+// 商品與交易的形狀檢查：還原備份、套用別台傳來的資料時共用。
+// 折扣、優惠、位置是 1.1.0 才有的欄位，舊資料沒有也可以。
+export function isProductRecord(p) {
+  return !!p && typeof p === 'object' && typeof p.id === 'string' && typeof p.name === 'string' && Number.isInteger(p.price) &&
+    (absent(p.promoId) || typeof p.promoId === 'string');
+}
+
+export function isSaleRecord(s) {
+  return !!s && typeof s === 'object' && typeof s.id === 'string' && Array.isArray(s.items) && s.items.length > 0 &&
+    typeof s.total === 'number' && typeof s.time === 'number' && typeof s.day === 'string' &&
+    amountOk(s.discount) && amountOk(s.subtotal) && locOk(s.loc) &&
+    (absent(s.promo) || (typeof s.promo === 'object' && typeof s.promo.name === 'string')) &&
+    s.items.every(function (it) {
+      return !!it && amountOk(it.discount) && amountOk(it.gift) && locOk(it.loc);
+    });
+}
+
 export function validateBackup(obj) {
   const bad = function (error) { return { ok: false, error: error }; };
   if (!obj || typeof obj !== 'object' || Array.isArray(obj) || obj.app !== 'pos') {
@@ -351,22 +380,8 @@ export function validateBackup(obj) {
   if (obj.meta !== undefined && !Array.isArray(obj.meta)) return bad('備份檔內容不完整');
   // 還原進來的資料會直接顯示在畫面上、拿來算錢，所以形狀不對的就整份拒絕。
   // 折扣、優惠、位置是 1.1.0 才有的欄位，舊備份沒有也可以。
-  const absent = function (v) { return v === undefined || v === null; };
-  const amountOk = function (v) { return v === undefined || (Number.isInteger(v) && v >= 0); };
-  const locOk = function (v) { return absent(v) || cleanLoc(v) !== null; };
-  const productsOk = obj.products.every(function (p) {
-    return p && typeof p.id === 'string' && typeof p.name === 'string' && Number.isInteger(p.price) &&
-      (absent(p.promoId) || typeof p.promoId === 'string');
-  });
-  const salesOk = obj.sales.every(function (s) {
-    return s && typeof s.id === 'string' && Array.isArray(s.items) && s.items.length > 0 &&
-      typeof s.total === 'number' && typeof s.time === 'number' && typeof s.day === 'string' &&
-      amountOk(s.discount) && amountOk(s.subtotal) && locOk(s.loc) &&
-      (absent(s.promo) || (typeof s.promo === 'object' && typeof s.promo.name === 'string')) &&
-      s.items.every(function (it) {
-        return it && amountOk(it.discount) && amountOk(it.gift) && locOk(it.loc);
-      });
-  });
+  const productsOk = obj.products.every(isProductRecord);
+  const salesOk = obj.sales.every(isSaleRecord);
   const metaOk = (obj.meta || []).every(function (m) {
     if (!m || m.key !== 'promos') return true;
     return Array.isArray(m.value) && m.value.every(isPromo);

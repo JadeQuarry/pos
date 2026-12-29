@@ -439,3 +439,24 @@ test('makeInternalBarcode 產生 20 開頭的 13 碼', () => {
   assert.equal(makeInternalBarcode(1), '2000000000015');
   assert.equal(makeInternalBarcode(123), '2000000001234');
 });
+
+// ---------- 多台共用：單號的裝置代號、店內條碼的裝置編號 ----------
+
+test('saleNo：連結後單號在流水號前面多一個裝置代號；沒有代號時和以前一樣', () => {
+  assert.equal(saleNo('2026-12-29', 1, 'A'), '20261229-A0001');
+  assert.equal(saleNo('2026-12-29', 12, 'AB'), '20261229-AB0012');
+  assert.equal(saleNo('2026-12-29', 7, ''), '20261229-0007');
+  assert.equal(saleNo('2026-12-29', 7, undefined), '20261229-0007');
+});
+
+test('makeInternalBarcode：把裝置編號放進條碼，兩台不會產生同一個；沒連結時和以前一樣', () => {
+  const body = '200300000001';
+  assert.equal(makeInternalBarcode(1, 3), body + ean13CheckDigit(body));
+  assert.equal(makeInternalBarcode(1, 3).length, 13);
+  assert.notEqual(makeInternalBarcode(1, 3), makeInternalBarcode(1, 4));
+  assert.equal(makeInternalBarcode(1, 0), '2000000000015');
+  assert.equal(makeInternalBarcode(1), '2000000000015');
+  assert.equal(makeInternalBarcode(123), '2000000001234');
+  assert.equal(makeInternalBarcode(5, 123).slice(0, 4), '2023', '裝置編號超過兩位數時取後兩位');
+  assert.equal(makeInternalBarcode(5, 123).length, 13);
+});

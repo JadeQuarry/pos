@@ -1,10 +1,20 @@
 // 資料層：把商品、銷售、設定存進裝置上的 IndexedDB。
 // 結帳與作廢各自在單一交易內完成，不會只寫一半。
+//
+// 多台共用：連結之後（setSync），每次寫入順便在 meta 記下「這份資料還沒上傳」（dirty:種類:編號），
+// 別台傳來的資料由 applyRemote 套用。沒連結時這些都不會發生，行為和以前相同。
 
 import { buildSale, stockChanges, dayKey, uid } from './core.js';
 import { priceCart, isPromo } from './promo.js';
+import { isProductRecord, isSaleRecord } from './csv.js';
+import {
+  productDoc, stockDoc, saleDoc, promoDoc, settingDoc, tombDoc, isDoc, stockAfter, voidedEntry
+} from './sync-core.js';
 
 const STORE_NAMES = ['products', 'sales', 'meta'];
+
+// 各台共用的設定；其餘設定（音效、自動對焦、定位）各台自己管。
+const SHARED_SETTINGS = ['activePromo', 'shopName'];
 
 function request(req) {
   return new Promise(function (resolve, reject) {
@@ -31,6 +41,15 @@ function tracksStock(product) {
 
 function byCreated(a, b) {
   return (a.createdAt || 0) - (b.createdAt || 0);
+}
+
+// 一份資料的修改時間。
+function stamp(record) {
+  return record.updatedAt || record.createdAt || 1;
+}
+
+function prefixRange(prefix) {
+  return IDBKeyRange.bound(prefix, prefix + '\uffff');
 }
 
 // 優惠清單整份存在 meta 的 promos；讀出來時把形狀不對的濾掉。
@@ -67,6 +86,10 @@ function makeStore(db) {
   // 之後若有新版要升級資料庫，讓舊分頁先放手。
   db.onversionchange = function () { db.close(); };
 
+  let syncDevice = null;         // { no, code }：有值表示這台已連結
+  let touched = false;           // 這次寫入有沒有記下待上傳的資料
+  const changeListeners = [];
+
   // 在單一讀寫交易內執行 work；work 丟出錯誤時整筆取消。
   async function write(work) {
     const tx = db.transaction(STORE_NAMES, 'readwrite');
@@ -75,16 +98,35 @@ function makeStore(db) {
     try {
       result = await work(tx);
     } catch (e) {
+      touched = false;
       finished.catch(function () {});
       try { tx.abort(); } catch (ignore) { /* 交易已結束 */ }
       throw e;
     }
     await finished;
+    if (touched) {
+      touched = false;
+      changeListeners.forEach(function (fn) {
+        try { fn(); } catch (ignore) { /* 通知失敗不影響已經寫好的資料 */ }
+      });
+    }
     return result;
   }
 
   function readAll(storeName) {
     return request(db.transaction(storeName, 'readonly').objectStore(storeName).getAll());
+  }
+
+  // 記下「這份資料還沒上傳」。沒連結時什麼都不做。
+  function mark(tx, kind, id, at) {
+    if (!syncDevice) return;
+    tx.objectStore('meta').put({ key: 'dirty:' + kind + ':' + id, value: at });
+    touched = true;
+  }
+
+  async function metaValue(tx, key) {
+    const row = await request(tx.objectStore('meta').get(key));
+    return row ? row.value : undefined;
   }
 
   async function applyStock(tx, items, sign) {
@@ -99,28 +141,75 @@ function makeStore(db) {
     }
   }
 
+  // 寫入一個商品。options.keepStock：表單沒動庫存欄位，保留資料庫裡現在的數量。
+  // 連結後：新商品或庫存數字被改過，就記成「最後一次填的庫存」，另外上傳。
+  async function saveProduct(tx, product, options) {
+    const products = tx.objectStore('products');
+    const keep = !!(options && options.keepStock);
+    let row = product;
+    if (keep || syncDevice) {
+      const old = await request(products.get(product.id));
+      if (keep && old) row = Object.assign({}, product, { stock: old.stock });
+      if (syncDevice) {
+        const at = stamp(row);
+        const next = row.stock === undefined ? null : row.stock;
+        const before = old && old.stock !== undefined ? old.stock : null;
+        if (!old || (!keep && before !== next)) {
+          tx.objectStore('meta').put({ key: 'stock:' + row.id, value: { base: next, baseAt: at } });
+          mark(tx, 'stock', row.id, at);
+        }
+        mark(tx, 'product', row.id, at);
+      }
+    }
+    products.put(row);
+    return row;
+  }
+
+  async function rebuildVoided(tx) {
+    const sales = await request(tx.objectStore('sales').getAll());
+    const voided = [];
+    sales.forEach(function (s) {
+      if (s.voided && s.voidedAt) voided.push(voidedEntry(s));
+    });
+    tx.objectStore('meta').put({ key: 'sync:voided', value: voided });
+    return sales;
+  }
+
   return {
     getAllProducts: function () {
       return readAll('products');
     },
 
-    putProduct: function (product) {
+    putProduct: function (product, options) {
       return write(function (tx) {
-        tx.objectStore('products').put(product);
-        return product;
+        // 沒連結、也不用保留庫存：和以前一樣直接寫入。
+        if (!syncDevice && !(options && options.keepStock)) {
+          tx.objectStore('products').put(product);
+          return product;
+        }
+        return saveProduct(tx, product, options);
       });
     },
 
     putProducts: function (list) {
-      return write(function (tx) {
-        const products = tx.objectStore('products');
-        list.forEach(function (p) { products.put(p); });
+      return write(async function (tx) {
+        if (!syncDevice) {
+          const products = tx.objectStore('products');
+          list.forEach(function (p) { products.put(p); });
+          return;
+        }
+        for (let i = 0; i < list.length; i++) await saveProduct(tx, list[i]);
       });
     },
 
-    deleteProduct: function (id) {
+    deleteProduct: function (id, time) {
       return write(function (tx) {
         tx.objectStore('products').delete(id);
+        if (syncDevice) {
+          const at = time || Date.now();
+          tx.objectStore('meta').put({ key: 'tomb:product:' + id, value: at });
+          mark(tx, 'product', id, at);
+        }
       });
     },
 
@@ -137,11 +226,13 @@ function makeStore(db) {
         const pricing = cart && Array.isArray(cart.lines) ? priceCart(cart, input.promo || null, input.markedIds || {}) : null;
         const sale = buildSale({
           id: uid(), cart: cart, payMethod: input.payMethod, paid: input.paid, time: input.time, seq: seq,
+          code: syncDevice ? syncDevice.code : '',
           pricing: pricing, loc: input.loc || null
         });
         meta.put({ key: seqKey, value: seq });
         tx.objectStore('sales').put(sale);
         await applyStock(tx, sale.items, -1);
+        mark(tx, 'sale', sale.id, sale.time);
         return sale;
       });
     },
@@ -156,6 +247,12 @@ function makeStore(db) {
         sale.voidedAt = time;
         sales.put(sale);
         await applyStock(tx, sale.items, 1);
+        if (syncDevice) {
+          const list = (await metaValue(tx, 'sync:voided')) || [];
+          if (!list.some(function (e) { return e.id === sale.id; })) list.push(voidedEntry(sale));
+          tx.objectStore('meta').put({ key: 'sync:voided', value: list });
+          mark(tx, 'sale', sale.id, time);
+        }
         return sale;
       });
     },
@@ -180,9 +277,16 @@ function makeStore(db) {
       });
     },
 
-    setMeta: function (key, value) {
+    // time：共用的設定（店名）要記下是什麼時候改的，各台才知道誰比較新。
+    setMeta: function (key, value, time) {
       return write(function (tx) {
-        tx.objectStore('meta').put({ key: key, value: value });
+        const meta = tx.objectStore('meta');
+        meta.put({ key: key, value: value });
+        if (syncDevice && SHARED_SETTINGS.indexOf(key) >= 0) {
+          const at = time || Date.now();
+          meta.put({ key: 'at:' + key, value: at });
+          mark(tx, 'setting', key, at);
+        }
       });
     },
 
@@ -200,23 +304,39 @@ function makeStore(db) {
         const list = promosFrom(await request(meta.get('promos')));
         const next = list.filter(function (p) { return p.id !== promo.id; }).concat([promo]).sort(byCreated);
         meta.put({ key: 'promos', value: next });
+        mark(tx, 'promo', promo.id, stamp(promo));
         return promo;
       });
     },
 
     // 刪除優惠：原本開著就關掉，商品上指向它的標記一併清掉。同一筆交易內完成。
-    deletePromo: function (id) {
+    deletePromo: function (id, time) {
       return write(async function (tx) {
         const meta = tx.objectStore('meta');
+        const at = time || Date.now();
         const list = promosFrom(await request(meta.get('promos')));
         meta.put({ key: 'promos', value: list.filter(function (p) { return p.id !== id; }) });
+        if (syncDevice) {
+          meta.put({ key: 'tomb:promo:' + id, value: at });
+          mark(tx, 'promo', id, at);
+        }
         const active = await request(meta.get('activePromo'));
-        if (active && active.value === id) meta.put({ key: 'activePromo', value: null });
+        if (active && active.value === id) {
+          meta.put({ key: 'activePromo', value: null });
+          if (syncDevice) {
+            meta.put({ key: 'at:activePromo', value: at });
+            mark(tx, 'setting', 'activePromo', at);
+          }
+        }
         const products = tx.objectStore('products');
         const all = await request(products.getAll());
         all.forEach(function (p) {
           if (p.promoId === id) {
             p.promoId = null;
+            if (syncDevice) {
+              p.updatedAt = at;
+              mark(tx, 'product', p.id, at);
+            }
             products.put(p);
           }
         });
@@ -234,7 +354,7 @@ function makeStore(db) {
     },
 
     // 開啟某個優惠（一次只開一個）；傳 null 為全部關掉。
-    setActivePromo: function (id) {
+    setActivePromo: function (id, time) {
       return write(async function (tx) {
         const meta = tx.objectStore('meta');
         if (id !== null) {
@@ -242,14 +362,20 @@ function makeStore(db) {
           if (!list.some(function (p) { return p.id === id; })) throw new Error('找不到這個優惠');
         }
         meta.put({ key: 'activePromo', value: id });
+        if (syncDevice) {
+          const at = time || Date.now();
+          meta.put({ key: 'at:activePromo', value: at });
+          mark(tx, 'setting', 'activePromo', at);
+        }
       });
     },
 
+    // 備份用：不含待上傳的紀錄與同步進度（那些只對這台裝置有意義）。
     exportAll: async function () {
       return {
         products: await readAll('products'),
         sales: (await readAll('sales')).sort(byTime),
-        meta: await readAll('meta')
+        meta: (await readAll('meta')).filter(function (m) { return !/^(dirty|sync):/.test(m.key); })
       };
     },
 
@@ -266,6 +392,374 @@ function makeStore(db) {
     clearAll: function () {
       return write(function (tx) {
         STORE_NAMES.forEach(function (n) { tx.objectStore(n).clear(); });
+      });
+    },
+
+    // ---------- 多台共用 ----------
+
+    // device：{ no, code }；傳 null 表示沒連結。
+    setSync: function (device) {
+      syncDevice = device && device.code ? { no: device.no, code: device.code } : null;
+    },
+
+    getSync: function () {
+      return syncDevice ? { no: syncDevice.no, code: syncDevice.code } : null;
+    },
+
+    // 有新的待上傳資料寫好之後呼叫 fn。
+    onLocalChange: function (fn) {
+      changeListeners.push(fn);
+    },
+
+    // 還沒上傳的資料：[{ kind, id, at }]，依種類與編號排序（商品會排在它的庫存前面）。
+    listDirty: function (limit) {
+      const meta = db.transaction('meta', 'readonly').objectStore('meta');
+      return request(meta.getAll(prefixRange('dirty:'), limit)).then(function (rows) {
+        return rows.map(function (row) {
+          const rest = row.key.slice(6);
+          const cut = rest.indexOf(':');
+          return { kind: rest.slice(0, cut), id: rest.slice(cut + 1), at: row.value };
+        });
+      });
+    },
+
+    countDirty: function () {
+      return request(db.transaction('meta', 'readonly').objectStore('meta').count(prefixRange('dirty:')));
+    },
+
+    // 把待上傳的項目換成要傳出去的資料。資料已經不在、也沒有刪除記號的，放進 skipped。
+    buildDocs: async function (entries) {
+      const tx = db.transaction(STORE_NAMES, 'readonly');
+      const products = tx.objectStore('products');
+      const sales = tx.objectStore('sales');
+      const meta = tx.objectStore('meta');
+      const docs = [];
+      const skipped = [];
+      let promos = null;
+      for (let n = 0; n < entries.length; n++) {
+        const e = entries[n];
+        let doc = null;
+        if (e.kind === 'product') {
+          const row = await request(products.get(e.id));
+          if (row) {
+            doc = productDoc(row);
+          } else {
+            const tomb = await request(meta.get('tomb:product:' + e.id));
+            if (tomb) doc = tombDoc('product', e.id, tomb.value);
+          }
+        } else if (e.kind === 'stock') {
+          const row = await request(meta.get('stock:' + e.id));
+          if (row) doc = stockDoc(e.id, row.value);
+        } else if (e.kind === 'sale') {
+          const row = await request(sales.get(e.id));
+          if (row) doc = saleDoc(row);
+        } else if (e.kind === 'promo') {
+          if (!promos) promos = promosFrom(await request(meta.get('promos')));
+          const found = promos.filter(function (p) { return p.id === e.id; })[0];
+          if (found) {
+            doc = promoDoc(found);
+          } else {
+            const tomb = await request(meta.get('tomb:promo:' + e.id));
+            if (tomb) doc = tombDoc('promo', e.id, tomb.value);
+          }
+        } else if (e.kind === 'setting' && SHARED_SETTINGS.indexOf(e.id) >= 0) {
+          const value = await request(meta.get(e.id));
+          const at = await request(meta.get('at:' + e.id));
+          doc = settingDoc(e.id, value ? value.value : null, at ? at.value : e.at);
+        }
+        if (doc) docs.push(doc);
+        else skipped.push(e);
+      }
+      return { docs: docs, skipped: skipped };
+    },
+
+    // 上傳成功後清掉待上傳的記號；上傳途中又被改過的（時間變了）留著，下次再傳。
+    clearDirty: function (entries) {
+      return write(async function (tx) {
+        const meta = tx.objectStore('meta');
+        for (let n = 0; n < entries.length; n++) {
+          const key = 'dirty:' + entries[n].kind + ':' + entries[n].id;
+          const row = await request(meta.get(key));
+          if (row && row.value === entries[n].at) meta.delete(key);
+        }
+      });
+    },
+
+    getCursor: function () {
+      return request(db.transaction('meta', 'readonly').objectStore('meta').get('sync:cursor')).then(function (row) {
+        return row && Number.isInteger(row.value) ? row.value : 0;
+      });
+    },
+
+    setCursor: function (rev) {
+      return write(function (tx) {
+        tx.objectStore('meta').put({ key: 'sync:cursor', value: rev });
+      });
+    },
+
+    // 重建「作廢過的交易」清單（重算庫存時用）。連結時在下載雲端資料之前先做一次。
+    rebuildVoided: function () {
+      return write(async function (tx) {
+        await rebuildVoided(tx);
+      });
+    },
+
+    // 連結時（已下載完雲端的資料之後）執行：
+    // 替還沒有庫存基準的商品，以目前的數量當基準；把雲端還沒有、或這台比較新的資料標成待上傳。
+    // known：{ '種類:編號': 雲端已有的修改時間 }，省略表示雲端什麼都沒有。
+    prepareForSync: function (now, known) {
+      const cloud = known || {};
+      const has = function (kind, id, at) {
+        const key = kind + ':' + id;
+        return Object.prototype.hasOwnProperty.call(cloud, key) && cloud[key] >= at;
+      };
+      const want = function (tx, kind, id, at) {
+        if (!has(kind, id, at)) mark(tx, kind, id, at);
+      };
+      return write(async function (tx) {
+        const meta = tx.objectStore('meta');
+        const products = await request(tx.objectStore('products').getAll());
+        for (let n = 0; n < products.length; n++) {
+          const p = products[n];
+          let stock = await metaValue(tx, 'stock:' + p.id);
+          if (!stock) {
+            stock = { base: tracksStock(p) ? p.stock : null, baseAt: now };
+            meta.put({ key: 'stock:' + p.id, value: stock });
+          }
+          want(tx, 'product', p.id, stamp(p));
+          want(tx, 'stock', p.id, stock.baseAt);
+        }
+        const sales = await rebuildVoided(tx);
+        sales.forEach(function (s) {
+          want(tx, 'sale', s.id, s.voided && s.voidedAt ? s.voidedAt : s.time);
+        });
+        promosFrom(await request(meta.get('promos'))).forEach(function (p) {
+          want(tx, 'promo', p.id, stamp(p));
+        });
+        for (let n = 0; n < SHARED_SETTINGS.length; n++) {
+          const name = SHARED_SETTINGS[n];
+          const row = await request(meta.get(name));
+          if (!row) continue;
+          let at = await metaValue(tx, 'at:' + name);
+          if (!at) {
+            at = now;
+            meta.put({ key: 'at:' + name, value: at });
+          }
+          want(tx, 'setting', name, at);
+        }
+        const tombs = await request(meta.getAll(prefixRange('tomb:')));
+        tombs.forEach(function (row) {
+          const rest = row.key.slice(5);
+          const cut = rest.indexOf(':');
+          const kind = rest.slice(0, cut);
+          const id = rest.slice(cut + 1);
+          // 商品或優惠如果又存在了（被比較晚的修改救回來），就不傳刪除記號。
+          const alive = kind === 'product'
+            ? products.some(function (p) { return p.id === id; })
+            : false;
+          if (!alive) want(tx, kind, id, row.value);
+        });
+      });
+    },
+
+    // 解除連結時清掉同步用的紀錄：待上傳、下載進度、作廢清單、庫存基準。商品、交易與刪除記號留著。
+    clearSyncState: function () {
+      return write(function (tx) {
+        const meta = tx.objectStore('meta');
+        meta.delete(prefixRange('dirty:'));
+        meta.delete(prefixRange('sync:'));
+        meta.delete(prefixRange('stock:'));
+      });
+    },
+
+    // 套用別台傳來的資料。每一份都和手上的比修改時間，比較新才採用；
+    // 同一份資料重複套用、順序不同，結果都一樣。
+    // cursor：順便記下已經處理到雲端的第幾號。
+    // 回傳 { products, sales, promos, settings }：哪些畫面需要重新讀取。
+    applyRemote: function (docs, cursor) {
+      return write(async function (tx) {
+        const products = tx.objectStore('products');
+        const sales = tx.objectStore('sales');
+        const meta = tx.objectStore('meta');
+        const changed = { products: false, sales: false, promos: false, settings: false };
+        const recompute = {};          // 要整個重算庫存的商品
+        let promoList = null;
+        let promosTouched = false;
+        let voided = null;
+        let voidedTouched = false;
+
+        async function voidedList() {
+          if (!voided) {
+            const saved = await metaValue(tx, 'sync:voided');
+            voided = Array.isArray(saved) ? saved : [];
+          }
+          return voided;
+        }
+
+        async function rememberVoid(sale) {
+          const list = await voidedList();
+          if (!list.some(function (e) { return e.id === sale.id; })) {
+            list.push(voidedEntry(sale));
+            voidedTouched = true;
+          }
+        }
+
+        // 把一筆交易的數量依「發生的時間」加減到庫存上：賣出的時間晚於盤點才扣，作廢的時間晚於盤點才加回。
+        async function shiftStock(sale, countSale, countVoid) {
+          const items = voidedEntry(sale).items;
+          for (let n = 0; n < items.length; n++) {
+            const pid = items[n].p;
+            if (recompute[pid]) continue;
+            const stock = await metaValue(tx, 'stock:' + pid);
+            if (!stock || stock.base === null || stock.base === undefined) continue;
+            let delta = 0;
+            if (countSale && sale.time > stock.baseAt) delta -= items[n].q;
+            if (countVoid && sale.voidedAt > stock.baseAt) delta += items[n].q;
+            if (delta === 0) continue;
+            const p = await request(products.get(pid));
+            if (!p) continue;
+            if (!tracksStock(p)) { recompute[pid] = true; continue; }
+            p.stock += delta;
+            products.put(p);
+            changed.products = true;
+          }
+        }
+
+        async function applyProduct(doc) {
+          const local = await request(products.get(doc.i));
+          const tombAt = (await metaValue(tx, 'tomb:product:' + doc.i)) || 0;
+          const localAt = local ? stamp(local) : 0;
+          if (doc.d === 1) {
+            if (doc.a > tombAt) meta.put({ key: 'tomb:product:' + doc.i, value: doc.a });
+            if (local && doc.a > localAt) {
+              products.delete(doc.i);
+              meta.delete('dirty:product:' + doc.i);
+              changed.products = true;
+            }
+            return;
+          }
+          if (!isProductRecord(doc.v) || doc.v.id !== doc.i) return;
+          if (doc.a <= tombAt || (local && doc.a <= localAt)) return;
+          const row = Object.assign({}, doc.v);
+          row.stock = local && local.stock !== undefined ? local.stock : null;
+          products.put(row);
+          meta.delete('dirty:product:' + doc.i);
+          if (!local) recompute[doc.i] = true;
+          changed.products = true;
+        }
+
+        async function applyStockDoc(doc) {
+          const v = doc.v;
+          if (doc.d === 1 || !v || !Number.isInteger(v.baseAt) || v.baseAt < 1) return;
+          if (!(v.base === null || Number.isInteger(v.base))) return;
+          const current = await metaValue(tx, 'stock:' + doc.i);
+          if (current && v.baseAt <= current.baseAt) return;
+          meta.put({ key: 'stock:' + doc.i, value: { base: v.base, baseAt: v.baseAt } });
+          meta.delete('dirty:stock:' + doc.i);
+          recompute[doc.i] = true;
+        }
+
+        async function applySale(doc) {
+          const remote = doc.v;
+          if (doc.d === 1 || !isSaleRecord(remote) || remote.id !== doc.i) return;
+          if (!remote.items.every(function (it) { return Number.isInteger(it.qty); })) return;
+          if (remote.voided && !Number.isInteger(remote.voidedAt)) return;
+          const local = await request(sales.get(doc.i));
+          if (!local) {
+            sales.put(remote);
+            changed.sales = true;
+            await shiftStock(remote, true, !!remote.voided);
+            if (remote.voided) await rememberVoid(remote);
+          } else if (remote.voided && !local.voided) {
+            local.voided = true;
+            local.voidedAt = remote.voidedAt;
+            sales.put(local);
+            changed.sales = true;
+            await shiftStock(local, false, true);
+            await rememberVoid(local);
+          }
+        }
+
+        async function applyPromo(doc) {
+          if (!promoList) promoList = promosFrom(await request(meta.get('promos')));
+          const tombAt = (await metaValue(tx, 'tomb:promo:' + doc.i)) || 0;
+          let index = -1;
+          promoList.forEach(function (p, n) { if (p.id === doc.i) index = n; });
+          const localAt = index >= 0 ? stamp(promoList[index]) : 0;
+          if (doc.d === 1) {
+            if (doc.a > tombAt) meta.put({ key: 'tomb:promo:' + doc.i, value: doc.a });
+            if (index >= 0 && doc.a > localAt) {
+              promoList.splice(index, 1);
+              meta.delete('dirty:promo:' + doc.i);
+              promosTouched = true;
+            }
+            return;
+          }
+          if (!isPromo(doc.v) || doc.v.id !== doc.i) return;
+          if (doc.a <= tombAt || (index >= 0 && doc.a <= localAt)) return;
+          if (index >= 0) promoList[index] = doc.v;
+          else promoList.push(doc.v);
+          meta.delete('dirty:promo:' + doc.i);
+          promosTouched = true;
+        }
+
+        async function applySetting(doc) {
+          if (doc.d === 1 || SHARED_SETTINGS.indexOf(doc.i) < 0) return;
+          const value = doc.v ? doc.v.value : undefined;
+          if (doc.i === 'activePromo' && !(value === null || typeof value === 'string')) return;
+          if (doc.i === 'shopName' && (typeof value !== 'string' || value.length > 100)) return;
+          const localAt = (await metaValue(tx, 'at:' + doc.i)) || 0;
+          if (doc.a <= localAt) return;
+          meta.put({ key: doc.i, value: value });
+          meta.put({ key: 'at:' + doc.i, value: doc.a });
+          meta.delete('dirty:setting:' + doc.i);
+          changed.settings = true;
+          if (doc.i === 'activePromo') changed.promos = true;
+        }
+
+        const list = Array.isArray(docs) ? docs : [];
+        for (let n = 0; n < list.length; n++) {
+          const doc = list[n];
+          if (!isDoc(doc)) continue;
+          if (doc.k === 'product') await applyProduct(doc);
+          else if (doc.k === 'stock') await applyStockDoc(doc);
+          else if (doc.k === 'sale') await applySale(doc);
+          else if (doc.k === 'promo') await applyPromo(doc);
+          else if (doc.k === 'setting') await applySetting(doc);
+        }
+
+        // 盤點數量有變、或剛收到的新商品：從盤點數量與之後的交易重算。
+        const ids = Object.keys(recompute);
+        if (ids.length > 0) {
+          const rows = {};
+          let from = Infinity;
+          for (let n = 0; n < ids.length; n++) {
+            const stock = (await metaValue(tx, 'stock:' + ids[n])) || null;
+            rows[ids[n]] = stock;
+            if (stock && stock.base !== null && stock.base !== undefined && stock.baseAt < from) from = stock.baseAt;
+          }
+          let recent = [];
+          if (from !== Infinity) recent = await request(sales.index('time').getAll(IDBKeyRange.lowerBound(from, true)));
+          const voids = await voidedList();
+          for (let n = 0; n < ids.length; n++) {
+            const p = await request(products.get(ids[n]));
+            if (!p) continue;
+            const next = stockAfter(rows[ids[n]], recent, voids, ids[n]);
+            if (p.stock !== next) {
+              p.stock = next;
+              products.put(p);
+              changed.products = true;
+            }
+          }
+        }
+
+        if (promosTouched) {
+          meta.put({ key: 'promos', value: promoList.sort(byCreated) });
+          changed.promos = true;
+        }
+        if (voidedTouched) meta.put({ key: 'sync:voided', value: voided });
+        if (cursor !== undefined) meta.put({ key: 'sync:cursor', value: cursor });
+        return changed;
       });
     }
   };

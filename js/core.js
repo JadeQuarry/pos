@@ -76,8 +76,9 @@ export function monthStart(day) {
   return day.slice(0, 8) + '01';
 }
 
-export function saleNo(day, seq) {
-  return day.replace(/-/g, '') + '-' + pad(seq, 4);
+// code：多台共用時這台裝置的代號（A、B…），放在流水號前面，兩台才不會開出同一個單號；沒連結就沒有。
+export function saleNo(day, seq, code) {
+  return day.replace(/-/g, '') + '-' + (code || '') + pad(seq, 4);
 }
 
 // ---------- 購物車（每個操作都回傳新物件） ----------
@@ -257,7 +258,7 @@ export function buildSale(input) {
   const promo = pricing.promo;
   return {
     id: input.id,
-    no: saleNo(day, input.seq),
+    no: saleNo(day, input.seq, input.code),
     time: input.time,
     day: day,
     items: cart.lines.map(function (l, i) {
@@ -376,7 +377,8 @@ export function ean13CheckDigit(first12) {
   return (10 - (sum % 10)) % 10;
 }
 
-export function makeInternalBarcode(seq) {
-  const body = '20' + pad(seq, 10);
+// deviceNo：多台共用時這台裝置的編號，放進條碼裡，兩台才不會產生同一個；沒連結是 0（和以前產生的一樣）。
+export function makeInternalBarcode(seq, deviceNo) {
+  const body = '20' + pad((deviceNo || 0) % 100, 2) + pad(seq, 8);
   return body + ean13CheckDigit(body);
 }
