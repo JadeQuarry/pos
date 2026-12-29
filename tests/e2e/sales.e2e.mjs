@@ -1,0 +1,174 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  startHarness, PHONE, TOTE, POUCH, COASTER, ready,
+  scan, dbSales, dbProducts, waitText, waitCount, waitVisible, waitHidden, noErrors
+} from './helpers.mjs';
+
+let h;
+before(async () => { h = await startHarness(); });
+after(async () => { await h.close(); });
+
+const ALL = [TOTE, POUCH, COASTER];
+
+// 用畫面結一筆帳：刷條碼、選付款方式、實收剛好。
+async function sell(page, barcodes, method) {
+  for (const code of barcodes) await scan(page, code);
+  await page.locator('#btnPay').click();
+  await waitVisible(page, '#dlgPay');
+  if (method && method !== '現金') await page.locator('#payMethods [data-method="' + method + '"]').click();
+  else await page.locator('#payQuick [data-quick="exact"]').click();
+  await page.locator('#btnPayDone').click();
+  await waitVisible(page, '#payDone');
+  await page.locator('#btnPayNext').click();
+  await waitHidden(page, '#dlgPay');
+}
+
+async function openSales(page) {
+  await page.locator('#tabs [data-tab="sales"]').click();
+  await waitVisible(page, '#view-sales');
+}
+
+test('結兩筆帳後，紀錄頁顯示當日營業額、筆數、件數與兩筆交易（新的在上）', async () => {
+  const page = await h.open(PHONE, ALL);
+  await sell(page, [TOTE.barcode, TOTE.barcode]);          // 700
+  await sell(page, [POUCH.barcode], '轉帳');               // 880
+  await openSales(page);
+  await waitText(page, '#sumTotal', '$1,580');
+  await waitText(page, '#sumCount', '2 筆');
+  await waitText(page, '#sumQty', '3 件');
+  await waitText(page, '#sumVoid', '0 筆');
+  await waitCount(page, '#salesList .row', 2);
+  await waitText(page, '#salesList .row:nth-child(1) .row-price', '$880');
+  await waitText(page, '#salesList .row:nth-child(2) .row-price', '$700');
+  noErrors(page);
+});
+
+test('當日摘要列出各付款方式的金額', async () => {
+  const page = await h.open(PHONE, ALL);
+  await sell(page, [TOTE.barcode]);                         // 現金 350
+  await sell(page, [POUCH.barcode], '轉帳');               // 轉帳 880
+  await sell(page, [TOTE.barcode], '轉帳');                 // 轉帳 350
+  await openSales(page);
+  await waitCount(page, '#sumMethods li', 2);
+  await waitText(page, '#sumMethods li:nth-child(1)', '現金 $350');
+  await waitText(page, '#sumMethods li:nth-child(2)', '轉帳 $1,230');
+});
+
+test('點一筆交易可看明細：品項、合計、實收與找零', async () => {
+  const page = await h.open(PHONE, ALL);
+  await scan(page, TOTE.barcode);
+  await scan(page, TOTE.barcode);
+  await scan(page, POUCH.barcode);
+  await page.locator('#btnPay').click();
+  await page.locator('#payQuick [data-quick="1000"]').click();
+  await page.locator('#payQuick [data-quick="1000"]').click();
+  await page.locator('#btnPayDone').click();
+  await page.locator('#btnPayNext').click();
+  await openSales(page);
+  await page.locator('#salesList .row').first().click();
+  await waitVisible(page, '#dlgSale');
+  assert.match(await page.locator('#saleNo').textContent(), /^\d{8}-0001$/);
+  await waitCount(page, '#saleItems li', 2);
+  await waitText(page, '#saleItems li:nth-child(1) .item-name', '帆布提袋');
+  await waitText(page, '#saleItems li:nth-child(1) .item-calc', '$350 × 2');
+  await waitText(page, '#saleItems li:nth-child(1) .item-subtotal', '$700');
+  await waitText(page, '#saleTotal', '$1,580');
+  await waitText(page, '#salePay', '現金 實收 $2,000 找零 $420');
+  await page.locator('#btnSaleClose').click();
+  await waitHidden(page, '#dlgSale');
+});
+
+test('作廢一筆交易：營業額扣掉、標示作廢、庫存回補、今日金額更新', async () => {
+  const page = await h.open(PHONE, ALL);
+  await sell(page, [TOTE.barcode, TOTE.barcode]);          // 700，庫存 5 → 3
+  await sell(page, [POUCH.barcode]);                      // 880
+  assert.equal((await dbProducts(page)).find(p => p.id === 'a').stock, 3);
+  await openSales(page);
+  await page.locator('#salesList .row', { hasText: '$700' }).click();
+  await waitVisible(page, '#dlgSale');
+  await page.locator('#btnSaleVoid').click();
+  await waitVisible(page, '#dlgConfirm');
+  await page.locator('#btnConfirmOk').click();
+  await waitHidden(page, '#dlgSale');
+  await waitText(page, '#sumTotal', '$880');
+  await waitText(page, '#sumCount', '1 筆');
+  await waitText(page, '#sumVoid', '1 筆');
+  await waitCount(page, '#salesList .row.voided', 1);
+  await waitText(page, '#todayTotal', '$880');
+  assert.equal((await dbProducts(page)).find(p => p.id === 'a').stock, 5);
+  const voided = (await dbSales(page)).find(s => s.total === 700);
+  assert.equal(voided.voided, true);
+  assert.ok(voided.voidedAt > 0);
+});
+
+test('作廢要先確認，取消就不作廢', async () => {
+  const page = await h.open(PHONE, ALL);
+  await sell(page, [POUCH.barcode]);
+  await openSales(page);
+  await page.locator('#salesList .row').first().click();
+  await page.locator('#btnSaleVoid').click();
+  await page.locator('#btnConfirmCancel').click();
+  await waitVisible(page, '#dlgSale');
+  assert.equal((await dbSales(page))[0].voided, false);
+});
+
+test('已作廢的交易明細標示作廢，且不能再作廢', async () => {
+  const page = await h.open(PHONE, ALL);
+  await sell(page, [POUCH.barcode]);
+  await openSales(page);
+  await page.locator('#salesList .row').first().click();
+  await page.locator('#btnSaleVoid').click();
+  await page.locator('#btnConfirmOk').click();
+  await waitHidden(page, '#dlgSale');
+  await page.locator('#salesList .row').first().click();
+  await waitVisible(page, '#dlgSale');
+  await waitVisible(page, '#saleVoided');
+  assert.equal(await page.locator('#btnSaleVoid').isVisible(), false);
+});
+
+test('切到前一天顯示沒有交易，按「今天」回來', async () => {
+  const page = await h.open(PHONE, ALL);
+  await sell(page, [POUCH.barcode]);
+  await openSales(page);
+  await waitCount(page, '#salesList .row', 1);
+  const today = await page.locator('#salesDay').inputValue();
+  assert.match(today, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(await page.locator('#btnDayNext').isDisabled(), true);
+  await page.locator('#btnDayPrev').click();
+  await waitCount(page, '#salesList .row', 0);
+  await waitVisible(page, '#salesEmpty');
+  await waitText(page, '#sumTotal', '$0');
+  assert.notEqual(await page.locator('#salesDay').inputValue(), today);
+  assert.equal(await page.locator('#btnDayNext').isDisabled(), false);
+  await page.locator('#btnDayToday').click();
+  await waitCount(page, '#salesList .row', 1);
+  assert.equal(await page.locator('#salesDay').inputValue(), today);
+});
+
+test('可查看過去某一天的交易', async () => {
+  const page = await h.open(PHONE, ALL);
+  // 直接寫入一筆三天前的交易，再重新載入
+  await page.evaluate(async (pouch) => {
+    const store = await (await import('./js/store.js')).openStore();
+    const core = await import('./js/core.js');
+    const time = Date.now() - 3 * 24 * 60 * 60 * 1000;
+    await store.createSale({ cart: core.addProduct(core.emptyCart(), pouch), payMethod: '現金', paid: 1000, time });
+  }, POUCH);
+  await page.reload();
+  await ready(page);
+  await waitText(page, '#todayTotal', '$0');
+  await openSales(page);
+  await waitCount(page, '#salesList .row', 0);
+  await page.locator('#btnDayPrev').click();
+  await page.locator('#btnDayPrev').click();
+  await page.locator('#btnDayPrev').click();
+  await waitCount(page, '#salesList .row', 1);
+  await waitText(page, '#sumTotal', '$880');
+});
+
+test('點頁首的今日金額會切到紀錄頁', async () => {
+  const page = await h.open(PHONE, ALL);
+  await page.locator('#todayChip').click();
+  await waitVisible(page, '#view-sales');
+});

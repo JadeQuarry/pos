@@ -1,0 +1,274 @@
+// 啟動程式：開資料庫、接上各分頁、切換分頁、處理掃描槍。
+
+import { openStore } from './store.js';
+import { dayKey } from './core.js';
+import { dailySummary, backupDue } from './csv.js';
+import { createScanDetector, classifyKey, keyCharFromEvent } from './scanner.js';
+import { $, $all, money, toast, beep, setSound, initDialogs, topDialog } from './ui.js';
+import { initProductForm } from './product-form.js';
+import { initPayDialog } from './pay-dialog.js';
+import { initCheckout } from './view-checkout.js';
+import { initProducts } from './view-products.js';
+import { initSales } from './view-sales.js';
+import { initMore } from './view-more.js';
+
+const DEFAULT_SHOP_NAME = 'POS 收銀';
+
+function isEditable(el) {
+  if (!el || el.disabled || el.readOnly) return false;
+  if (el.tagName === 'TEXTAREA') return true;
+  if (el.tagName !== 'INPUT') return false;
+  return ['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color'].indexOf(el.type) < 0;
+}
+
+function acceptsScan(el) {
+  return !!el && el.getAttribute && el.getAttribute('data-scan') === 'accept';
+}
+
+// 離線快取（Service Worker）。有新版時不自動切換，等使用者按更新鍵，
+// 才不會結帳到一半畫面被換掉。
+function initOffline() {
+  if (!('serviceWorker' in navigator)) return;
+  const btn = $('#btnUpdate');
+  let waiting = null;
+  let updating = false;
+
+  function offer(worker) {
+    waiting = worker;
+    btn.hidden = false;
+  }
+
+  function track(worker) {
+    worker.addEventListener('statechange', function () {
+      // 已經有舊版在服務時，新版裝好才算「有更新」；第一次安裝不算。
+      if (worker.state === 'installed' && navigator.serviceWorker.controller) offer(worker);
+    });
+  }
+
+  navigator.serviceWorker.register('sw.js').then(function (reg) {
+    if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
+    if (reg.installing) track(reg.installing);
+    reg.addEventListener('updatefound', function () {
+      if (reg.installing) track(reg.installing);
+    });
+    // 每次回到這個 App 就順便看看有沒有新版；沒網路時略過。
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') reg.update().catch(function () {});
+    });
+  }).catch(function () { /* 不支援或被封鎖時照常使用，只是不能離線 */ });
+
+  btn.addEventListener('click', function () {
+    if (!waiting) return;
+    updating = true;
+    btn.disabled = true;
+    waiting.postMessage('skip-waiting');
+  });
+
+  navigator.serviceWorker.addEventListener('controllerchange', function () {
+    if (updating) location.reload();
+  });
+}
+
+async function main() {
+  const store = await openStore();
+  const state = {
+    products: [],
+    byBarcode: {},
+    tab: 'checkout',
+    settings: {
+      shopName: await store.getMeta('shopName', ''),
+      sound: await store.getMeta('sound', true),
+      autoFocus: await store.getMeta('autoFocus', false)
+    }
+  };
+  const views = {};
+  const listeners = {};
+
+  const ctx = {
+    store: store,
+    state: state,
+
+    on: function (name, fn) {
+      (listeners[name] = listeners[name] || []).push(fn);
+    },
+    emit: function (name) {
+      (listeners[name] || []).forEach(function (fn) { fn(); });
+    },
+
+    findByBarcode: function (code) {
+      return code && Object.prototype.hasOwnProperty.call(state.byBarcode, code) ? state.byBarcode[code] : null;
+    },
+
+    reloadProducts: async function () {
+      state.products = await store.getAllProducts();
+      state.byBarcode = {};
+      state.products.forEach(function (p) { if (p.barcode) state.byBarcode[p.barcode] = p; });
+      ctx.emit('products');
+    },
+
+    // 交易有變動（結帳、作廢）：庫存、今日營業額、備份提醒都要更新。
+    afterSale: async function () {
+      await ctx.reloadProducts();
+      await refreshToday();
+      await refreshBackupDot();
+      ctx.emit('sales');
+    },
+
+    switchTab: switchTab,
+    applySettings: applySettings
+  };
+
+  function applySettings() {
+    $('#shopName').textContent = state.settings.shopName || DEFAULT_SHOP_NAME;
+    document.title = state.settings.shopName ? state.settings.shopName + '｜POS 收銀' : DEFAULT_SHOP_NAME;
+    setSound(state.settings.sound);
+    views.checkout.applyAutoFocus(state.settings.autoFocus);
+    refocusScanBox();
+  }
+
+  // 「自動停在條碼輸入框」開啟時：在收銀頁、沒有視窗開著、使用者也沒在別的欄位打字，就把焦點放回條碼框。
+  function refocusScanBox() {
+    if (!state.settings.autoFocus || state.tab !== 'checkout' || topDialog()) return;
+    const box = $('#scanBox');
+    const active = document.activeElement;
+    if (active === box || isEditable(active)) return;
+    try { box.focus({ preventScroll: true }); } catch (e) { box.focus(); }
+  }
+
+  // 超過 7 天沒備份、期間又有新交易，就在「更多」分頁標一個提醒點。
+  async function refreshBackupDot() {
+    const last = await store.getMeta('lastBackupAt', null);
+    const sales = last ? await store.getSalesInRange(dayKey(last), '9999-12-31') : await store.getAllSales();
+    const due = backupDue(last, sales.map(function (s) { return s.time; }), Date.now());
+    const tab = $('#tabs [data-tab="more"]');
+    if (due) tab.classList.add('has-dot');
+    else tab.classList.remove('has-dot');
+  }
+
+  async function refreshToday() {
+    const summary = dailySummary(await store.getSalesByDay(dayKey(Date.now())))[0];
+    $('#todayTotal').textContent = money(summary ? summary.total : 0);
+  }
+
+  function switchTab(name) {
+    state.tab = name;
+    $all('.view').forEach(function (v) { v.hidden = v.id !== 'view-' + name; });
+    $all('#tabs button').forEach(function (b) {
+      if (b.getAttribute('data-tab') === name) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    });
+    if (views[name] && views[name].show) views[name].show();
+    refocusScanBox();
+  }
+
+  initDialogs();
+  await ctx.reloadProducts();
+  ctx.productForm = initProductForm(ctx);
+  ctx.pay = initPayDialog(ctx);
+  views.checkout = initCheckout(ctx);
+  ctx.on('products', views.checkout.refreshProducts);
+  views.products = initProducts(ctx);
+  views.sales = initSales(ctx);
+  views.more = initMore(ctx);
+  ctx.on('backup', refreshBackupDot);
+
+  // 點完按鈕或關掉視窗後，焦點常會跑掉；稍等畫面更新完再放回條碼框。
+  document.addEventListener('click', function () { setTimeout(refocusScanBox, 0); });
+  $all('dialog').forEach(function (dlg) {
+    dlg.addEventListener('close', function () { setTimeout(refocusScanBox, 0); });
+  });
+
+  $('#tabs').addEventListener('click', function (e) {
+    const btn = e.target.closest('[data-tab]');
+    if (btn) switchTab(btn.getAttribute('data-tab'));
+  });
+  $('#todayChip').addEventListener('click', function () { switchTab('sales'); });
+
+  // App 放在背景過夜再回來時，「今日」要換成新的一天。
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') refreshToday();
+  });
+
+  // ---------- 掃描槍 ----------
+  // 掃描槍等同一把打字很快、最後按 Enter 的鍵盤。在整頁最前面攔截按鍵，
+  // 判定為掃描時就不讓 Enter 再去觸發按鈕或送出表單。
+
+  const detector = createScanDetector();
+  let snapshot = null;
+
+  function restore(snap, value) {
+    if (snap.el.value === value) return;
+    snap.el.value = value;
+    snap.el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function routeScan(rawCode) {
+    const code = rawCode.trim();
+    if (!code) return;
+    ctx.pay.dismissIfFinished();   // 上一筆的完成畫面還開著就收起，繼續處理這次掃描
+    const dlg = topDialog();
+    if (dlg && dlg.id === 'dlgProduct') { ctx.productForm.setBarcode(code); return; }
+    if (dlg && dlg.id !== 'dlgPicker') {
+      beep('error');
+      toast('請先關閉視窗再刷條碼', 'error');
+      return;
+    }
+    if (!dlg && views[state.tab] && views[state.tab].handleScan && state.tab !== 'checkout') {
+      views[state.tab].handleScan(code);
+      return;
+    }
+    if (state.tab !== 'checkout') switchTab('checkout');
+    views.checkout.handleScan(code);
+  }
+
+  document.addEventListener('keydown', function (e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const kind = classifyKey(e);
+    const editable = isEditable(e.target);
+    const result = detector.feed({
+      kind: kind,
+      char: kind === 'char' ? keyCharFromEvent(e) : '',
+      time: Date.now(),
+      inEditable: editable
+    });
+    // 一串輸入的第一個字：記下輸入框原本的內容，萬一事後判定是掃描才能還原。
+    if (kind === 'char' && detector.peek().buffer.length === 1) {
+      snapshot = editable ? { el: e.target, value: e.target.value } : null;
+    }
+    if (!result) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    const snap = snapshot;
+    snapshot = null;
+    if (snap && result.startedInEditable) {
+      // 條碼欄：整欄換成這次刷到的條碼；收銀頁的條碼框清空；其他欄位還原成刷之前的內容。
+      const value = snap.el === $('#scanBox') ? '' : (acceptsScan(snap.el) ? result.code.trim() : snap.value);
+      restore(snap, value);
+      // 輸入法可能在這之後才把組字中的內容寫進欄位，稍後再還原一次。
+      setTimeout(function () { restore(snap, value); }, 60);
+    }
+    routeScan(result.code);
+  }, true);
+
+  // ---------- 完成啟動 ----------
+
+  applySettings();
+  await refreshToday();
+  await refreshBackupDot();
+  switchTab('checkout');
+  if (navigator.storage && navigator.storage.persist) {
+    navigator.storage.persist().catch(function () { /* 沒拿到持久化也能用，只是要記得備份 */ });
+  }
+  document.documentElement.setAttribute('data-ready', '1');
+  // 畫面顯示出來之後才能聚焦（隱藏中的元素收不到焦點）。
+  refocusScanBox();
+  initOffline();
+}
+
+main().catch(function (e) {
+  const box = document.getElementById('fatal');
+  box.textContent = '無法啟動：' + (e && e.message ? e.message : e) + '。請確認不是在無痕模式，並重新整理頁面。';
+  box.hidden = false;
+  document.documentElement.setAttribute('data-ready', '1');
+});

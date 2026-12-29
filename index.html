@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="robots" content="noindex">
+<title>POS 收銀</title>
+<meta name="description" content="POS 收銀：掃描槍結帳、商品建檔、匯出 CSV，沒網路也能用。">
+<meta name="theme-color" content="#1E3D36">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="POS 收銀">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<div id="app">
+  <header id="top">
+    <h1 id="shopName">POS 收銀</h1>
+    <button id="todayChip" type="button" aria-label="今日營業額，點一下看紀錄">
+      <span class="chip-label">今日</span><b id="todayTotal" class="num">$0</b>
+    </button>
+  </header>
+
+  <main id="main">
+
+    <!-- 收銀 -->
+    <section id="view-checkout" class="view checkout" aria-label="收銀">
+      <div id="pickerPane" class="picker-pane"></div>
+      <div class="cart-pane">
+        <input id="scanBox" class="scanbox" type="text" data-scan="accept" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" placeholder="刷條碼，或輸入條碼、品名" aria-label="條碼或品名">
+        <div class="ticket">
+          <div class="ticket-paper">
+            <p id="cartEmpty" class="ticket-empty">刷條碼，或點「選商品」開始結帳。</p>
+            <ul id="cartLines" class="lines"></ul>
+          </div>
+          <div class="ticket-edge" aria-hidden="true"></div>
+        </div>
+        <div class="cart-actions">
+          <button id="btnPick" type="button" class="btn on-leaf">選商品</button>
+          <button id="btnCustom" type="button" class="btn on-leaf">自訂品項</button>
+          <span class="spacer"></span>
+          <button id="btnClear" type="button" class="btn on-leaf quiet">清空</button>
+        </div>
+        <button id="btnPay" type="button" class="pay" disabled>
+          <span class="pay-label">結帳</span>
+          <span id="cartQty" class="pay-qty">0 件</span>
+          <span id="cartTotal" class="pay-total num">$0</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- 商品 -->
+    <section id="view-products" class="view sheet-view" aria-label="商品" hidden>
+      <div class="view-head">
+        <input id="prodSearch" class="searchbox" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="搜尋品名、條碼、分類" aria-label="搜尋商品">
+        <button id="btnProdAdd" type="button" class="btn primary">新增商品</button>
+      </div>
+      <div id="prodCats" class="chips on-leaf" role="group" aria-label="分類"></div>
+      <div class="sheet sheet-flush">
+        <p id="prodEmpty" class="sheet-empty" hidden></p>
+        <ul id="prodList" class="rows"></ul>
+      </div>
+      <div class="view-foot">
+        <button id="btnProdImport" type="button" class="btn on-leaf">匯入 CSV</button>
+        <button id="btnProdTemplate" type="button" class="btn on-leaf quiet">下載匯入範本</button>
+        <input id="prodImportFile" type="file" accept=".csv,text/csv,text/plain" hidden>
+      </div>
+    </section>
+
+    <!-- 紀錄 -->
+    <section id="view-sales" class="view sheet-view" aria-label="紀錄" hidden>
+      <div class="day-nav">
+        <button id="btnDayPrev" type="button" class="btn on-leaf">前一天</button>
+        <input id="salesDay" class="daybox" type="date" aria-label="日期" required>
+        <button id="btnDayNext" type="button" class="btn on-leaf">後一天</button>
+        <button id="btnDayToday" type="button" class="btn on-leaf quiet">今天</button>
+      </div>
+      <div class="sheet">
+        <div class="summary-main"><span>營業額</span><b id="sumTotal" class="num">$0</b></div>
+        <div class="summary-facts">
+          <div><span>交易</span><b id="sumCount">0 筆</b></div>
+          <div><span>件數</span><b id="sumQty">0 件</b></div>
+          <div><span>作廢</span><b id="sumVoid">0 筆</b></div>
+        </div>
+        <ul id="sumMethods" class="summary-methods"></ul>
+      </div>
+      <div class="sheet sheet-flush">
+        <p id="salesEmpty" class="sheet-empty" hidden>這一天沒有交易。</p>
+        <ul id="salesList" class="rows"></ul>
+      </div>
+    </section>
+
+    <!-- 更多 -->
+    <section id="view-more" class="view sheet-view" aria-label="更多" hidden>
+
+      <div class="sheet">
+        <h2 class="sheet-title">匯出 CSV</h2>
+        <div id="exportRange" class="segments" role="group" aria-label="匯出期間">
+          <button type="button" data-range="today">今天</button>
+          <button type="button" data-range="month">本月</button>
+          <button type="button" data-range="all">全部</button>
+          <button type="button" data-range="custom">自訂</button>
+        </div>
+        <div id="exportCustom" class="field-row" hidden>
+          <div class="field"><label for="exportFrom">起日</label><input id="exportFrom" type="date"></div>
+          <div class="field"><label for="exportTo">迄日</label><input id="exportTo" type="date"></div>
+        </div>
+        <p id="exportRangeText" class="hint"></p>
+        <ul class="export-list">
+          <li>
+            <div class="export-text"><b>銷售明細</b><span>每個品項一列</span></div>
+            <button type="button" class="btn" data-share="detail" hidden>分享</button>
+            <button type="button" class="btn" data-export="detail">下載</button>
+          </li>
+          <li>
+            <div class="export-text"><b>交易清單</b><span>每筆交易一列</span></div>
+            <button type="button" class="btn" data-share="list" hidden>分享</button>
+            <button type="button" class="btn" data-export="list">下載</button>
+          </li>
+          <li>
+            <div class="export-text"><b>每日彙總</b><span>每天一列，含各付款方式金額</span></div>
+            <button type="button" class="btn" data-share="daily" hidden>分享</button>
+            <button type="button" class="btn" data-export="daily">下載</button>
+          </li>
+          <li>
+            <div class="export-text"><b>商品清單</b><span>全部商品，不分期間</span></div>
+            <button type="button" class="btn" data-share="products" hidden>分享</button>
+            <button type="button" class="btn" data-export="products">下載</button>
+          </li>
+        </ul>
+      </div>
+
+      <div class="sheet">
+        <h2 class="sheet-title">備份與還原</h2>
+        <p id="backupInfo" class="hint"></p>
+        <div class="btn-row">
+          <button id="btnBackup" type="button" class="btn primary">下載備份檔</button>
+          <button id="btnRestore" type="button" class="btn">從備份檔還原</button>
+          <input id="restoreFile" type="file" accept=".json,application/json" hidden>
+        </div>
+      </div>
+
+      <div class="sheet">
+        <h2 class="sheet-title">設定</h2>
+        <div class="field">
+          <label for="setShopName">店名</label>
+          <div class="with-btn">
+            <input id="setShopName" type="text" maxlength="30" autocomplete="off" placeholder="顯示在畫面左上角">
+            <button id="btnShopSave" type="button" class="btn">儲存</button>
+          </div>
+        </div>
+        <label class="switch">
+          <input id="setSound" type="checkbox">
+          <span class="switch-text">刷條碼時發出提示音</span>
+        </label>
+        <label class="switch">
+          <input id="setAutoFocus" type="checkbox">
+          <span class="switch-text">收銀頁自動停在條碼輸入框<small>POS 機內建的掃描器刷了沒反應時再開啟；一般的藍牙或 USB 掃描槍不需要。</small></span>
+        </label>
+      </div>
+
+      <div class="sheet help">
+        <h2 class="sheet-title">使用說明</h2>
+        <details>
+          <summary>掃描槍</summary>
+          <ul>
+            <li>藍牙或 USB 掃描槍接上後，在收銀頁直接刷就會加入清單，不必先點輸入框。</li>
+            <li>掃描槍要設成「刷完自動送出 Enter」，多數出廠就是這樣。</li>
+            <li>接上藍牙掃描槍後螢幕鍵盤不見了：到 Android「設定」搜尋「實體鍵盤」，打開「使用螢幕小鍵盤」（有些廠牌寫「顯示螢幕鍵盤」）。金額與數量不受影響，本來就用畫面上的數字鍵輸入。</li>
+            <li>刷到沒建檔的條碼會直接跳出新增表單，填好品名與售價就能賣。</li>
+          </ul>
+        </details>
+        <details>
+          <summary>加到主畫面、離線使用</summary>
+          <ul>
+            <li>用 Chrome 開這個網址，點右上角「⋮」，選「加到主畫面」或「安裝應用程式」。</li>
+            <li>之後從主畫面的圖示開啟，就是全螢幕，沒有網路也能結帳。</li>
+          </ul>
+        </details>
+        <details>
+          <summary>在 iPad、iPhone 上使用</summary>
+          <ul>
+            <li>用 Safari 開這個網址，點「分享」再選「加入主畫面」。一定要從主畫面的圖示開啟：只在 Safari 裡用的話，一陣子沒開，Safari 可能會自動清掉資料。</li>
+            <li>需要 iPadOS／iOS 15.4 以上。</li>
+            <li>匯出時若「下載」沒有反應，改按旁邊的「分享」，選「儲存到檔案」。</li>
+            <li>每台裝置的資料各自獨立，不會自動同步。要搬資料請用備份檔。</li>
+          </ul>
+        </details>
+        <details>
+          <summary>沒有條碼的商品</summary>
+          <ul>
+            <li>建檔時條碼留空，結帳時點「選商品」加入。</li>
+            <li>想自己貼標籤的話，建檔時按「自動產生」會給一組店內條碼，再用標籤機印出來即可。</li>
+            <li>臨時的客製品項用「自訂品項」，直接輸入金額。</li>
+          </ul>
+        </details>
+        <details>
+          <summary>用 Excel 整理商品與報表</summary>
+          <ul>
+            <li>匯出的 CSV 可直接用 Excel 開，中文與長條碼都不會跑掉。</li>
+            <li>要一次建很多商品：到「商品」分頁下載匯入範本，用 Excel 填好後另存成 CSV 再匯入。「CSV UTF-8」與「CSV（逗號分隔）」兩種都可以。</li>
+            <li>在 Excel 輸入條碼前，先把那一欄設成「文字」格式，不然長條碼會被改成科學記號。</li>
+          </ul>
+        </details>
+        <details>
+          <summary>資料存在哪裡</summary>
+          <ul>
+            <li>商品與交易只存在這台裝置的瀏覽器裡，不會上傳。</li>
+            <li>清除 Chrome 的瀏覽資料或移除這個 App，資料會一起消失，請定期下載備份檔。</li>
+            <li>換裝置：在舊裝置下載備份檔，到新裝置開這個網址，按「從備份檔還原」。</li>
+          </ul>
+        </details>
+      </div>
+
+      <div class="sheet">
+        <h2 class="sheet-title">資料與版本</h2>
+        <p id="storageInfo" class="hint"></p>
+        <p class="hint">版本 <span id="appVersion" class="num"></span></p>
+        <div class="btn-row">
+          <button id="btnWipe" type="button" class="btn danger">清除全部資料</button>
+        </div>
+      </div>
+
+    </section>
+
+  </main>
+
+  <nav id="tabs" aria-label="主要功能">
+    <button type="button" data-tab="checkout" aria-current="page">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V5h3M21 8V5h-3M3 16v3h3M21 16v3h-3M7 8v8M10 8v8M13 8v8M17 8v8"/></svg>
+      <span>收銀</span>
+    </button>
+    <button type="button" data-tab="products">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12V4h8l10 10-8 8L3 12z"/><circle cx="7.5" cy="8.5" r="1.4"/></svg>
+      <span>商品</span>
+    </button>
+    <button type="button" data-tab="sales">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3zM9 8h6M9 12h6"/></svg>
+      <span>紀錄</span>
+    </button>
+    <button type="button" data-tab="more">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="16" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg>
+      <span>更多</span>
+    </button>
+  </nav>
+</div>
+
+<button id="btnUpdate" type="button" class="update-bar" hidden>有新版本，點一下更新</button>
+
+<p id="fatal" class="fatal" hidden></p>
+
+<div id="toasts" aria-live="polite"></div>
+
+<!-- 選商品（手機用；寬螢幕時商品清單直接放在收銀頁左側） -->
+<dialog id="dlgPicker" class="dlg dlg-sheet" tabindex="-1" aria-labelledby="pickerTitle">
+  <div class="dlg-head">
+    <h2 id="pickerTitle" class="dlg-title">選商品</h2>
+    <button id="btnPickerDone" type="button" class="btn primary">完成</button>
+  </div>
+  <div id="pickerSlot">
+    <div id="picker" class="picker">
+      <input id="pickerSearch" class="searchbox" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="搜尋品名、條碼、分類" aria-label="搜尋商品">
+      <div id="pickerCats" class="chips on-leaf" role="group" aria-label="分類"></div>
+      <div id="pickerList" class="tiles"></div>
+      <p id="pickerEmpty" class="picker-empty" hidden></p>
+    </div>
+  </div>
+</dialog>
+
+<!-- 結帳 -->
+<dialog id="dlgPay" class="dlg" tabindex="-1" aria-labelledby="payTitle">
+  <div id="payForm">
+    <h2 id="payTitle" class="dlg-title">結帳</h2>
+    <div class="amount-row amount-total"><span>應收</span><b id="payTotal" class="num">$0</b></div>
+    <div id="payMethods" class="segments" role="group" aria-label="付款方式"></div>
+    <div id="payCash">
+      <div class="amount-row"><span>實收</span><b id="payPaid" class="num">$0</b></div>
+      <div id="payQuick" class="quick" role="group" aria-label="快速輸入實收">
+        <button type="button" data-quick="exact">剛好</button>
+        <button type="button" data-quick="100">+100</button>
+        <button type="button" data-quick="500">+500</button>
+        <button type="button" data-quick="1000">+1000</button>
+      </div>
+      <div id="payPad" class="pad"></div>
+      <div class="amount-row amount-change"><span>找零</span><b id="payChange" class="num">$0</b></div>
+    </div>
+    <div class="dlg-actions">
+      <button id="btnPayCancel" type="button" class="btn">取消</button>
+      <button id="btnPayDone" type="button" class="btn primary" disabled>完成結帳</button>
+    </div>
+  </div>
+  <div id="payDone" class="pay-done" hidden>
+    <h2 class="dlg-title">結帳完成</h2>
+    <p class="done-no">單號 <span id="payDoneNo" class="num"></span></p>
+    <div class="done-change"><span id="payDoneLabel">找零</span><b id="payDoneChange" class="num">$0</b></div>
+    <button id="btnPayNext" type="button" class="btn primary wide">下一筆</button>
+  </div>
+</dialog>
+
+<!-- 自訂品項 -->
+<dialog id="dlgCustom" class="dlg" tabindex="-1" aria-labelledby="customTitle">
+  <h2 id="customTitle" class="dlg-title">自訂品項</h2>
+  <div class="field">
+    <label for="customName">品名（可不填）</label>
+    <input id="customName" type="text" maxlength="40" autocomplete="off" placeholder="自訂品項">
+  </div>
+  <div class="amount-row"><span>金額</span><b id="customAmount" class="num">$0</b></div>
+  <div id="customPad" class="pad"></div>
+  <div class="dlg-actions">
+    <button id="btnCustomCancel" type="button" class="btn">取消</button>
+    <button id="btnCustomAdd" type="button" class="btn primary" disabled>加入清單</button>
+  </div>
+</dialog>
+
+<!-- 商品表單 -->
+<dialog id="dlgProduct" class="dlg" tabindex="-1" aria-labelledby="pfTitle">
+  <h2 id="pfTitle" class="dlg-title">新增商品</h2>
+  <p id="pfNote" class="note" hidden></p>
+  <div class="field">
+    <label for="pfBarcode">條碼</label>
+    <div class="with-btn">
+      <input id="pfBarcode" type="text" data-scan="accept" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="40" placeholder="用掃描槍刷入；沒有可留空">
+      <button id="pfGen" type="button" class="btn">自動產生</button>
+    </div>
+    <p id="pfBarcodeError" class="field-error" hidden></p>
+  </div>
+  <div class="field">
+    <label for="pfName">品名</label>
+    <input id="pfName" type="text" maxlength="60" autocomplete="off">
+    <p id="pfNameError" class="field-error" hidden></p>
+  </div>
+  <div class="field-row">
+    <div class="field">
+      <label for="pfPrice">售價</label>
+      <input id="pfPrice" type="text" inputmode="numeric" autocomplete="off" maxlength="9">
+      <p id="pfPriceError" class="field-error" hidden></p>
+    </div>
+    <div class="field">
+      <label for="pfStock">庫存</label>
+      <input id="pfStock" type="text" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="不管庫存可留空">
+      <p id="pfStockError" class="field-error" hidden></p>
+    </div>
+  </div>
+  <div class="field">
+    <label for="pfCategory">分類</label>
+    <input id="pfCategory" type="text" maxlength="20" autocomplete="off" placeholder="例如：文具">
+    <div id="pfCats" class="chips" role="group" aria-label="既有分類"></div>
+  </div>
+  <div class="dlg-actions">
+    <button id="pfDelete" type="button" class="btn danger" hidden>刪除</button>
+    <span class="spacer"></span>
+    <button id="pfCancel" type="button" class="btn">取消</button>
+    <button id="pfSave" type="button" class="btn primary">儲存</button>
+  </div>
+</dialog>
+
+<!-- 匯入商品 -->
+<dialog id="dlgImport" class="dlg" tabindex="-1" aria-labelledby="importTitle">
+  <h2 id="importTitle" class="dlg-title">匯入商品</h2>
+  <p id="importFile" class="import-file"></p>
+  <p id="importSummary" class="import-summary"></p>
+  <p id="importErrorsHead" class="import-errors-head" hidden></p>
+  <ul id="importErrors" class="import-errors"></ul>
+  <p id="importHint" class="import-hint" hidden></p>
+  <div class="dlg-actions">
+    <button id="btnImportCancel" type="button" class="btn">取消</button>
+    <button id="btnImportOk" type="button" class="btn primary">匯入</button>
+  </div>
+</dialog>
+
+<!-- 交易明細 -->
+<dialog id="dlgSale" class="dlg" tabindex="-1" aria-labelledby="saleTitle">
+  <h2 id="saleTitle" class="dlg-title">交易明細<span id="saleVoided" class="void-mark" hidden>作廢</span></h2>
+  <p class="sale-head"><span id="saleNo" class="num"></span><span id="saleTime" class="num"></span></p>
+  <ul id="saleItems" class="sale-items"></ul>
+  <div class="amount-row"><span>合計</span><b id="saleTotal" class="num">$0</b></div>
+  <p id="salePay" class="sale-pay"></p>
+  <p id="saleVoidNote" class="sale-void-note" hidden></p>
+  <div class="dlg-actions">
+    <button id="btnSaleVoid" type="button" class="btn danger">作廢這筆交易</button>
+    <span class="spacer"></span>
+    <button id="btnSaleClose" type="button" class="btn">關閉</button>
+  </div>
+</dialog>
+
+<!-- 數字鍵盤 -->
+<dialog id="dlgPad" class="dlg dlg-narrow" tabindex="-1" aria-labelledby="padTitle">
+  <h2 id="padTitle" class="dlg-title"></h2>
+  <div id="padValue" class="pad-value num">0</div>
+  <div id="padKeys" class="pad"></div>
+  <div class="dlg-actions">
+    <button id="btnPadCancel" type="button" class="btn">取消</button>
+    <button id="btnPadOk" type="button" class="btn primary">確定</button>
+  </div>
+</dialog>
+
+<!-- 確認 -->
+<dialog id="dlgConfirm" class="dlg dlg-narrow" tabindex="-1" aria-labelledby="confirmTitle">
+  <h2 id="confirmTitle" class="dlg-title"></h2>
+  <p id="confirmMessage" class="confirm-message"></p>
+  <div class="dlg-actions">
+    <button id="btnConfirmCancel" type="button" class="btn">取消</button>
+    <button id="btnConfirmOk" type="button" class="btn primary">確定</button>
+  </div>
+</dialog>
+
+<noscript><p class="fatal">這個 POS 需要開啟 JavaScript 才能使用。</p></noscript>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

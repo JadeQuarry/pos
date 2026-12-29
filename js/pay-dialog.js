@@ -1,0 +1,129 @@
+// 結帳對話框：選付款方式、輸入實收、算找零、寫入交易。
+
+import { PAY_METHODS, calcChange, cartTotal } from './core.js';
+import { $, $all, h, money, toast, beep, openDialog, closeDialog, createPad } from './ui.js';
+
+export function initPayDialog(ctx) {
+  const dlg = $('#dlgPay');
+  const btnDone = $('#btnPayDone');
+  const methodsBox = $('#payMethods');
+
+  let cart = null;
+  let total = 0;
+  let method = '現金';
+  let busy = false;
+  let finished = false;
+  let afterSale = null;
+
+  PAY_METHODS.forEach(function (m) {
+    methodsBox.appendChild(h('button', { type: 'button', text: m, dataset: { method: m } }));
+  });
+
+  const pad = createPad($('#payPad'), { maxDigits: 7, onChange: update });
+
+  function update() {
+    const cash = method === '現金';
+    const paid = pad.get();
+    const c = calcChange(total, paid);
+    $all('button', methodsBox).forEach(function (b) {
+      b.setAttribute('aria-pressed', b.getAttribute('data-method') === method ? 'true' : 'false');
+    });
+    $('#payCash').hidden = !cash;
+    $('#payPaid').textContent = money(paid);
+    const change = $('#payChange');
+    change.textContent = c.ok ? money(c.change) : '還差 ' + money(c.short);
+    if (c.ok) change.classList.remove('short');
+    else change.classList.add('short');
+    btnDone.disabled = busy || (cash && !c.ok);
+  }
+
+  function showForm() {
+    $('#payForm').hidden = false;
+    $('#payDone').hidden = true;
+  }
+
+  // onDone(sale)：交易寫入後呼叫，讓收銀頁清空清單。
+  function open(currentCart, onDone) {
+    cart = currentCart;
+    total = cartTotal(cart).total;
+    method = '現金';
+    busy = false;
+    finished = false;
+    afterSale = onDone;
+    pad.set(0, false);
+    $('#payTotal').textContent = money(total);
+    showForm();
+    update();
+    openDialog(dlg);
+  }
+
+  async function complete() {
+    // 連點或掃描槍的 Enter 重複觸發時，只處理第一次。
+    if (busy || finished) return;
+    const cash = method === '現金';
+    if (cash && !calcChange(total, pad.get()).ok) return;
+    busy = true;
+    btnDone.disabled = true;
+    let sale;
+    try {
+      sale = await ctx.store.createSale({
+        cart: cart,
+        payMethod: method,
+        paid: cash ? pad.get() : null,
+        time: Date.now()
+      });
+    } catch (e) {
+      busy = false;
+      update();
+      beep('error');
+      toast('結帳失敗：' + e.message, 'error');
+      return;
+    }
+    busy = false;
+    finished = true;
+    $('#payDoneNo').textContent = sale.no;
+    $('#payDoneLabel').textContent = cash ? '找零' : sale.payMethod + '收款';
+    $('#payDoneChange').textContent = money(cash ? sale.change : sale.total);
+    $('#payForm').hidden = true;
+    $('#payDone').hidden = false;
+    beep('ok');
+    if (afterSale) afterSale(sale);
+  }
+
+  methodsBox.addEventListener('click', function (e) {
+    const btn = e.target.closest('[data-method]');
+    if (!btn || busy) return;
+    method = btn.getAttribute('data-method');
+    update();
+  });
+
+  $('#payQuick').addEventListener('click', function (e) {
+    const btn = e.target.closest('[data-quick]');
+    if (!btn || busy) return;
+    const q = btn.getAttribute('data-quick');
+    pad.set(q === 'exact' ? total : Math.min(9999999, pad.get() + parseInt(q, 10)), true);
+    update();
+  });
+
+  btnDone.addEventListener('click', complete);
+  $('#btnPayCancel').addEventListener('click', function () { if (!busy) closeDialog(dlg); });
+  $('#btnPayNext').addEventListener('click', function () { closeDialog(dlg); });
+
+  // 交易寫入途中不讓返回鍵或 Esc 關掉視窗。
+  dlg.addEventListener('cancel', function (e) { if (busy) e.preventDefault(); });
+  dlg.addEventListener('close', function () {
+    cart = null;
+    afterSale = null;
+    finished = false;
+    showForm();
+  });
+
+  return {
+    open: open,
+    // 結帳完成畫面還開著：下一位客人的商品一刷就收起來。
+    dismissIfFinished: function () {
+      if (dlg.open && finished) { closeDialog(dlg); return true; }
+      return false;
+    }
+  };
+}

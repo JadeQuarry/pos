@@ -1,0 +1,358 @@
+process.env.TZ = 'Asia/Taipei';
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  excelSafeCode, toCsv, parseCsv, decodeCsvBytes, normalizeBarcode,
+  productsCsv, salesDetailCsv, salesListCsv, dailySummary, dailySummaryCsv,
+  productTemplateCsv, mapImportRows, buildBackup, validateBackup,
+  resolveRange, exportFileName, backupFileName, backupDue
+} from '../js/csv.js';
+
+const BOM = '\uFEFF';
+const at = (y, mo, d, h, mi, s) => new Date(y, mo - 1, d, h, mi, s).getTime();
+
+// ---------- 編碼與解析 ----------
+
+test('toCsv 以 BOM 開頭、CRLF 換行，特殊字元加引號', () => {
+  assert.equal(
+    toCsv([['品名', '售價'], ['提袋, "紅"\n大', 350]]),
+    BOM + '品名,售價\r\n"提袋, ""紅""\n大",350\r\n'
+  );
+});
+
+test('toCsv 把 null 與 undefined 輸出成空欄', () => {
+  assert.equal(toCsv([['a', null, undefined, 0]]), BOM + 'a,,,0\r\n');
+});
+
+test('parseCsv 還原含逗號、引號、換行的欄位', () => {
+  const text = BOM + '品名,售價\r\n"提袋, ""紅""\n大",350\r\n';
+  assert.deepEqual(parseCsv(text), [['品名', '售價'], ['提袋, "紅"\n大', '350']]);
+});
+
+test('parseCsv 接受 LF 換行與沒有結尾換行的檔案', () => {
+  assert.deepEqual(parseCsv('a,b\nc,d'), [['a', 'b'], ['c', 'd']]);
+});
+
+test('parseCsv 保留中間的空白列，列號才對得上 Excel', () => {
+  assert.deepEqual(parseCsv('a,b\r\n\r\nc,d\r\n'), [['a', 'b'], [''], ['c', 'd']]);
+});
+
+test('parseCsv 只把欄位開頭的引號當成包覆符號，欄位中間的引號照原樣保留', () => {
+  // 有些系統匯出時直接寫 ="0123"（沒有再包一層引號），要能原樣讀進來
+  assert.deepEqual(parseCsv('="0123",提袋\r\n5" 盤,x'), [['="0123"', '提袋'], ['5" 盤', 'x']]);
+});
+
+test('parseCsv 空字串回空陣列', () => {
+  assert.deepEqual(parseCsv(''), []);
+});
+
+test('excelSafeCode 保護會被 Excel 改寫的純數字條碼', () => {
+  assert.equal(excelSafeCode('4710000000001'), '="4710000000001"');
+  assert.equal(excelSafeCode('0123'), '="0123"');
+  assert.equal(excelSafeCode('A-12'), 'A-12');
+  assert.equal(excelSafeCode('12345'), '12345');
+  assert.equal(excelSafeCode(''), '');
+  assert.equal(excelSafeCode('0'), '0');
+});
+
+test('normalizeBarcode 去掉 Excel 保護外殼、前導符號與空白', () => {
+  assert.equal(normalizeBarcode('="4710000000001"'), '4710000000001');
+  assert.equal(normalizeBarcode("'0123"), '0123');
+  assert.equal(normalizeBarcode('\t4710000000001 '), '4710000000001');
+  assert.equal(normalizeBarcode('  RB-01  '), 'RB-01');
+  assert.equal(normalizeBarcode(null), '');
+});
+
+test('decodeCsvBytes 讀得懂 Excel 另存的 Big5 檔（審查重點 1）', () => {
+  // 「條碼,品名,售價\r\n,手工香皂,880\r\n」的 Big5 位元組（由 Python 另行產生）
+  const big5 = new Uint8Array([
+    0xB1, 0xF8, 0xBD, 0x58, 0x2C, 0xAB, 0x7E, 0xA6, 0x57, 0x2C, 0xB0, 0xE2, 0xBB, 0xF9, 0x0D, 0x0A,
+    0x2C, 0xA4, 0xE2, 0xA4, 0x75, 0xAD, 0xBB, 0xA8, 0x6D, 0x2C, 0x38, 0x38, 0x30, 0x0D, 0x0A
+  ]);
+  assert.equal(decodeCsvBytes(big5), '條碼,品名,售價\r\n,手工香皂,880\r\n');
+});
+
+test('decodeCsvBytes 讀 UTF-8 並去掉 BOM', () => {
+  // 「BOM 品名,售價\r\n提袋,350\r\n」的 UTF-8 位元組
+  const utf8 = new Uint8Array([
+    0xEF, 0xBB, 0xBF, 0xE5, 0x93, 0x81, 0xE5, 0x90, 0x8D, 0x2C, 0xE5, 0x94, 0xAE, 0xE5, 0x83, 0xB9, 0x0D, 0x0A,
+    0xE6, 0x8F, 0x90, 0xE8, 0xA2, 0x8B, 0x2C, 0x33, 0x35, 0x30, 0x0D, 0x0A
+  ]);
+  assert.equal(decodeCsvBytes(utf8), '品名,售價\r\n提袋,350\r\n');
+});
+
+// ---------- 匯出 ----------
+
+const PRODUCTS = [
+  { id: 'a', barcode: '4710000000001', name: '帆布提袋', category: '提袋', price: 350, stock: 5, createdAt: at(2026, 12, 1, 9, 0, 0), updatedAt: at(2026, 12, 29, 14, 5, 6) },
+  { id: 'c', barcode: '', name: '木質杯墊', category: '餐桌', price: 150, stock: null, createdAt: at(2026, 12, 2, 10, 30, 0), updatedAt: at(2026, 12, 2, 10, 30, 0) }
+];
+
+const SALE_1 = {
+  id: 's1', no: '20261228-0001', time: at(2026, 12, 28, 10, 15, 0), day: '2026-12-28',
+  items: [
+    { productId: 'a', barcode: '4710000000001', name: '帆布提袋', category: '提袋', price: 350, qty: 2, subtotal: 700 },
+    { productId: null, barcode: '', name: '客製禮盒', category: '', price: 1200, qty: 1, subtotal: 1200 }
+  ],
+  total: 1900, qty: 3, payMethod: '現金', paid: 2000, change: 100, voided: false, voidedAt: null
+};
+const SALE_2 = {
+  id: 's2', no: '20261229-0001', time: at(2026, 12, 29, 11, 0, 5), day: '2026-12-29',
+  items: [{ productId: 'c', barcode: '', name: '木質杯墊', category: '餐桌', price: 150, qty: 4, subtotal: 600 }],
+  total: 600, qty: 4, payMethod: '轉帳', paid: 600, change: 0, voided: false, voidedAt: null
+};
+const SALE_3_VOID = {
+  id: 's3', no: '20261229-0002', time: at(2026, 12, 29, 16, 45, 30), day: '2026-12-29',
+  items: [{ productId: 'a', barcode: '4710000000001', name: '帆布提袋', category: '提袋', price: 350, qty: 1, subtotal: 350 }],
+  total: 350, qty: 1, payMethod: '現金', paid: 500, change: 150, voided: true, voidedAt: at(2026, 12, 29, 16, 50, 0)
+};
+const SALES = [SALE_1, SALE_2, SALE_3_VOID];
+
+test('productsCsv 輸出表頭與每個商品一列，長條碼受保護、不管庫存者留空', () => {
+  assert.equal(
+    productsCsv(PRODUCTS),
+    BOM +
+    '條碼,品名,售價,分類,庫存,建立時間,更新時間\r\n' +
+    '"=""4710000000001""",帆布提袋,350,提袋,5,2026-12-01 09:00:00,2026-12-29 14:05:06\r\n' +
+    ',木質杯墊,150,餐桌,,2026-12-02 10:30:00,2026-12-02 10:30:00\r\n'
+  );
+});
+
+test('salesDetailCsv 每個品項一列，作廢交易標示「作廢」', () => {
+  assert.equal(
+    salesDetailCsv(SALES),
+    BOM +
+    '單號,日期,時間,狀態,付款方式,條碼,品名,分類,單價,數量,小計\r\n' +
+    '20261228-0001,2026-12-28,10:15:00,正常,現金,"=""4710000000001""",帆布提袋,提袋,350,2,700\r\n' +
+    '20261228-0001,2026-12-28,10:15:00,正常,現金,,客製禮盒,,1200,1,1200\r\n' +
+    '20261229-0001,2026-12-29,11:00:05,正常,轉帳,,木質杯墊,餐桌,150,4,600\r\n' +
+    '20261229-0002,2026-12-29,16:45:30,作廢,現金,"=""4710000000001""",帆布提袋,提袋,350,1,350\r\n'
+  );
+});
+
+test('salesListCsv 每筆交易一列', () => {
+  assert.equal(
+    salesListCsv(SALES),
+    BOM +
+    '單號,日期,時間,狀態,付款方式,品項數,件數,合計,實收,找零\r\n' +
+    '20261228-0001,2026-12-28,10:15:00,正常,現金,2,3,1900,2000,100\r\n' +
+    '20261229-0001,2026-12-29,11:00:05,正常,轉帳,1,4,600,600,0\r\n' +
+    '20261229-0002,2026-12-29,16:45:30,作廢,現金,1,1,350,500,150\r\n'
+  );
+});
+
+test('dailySummary 依日期彙總，作廢不計入營業額但另外計數', () => {
+  assert.deepEqual(dailySummary([SALE_3_VOID, SALE_2, SALE_1]), [
+    {
+      day: '2026-12-28', count: 1, qty: 3, total: 1900,
+      byMethod: { '現金': 1900, '轉帳': 0, '行動支付': 0, '信用卡': 0, '其他': 0 },
+      voidCount: 0, voidTotal: 0
+    },
+    {
+      day: '2026-12-29', count: 1, qty: 4, total: 600,
+      byMethod: { '現金': 0, '轉帳': 600, '行動支付': 0, '信用卡': 0, '其他': 0 },
+      voidCount: 1, voidTotal: 350
+    }
+  ]);
+});
+
+test('dailySummary 沒有交易時回空陣列', () => {
+  assert.deepEqual(dailySummary([]), []);
+});
+
+test('dailySummaryCsv 每天一列', () => {
+  assert.equal(
+    dailySummaryCsv(SALES),
+    BOM +
+    '日期,交易筆數,銷售件數,營業額,現金,轉帳,行動支付,信用卡,其他,作廢筆數,作廢金額\r\n' +
+    '2026-12-28,1,3,1900,1900,0,0,0,0,0,0\r\n' +
+    '2026-12-29,1,4,600,0,600,0,0,0,1,350\r\n'
+  );
+});
+
+test('productTemplateCsv 的表頭可被匯入程式辨識，範例列不會被匯入', () => {
+  const rows = parseCsv(productTemplateCsv());
+  assert.deepEqual(rows[0], ['條碼', '品名', '售價', '分類', '庫存']);
+  assert.ok(rows.length >= 2);
+  const r = mapImportRows(rows, []);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.toAdd, []);
+  assert.deepEqual(r.toUpdate, []);
+});
+
+// ---------- 匯入 ----------
+
+const EXISTING = [
+  { id: 'a', barcode: '4710000000001', name: '帆布提袋', category: '提袋', price: 350, stock: 5, createdAt: 111, updatedAt: 222 },
+  { id: 'c', barcode: '', name: '木質杯墊', category: '餐桌', price: 150, stock: 12, createdAt: 333, updatedAt: 444 }
+];
+
+test('mapImportRows 新條碼為新增，既有條碼為更新並保留原編號', () => {
+  const rows = [
+    ['條碼', '品名', '售價', '分類', '庫存'],
+    ['4710000000009', '雨傘', '120', '單品', '30'],
+    ['="4710000000001"', '帆布提袋（大）', '420', '提袋', '8']
+  ];
+  const r = mapImportRows(rows, EXISTING);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.toAdd, [{ barcode: '4710000000009', name: '雨傘', price: 120, category: '單品', stock: 30 }]);
+  assert.deepEqual(r.toUpdate, [
+    { id: 'a', barcode: '4710000000001', name: '帆布提袋（大）', category: '提袋', price: 420, stock: 8, createdAt: 111, updatedAt: 222 }
+  ]);
+});
+
+test('mapImportRows 沒有條碼的列依品名比對既有的無條碼商品', () => {
+  const rows = [['品名', '售價'], ['木質杯墊', '180'], ['書籤', '250']];
+  const r = mapImportRows(rows, EXISTING);
+  assert.deepEqual(r.toUpdate.map(p => [p.id, p.price]), [['c', 180]]);
+  assert.deepEqual(r.toAdd.map(p => p.name), ['書籤']);
+});
+
+test('mapImportRows 檔案沒有分類或庫存欄時，更新不會洗掉原有的值', () => {
+  const rows = [['品名', '售價'], ['木質杯墊', '180']];
+  const updated = mapImportRows(rows, EXISTING).toUpdate[0];
+  assert.equal(updated.category, '餐桌');
+  assert.equal(updated.stock, 12);
+});
+
+test('mapImportRows 認得表頭別名與欄位順序不同的檔案', () => {
+  const rows = [['商品名稱', 'Price', 'Barcode', '類別', '庫存數量'], ['便條紙', '90', 'EU-1', '紙品', '']];
+  const r = mapImportRows(rows, []);
+  assert.deepEqual(r.toAdd, [{ barcode: 'EU-1', name: '便條紙', price: 90, category: '紙品', stock: null }]);
+});
+
+test('mapImportRows 把有問題的列記成錯誤並帶 Excel 列號，其餘照常', () => {
+  const rows = [
+    ['條碼', '品名', '售價'],
+    ['111', '好的', '100'],
+    ['222', '', '100'],
+    ['', '', ''],
+    ['333', '價錢怪', 'abc']
+  ];
+  const r = mapImportRows(rows, []);
+  assert.deepEqual(r.toAdd.map(p => p.name), ['好的']);
+  assert.deepEqual(r.errors.map(e => e.line), [3, 5]);
+  assert.ok(r.errors.every(e => typeof e.reason === 'string' && e.reason.length > 0));
+});
+
+test('mapImportRows 檔內重複條碼只收第一筆', () => {
+  const rows = [['條碼', '品名', '售價'], ['111', '甲', '100'], ['111', '乙', '200']];
+  const r = mapImportRows(rows, []);
+  assert.deepEqual(r.toAdd.map(p => p.name), ['甲']);
+  assert.deepEqual(r.errors.map(e => e.line), [3]);
+});
+
+test('mapImportRows 指出被 Excel 改成科學記號的條碼', () => {
+  const rows = [['條碼', '品名', '售價'], ['4.71E+12', '壞掉的條碼', '100']];
+  const r = mapImportRows(rows, []);
+  assert.deepEqual(r.toAdd, []);
+  assert.match(r.errors[0].reason, /科學記號/);
+});
+
+test('mapImportRows 接受 Excel 帶貨幣符號與 .00 的售價', () => {
+  const rows = [['品名', '售價'], ['甲', 'NT$1,200.00'], ['乙', '$350'], ['丙', '99.50']];
+  const r = mapImportRows(rows, []);
+  assert.deepEqual(r.toAdd.map(p => [p.name, p.price]), [['甲', 1200], ['乙', 350]]);
+  assert.deepEqual(r.errors.map(e => e.line), [4]);
+});
+
+test('mapImportRows 缺少必要欄位時整份拒絕並說明缺哪一欄', () => {
+  const r = mapImportRows([['條碼', '品名'], ['111', '甲']], []);
+  assert.equal(r.fatal, true);
+  assert.deepEqual(r.toAdd, []);
+  assert.match(r.errors[0].reason, /售價/);
+});
+
+test('mapImportRows 空檔案整份拒絕', () => {
+  const r = mapImportRows([], []);
+  assert.equal(r.fatal, true);
+  assert.equal(r.errors.length, 1);
+});
+
+// ---------- 備份 ----------
+
+test('buildBackup 產生的內容可通過 validateBackup', () => {
+  const backup = buildBackup({ products: PRODUCTS, sales: SALES, meta: [{ key: 'shopName', value: '小店' }], exportedAt: 1234 });
+  assert.equal(backup.app, 'pos');
+  assert.equal(backup.version, 1);
+  assert.equal(backup.exportedAt, 1234);
+  assert.equal(backup.products.length, 2);
+  assert.equal(backup.sales.length, 3);
+  assert.deepEqual(validateBackup(JSON.parse(JSON.stringify(backup))), { ok: true, error: '' });
+});
+
+test('validateBackup 拒絕不是本系統備份的內容', () => {
+  assert.equal(validateBackup({}).ok, false);
+  assert.equal(validateBackup(null).ok, false);
+  assert.equal(validateBackup([1, 2]).ok, false);
+  assert.equal(validateBackup({ app: 'pos', version: 1, products: 'x', sales: [] }).ok, false);
+  assert.equal(validateBackup({ app: 'other', version: 1, products: [], sales: [] }).ok, false);
+  assert.ok(validateBackup({}).error.length > 0);
+});
+
+test('validateBackup 拒絕版本較新的備份', () => {
+  assert.equal(validateBackup({ app: 'pos', version: 2, products: [], sales: [] }).ok, false);
+});
+
+test('validateBackup 拒絕缺少必要欄位的商品或交易', () => {
+  assert.equal(validateBackup({ app: 'pos', version: 1, products: [{ name: '沒有編號' }], sales: [] }).ok, false);
+  assert.equal(validateBackup({ app: 'pos', version: 1, products: [], sales: [{ id: 's1' }] }).ok, false);
+});
+
+test('validateBackup 拒絕內容會讓畫面壞掉的備份（售價不是整數、交易沒有品項或缺日期金額）', () => {
+  const wrap = (products, sales) => ({ app: 'pos', version: 1, products, sales });
+  assert.equal(validateBackup(wrap([{ id: 'a', name: '袋', price: '350' }], [])).ok, false);
+  assert.equal(validateBackup(wrap([], [{ id: 's1', items: [], total: 0, time: 1, day: '2026-12-29' }])).ok, false);
+  assert.equal(validateBackup(wrap([], [{ id: 's1', items: [{ name: '袋', price: 1, qty: 1, subtotal: 1 }], total: '1', time: 1, day: '2026-12-29' }])).ok, false);
+  assert.equal(validateBackup(wrap([], [{ id: 's1', items: [{ name: '袋', price: 1, qty: 1, subtotal: 1 }], total: 1, time: 1 }])).ok, false);
+});
+
+// ---------- 匯出期間與檔名 ----------
+
+test('resolveRange 算出今天、本月、全部的起迄日', () => {
+  assert.deepEqual(resolveRange('today', '2026-12-29'), { from: '2026-12-29', to: '2026-12-29', error: '' });
+  assert.deepEqual(resolveRange('month', '2026-12-29'), { from: '2026-12-01', to: '2026-12-29', error: '' });
+  assert.deepEqual(resolveRange('all', '2026-12-29'), { from: null, to: null, error: '' });
+});
+
+test('resolveRange 自訂期間要有起迄日，且起日不能晚於迄日', () => {
+  assert.deepEqual(resolveRange('custom', '2026-12-29', '2026-11-01', '2026-11-30'), { from: '2026-11-01', to: '2026-11-30', error: '' });
+  assert.ok(resolveRange('custom', '2026-12-29', '', '2026-11-30').error.length > 0);
+  assert.ok(resolveRange('custom', '2026-12-29', '2026-11-01', '').error.length > 0);
+  assert.ok(resolveRange('custom', '2026-12-29', '2026-12-02', '2026-12-01').error.length > 0);
+});
+
+test('exportFileName 依期間組出檔名', () => {
+  assert.equal(exportFileName('銷售明細', { from: '2026-12-29', to: '2026-12-29' }), '銷售明細_20261229.csv');
+  assert.equal(exportFileName('銷售明細', { from: '2026-12-01', to: '2026-12-29' }), '銷售明細_20261201-20261229.csv');
+  assert.equal(exportFileName('每日彙總', { from: null, to: null }), '每日彙總_全部.csv');
+});
+
+test('backupFileName 帶日期與時分', () => {
+  assert.equal(backupFileName(at(2026, 12, 29, 14, 5, 6)), 'POS備份_20261229-1405.json');
+  assert.equal(backupFileName(at(2026, 1, 5, 9, 0, 0)), 'POS備份_20260105-0900.json');
+});
+
+// ---------- 備份提醒 ----------
+
+const DAY = 24 * 60 * 60 * 1000;
+
+test('backupDue：上次備份超過 7 天，且之後有新交易才提醒', () => {
+  const now = at(2026, 12, 29, 12, 0, 0);
+  assert.equal(backupDue(now - 8 * DAY, [now - DAY], now), true);
+  assert.equal(backupDue(now - 6 * DAY, [now - DAY], now), false);
+  assert.equal(backupDue(now - 8 * DAY, [], now), false);
+});
+
+test('backupDue：備份之前的交易不算新交易', () => {
+  const now = at(2026, 12, 29, 12, 0, 0);
+  assert.equal(backupDue(now - 8 * DAY, [now - 9 * DAY], now), false);
+});
+
+test('backupDue：從沒備份過時，以最早一筆交易起算 7 天', () => {
+  const now = at(2026, 12, 29, 12, 0, 0);
+  assert.equal(backupDue(null, [now - 8 * DAY, now - DAY], now), true);
+  assert.equal(backupDue(null, [now - 2 * DAY], now), false);
+  assert.equal(backupDue(null, [], now), false);
+});

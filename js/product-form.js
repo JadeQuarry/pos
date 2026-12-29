@@ -1,0 +1,159 @@
+// 商品表單：新增與修改共用。收銀頁刷到沒建檔的條碼、商品頁新增與編輯都用它。
+
+import { validateProduct, findDuplicateBarcode, categoriesOf, makeInternalBarcode, uid } from './core.js';
+import { $, h, clear, toast, openDialog, closeDialog, confirmBox, isSubmitEnter } from './ui.js';
+
+export function initProductForm(ctx) {
+  const dlg = $('#dlgProduct');
+  const fBarcode = $('#pfBarcode');
+  const fName = $('#pfName');
+  const fPrice = $('#pfPrice');
+  const fStock = $('#pfStock');
+  const fCategory = $('#pfCategory');
+  const order = [fBarcode, fName, fPrice, fStock, fCategory];
+
+  let editing = null;
+  let onSaved = null;
+  let saving = false;
+
+  function setError(input, box, message) {
+    box.textContent = message || '';
+    box.hidden = !message;
+    if (message) input.classList.add('invalid');
+    else input.classList.remove('invalid');
+  }
+
+  function clearErrors() {
+    setError(fBarcode, $('#pfBarcodeError'), '');
+    setError(fName, $('#pfNameError'), '');
+    setError(fPrice, $('#pfPriceError'), '');
+    setError(fStock, $('#pfStockError'), '');
+  }
+
+  function renderCategoryChips() {
+    const box = $('#pfCats');
+    clear(box);
+    categoriesOf(ctx.state.products).forEach(function (c) {
+      box.appendChild(h('button', {
+        type: 'button', text: c,
+        onclick: function () { fCategory.value = c; }
+      }));
+    });
+  }
+
+  // options：{ product }（修改）或 { barcode, note, onSaved }（新增）
+  function open(options) {
+    const opts = options || {};
+    editing = opts.product || null;
+    onSaved = opts.onSaved || null;
+    saving = false;
+    clearErrors();
+    $('#pfTitle').textContent = editing ? '修改商品' : '新增商品';
+    $('#pfNote').textContent = opts.note || '';
+    $('#pfNote').hidden = !opts.note;
+    fBarcode.value = editing ? editing.barcode : (opts.barcode || '');
+    fName.value = editing ? editing.name : '';
+    fPrice.value = editing ? String(editing.price) : '';
+    fStock.value = editing && editing.stock !== null && editing.stock !== undefined ? String(editing.stock) : '';
+    fCategory.value = editing ? editing.category : '';
+    $('#pfDelete').hidden = !editing;
+    $('#pfSave').disabled = false;
+    renderCategoryChips();
+    openDialog(dlg, editing ? null : fName);
+  }
+
+  // 掃描槍在表單開著時刷到的條碼一律進條碼欄。
+  function setBarcode(code) {
+    fBarcode.value = code;
+    setError(fBarcode, $('#pfBarcodeError'), '');
+  }
+
+  async function save() {
+    if (saving) return;
+    clearErrors();
+    const checked = validateProduct({
+      barcode: fBarcode.value, name: fName.value, price: fPrice.value,
+      category: fCategory.value, stock: fStock.value
+    });
+    setError(fName, $('#pfNameError'), checked.errors.name);
+    setError(fPrice, $('#pfPriceError'), checked.errors.price);
+    setError(fStock, $('#pfStockError'), checked.errors.stock);
+    const dup = findDuplicateBarcode(ctx.state.products, checked.value.barcode, editing ? editing.id : null);
+    if (dup) setError(fBarcode, $('#pfBarcodeError'), '這個條碼已經用在「' + dup.name + '」');
+    if (!checked.ok || dup) return;
+
+    saving = true;
+    $('#pfSave').disabled = true;
+    const now = Date.now();
+    const record = editing
+      ? Object.assign({}, editing, checked.value, { updatedAt: now })
+      : Object.assign({ id: uid(), createdAt: now, updatedAt: now }, checked.value);
+    try {
+      await ctx.store.putProduct(record);
+      await ctx.reloadProducts();
+    } catch (e) {
+      saving = false;
+      $('#pfSave').disabled = false;
+      toast('儲存失敗：' + e.message, 'error');
+      return;
+    }
+    const done = onSaved;
+    closeDialog(dlg);
+    toast('已儲存「' + record.name + '」');
+    if (done) done(record);
+  }
+
+  async function remove() {
+    if (!editing) return;
+    const target = editing;
+    const yes = await confirmBox({
+      title: '刪除「' + target.name + '」？',
+      message: '商品會從清單移除。已經賣出的紀錄不受影響。',
+      okText: '刪除',
+      danger: true
+    });
+    if (!yes) return;
+    try {
+      await ctx.store.deleteProduct(target.id);
+      await ctx.reloadProducts();
+    } catch (e) {
+      toast('刪除失敗：' + e.message, 'error');
+      return;
+    }
+    closeDialog(dlg);
+    toast('已刪除「' + target.name + '」');
+  }
+
+  async function generateBarcode() {
+    let seq = await ctx.store.getMeta('barcodeSeq', 0);
+    let code;
+    do {
+      seq += 1;
+      code = makeInternalBarcode(seq);
+    } while (findDuplicateBarcode(ctx.state.products, code, null));
+    await ctx.store.setMeta('barcodeSeq', seq);
+    setBarcode(code);
+  }
+
+  $('#pfSave').addEventListener('click', save);
+  $('#pfCancel').addEventListener('click', function () { closeDialog(dlg); });
+  $('#pfDelete').addEventListener('click', remove);
+  $('#pfGen').addEventListener('click', generateBarcode);
+
+  // Enter 跳到下一欄，最後一欄才存檔；避免在條碼欄按 Enter 就把還沒填完的表單送出。
+  order.forEach(function (input, i) {
+    input.addEventListener('keydown', function (e) {
+      if (!isSubmitEnter(e)) return;
+      e.preventDefault();
+      if (i < order.length - 1) order[i + 1].focus();
+      else save();
+    });
+  });
+
+  dlg.addEventListener('close', function () {
+    editing = null;
+    onSaved = null;
+  });
+
+  return { open: open, setBarcode: setBarcode };
+}

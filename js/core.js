@@ -1,0 +1,300 @@
+// 純邏輯：金額、日期、購物車、交易、商品。不碰畫面，也不碰資料庫。
+// 語法以舊版 Android Chrome 能跑為準（不用 ?. 與 ??）。
+
+export const PAY_METHODS = ['現金', '轉帳', '行動支付', '信用卡', '其他'];
+export const MAX_AMOUNT = 9999999;
+export const MAX_QTY = 9999;
+export const CART_STORAGE_KEY = 'pos.cart.v1';   // 結帳清單暫存在 localStorage 的名稱
+const MAX_STOCK = 999999;
+
+// ---------- 小工具 ----------
+
+function pad(n, len) {
+  let s = String(n);
+  while (s.length < len) s = '0' + s;
+  return s;
+}
+
+function str(v) {
+  return v === null || v === undefined ? '' : String(v);
+}
+
+export function toHalfWidth(text) {
+  return str(text).replace(/[０-９]/g, function (ch) {
+    return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0);
+  });
+}
+
+let uidCounter = 0;
+export function uid() {
+  uidCounter = (uidCounter + 1) % 1679616;
+  return Date.now().toString(36) + pad(uidCounter.toString(36), 4) + Math.random().toString(36).slice(2, 8);
+}
+
+// ---------- 金額 ----------
+
+// 回傳 0 以上的整數；看不懂或超出合理範圍回 null。
+export function parseAmount(text) {
+  if (typeof text === 'number') {
+    return Number.isInteger(text) && text >= 0 && text <= MAX_AMOUNT ? text : null;
+  }
+  const s = toHalfWidth(text).trim().replace(/[,，]/g, '');
+  if (!/^\d+$/.test(s)) return null;
+  if (s.length > 9) return null;
+  const n = parseInt(s, 10);
+  return n <= MAX_AMOUNT ? n : null;
+}
+
+export function formatMoney(n) {
+  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+// ---------- 日期（一律用裝置當地時間） ----------
+
+export function dayKey(ms) {
+  const d = new Date(ms);
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1, 2) + '-' + pad(d.getDate(), 2);
+}
+
+export function timeText(ms) {
+  const d = new Date(ms);
+  return pad(d.getHours(), 2) + ':' + pad(d.getMinutes(), 2) + ':' + pad(d.getSeconds(), 2);
+}
+
+export function dateTimeText(ms) {
+  return dayKey(ms) + ' ' + timeText(ms);
+}
+
+// 把 'YYYY-MM-DD' 往前或往後移幾天。用當地中午來算，避開日光節約時間的交界。
+export function shiftDay(day, delta) {
+  const parts = day.split('-');
+  const d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10) + delta, 12);
+  return dayKey(d.getTime());
+}
+
+export function monthStart(day) {
+  return day.slice(0, 8) + '01';
+}
+
+export function saleNo(day, seq) {
+  return day.replace(/-/g, '') + '-' + pad(seq, 4);
+}
+
+// ---------- 購物車（每個操作都回傳新物件） ----------
+
+export function emptyCart() {
+  return { lines: [] };
+}
+
+function cloneLines(cart) {
+  return cart.lines.map(function (l) { return Object.assign({}, l); });
+}
+
+function clampQty(n) {
+  return Math.min(MAX_QTY, n);
+}
+
+export function addProduct(cart, product, qty) {
+  const n = qty === undefined ? 1 : qty;
+  const key = 'p:' + product.id;
+  const lines = cloneLines(cart);
+  const found = lines.find(function (l) { return l.key === key; });
+  if (found) {
+    found.qty = clampQty(found.qty + n);
+  } else {
+    lines.push({
+      key: key,
+      productId: product.id,
+      barcode: product.barcode || '',
+      name: product.name,
+      category: product.category || '',
+      price: product.price,
+      qty: clampQty(n)
+    });
+  }
+  return { lines: lines };
+}
+
+export function addCustomItem(cart, name, price, key) {
+  const lines = cloneLines(cart);
+  lines.push({
+    key: key || 'c:' + uid(),
+    productId: null,
+    barcode: '',
+    name: str(name).trim() || '自訂品項',
+    category: '',
+    price: price,
+    qty: 1
+  });
+  return { lines: lines };
+}
+
+export function setQty(cart, key, qty) {
+  if (typeof qty !== 'number' || isNaN(qty)) return cart;
+  const q = Math.floor(qty);
+  if (q < 1) return removeLine(cart, key);
+  const lines = cloneLines(cart);
+  lines.forEach(function (l) { if (l.key === key) l.qty = clampQty(q); });
+  return { lines: lines };
+}
+
+export function setPrice(cart, key, price) {
+  if (!Number.isInteger(price) || price < 0 || price > MAX_AMOUNT) return cart;
+  const lines = cloneLines(cart);
+  lines.forEach(function (l) { if (l.key === key) l.price = price; });
+  return { lines: lines };
+}
+
+export function removeLine(cart, key) {
+  return { lines: cloneLines(cart).filter(function (l) { return l.key !== key; }) };
+}
+
+export function cartTotal(cart) {
+  let total = 0;
+  let qty = 0;
+  cart.lines.forEach(function (l) {
+    total += l.price * l.qty;
+    qty += l.qty;
+  });
+  return { total: total, qty: qty, count: cart.lines.length };
+}
+
+// ---------- 找零與交易 ----------
+
+export function calcChange(total, paid) {
+  const p = typeof paid === 'number' && !isNaN(paid) ? paid : 0;
+  if (p >= total) return { ok: true, change: p - total, short: 0 };
+  return { ok: false, change: 0, short: total - p };
+}
+
+export function buildSale(input) {
+  const cart = input.cart;
+  if (!cart || cart.lines.length === 0) throw new Error('清單是空的');
+  const method = PAY_METHODS.indexOf(input.payMethod) >= 0 ? input.payMethod : '其他';
+  const totals = cartTotal(cart);
+  let paid = totals.total;
+  let change = 0;
+  if (method === '現金') {
+    const c = calcChange(totals.total, input.paid);
+    if (!c.ok) throw new Error('實收金額不足');
+    paid = input.paid;
+    change = c.change;
+  }
+  const day = dayKey(input.time);
+  return {
+    id: input.id,
+    no: saleNo(day, input.seq),
+    time: input.time,
+    day: day,
+    items: cart.lines.map(function (l) {
+      return {
+        productId: l.productId,
+        barcode: l.barcode,
+        name: l.name,
+        category: l.category,
+        price: l.price,
+        qty: l.qty,
+        subtotal: l.price * l.qty
+      };
+    }),
+    total: totals.total,
+    qty: totals.qty,
+    payMethod: method,
+    paid: paid,
+    change: change,
+    voided: false,
+    voidedAt: null
+  };
+}
+
+// sign 為 -1 表示賣出扣庫存，+1 表示作廢回補。
+export function stockChanges(items, sign) {
+  const out = [];
+  items.forEach(function (it) {
+    if (it.productId === null || it.productId === undefined) return;
+    const found = out.find(function (o) { return o.productId === it.productId; });
+    if (found) found.delta += sign * it.qty;
+    else out.push({ productId: it.productId, delta: sign * it.qty });
+  });
+  return out;
+}
+
+// ---------- 商品 ----------
+
+export function validateProduct(input) {
+  const errors = {};
+  const name = str(input.name).trim();
+  if (!name) errors.name = '請輸入品名';
+
+  const price = parseAmount(input.price);
+  if (price === null) errors.price = '售價請輸入 0 以上的整數';
+
+  let stock = null;
+  const stockText = toHalfWidth(input.stock).trim();
+  if (stockText !== '') {
+    if (/^-?\d{1,7}$/.test(stockText) && Math.abs(parseInt(stockText, 10)) <= MAX_STOCK) {
+      stock = parseInt(stockText, 10);
+    } else {
+      errors.stock = '庫存請輸入整數，不管庫存就留空白';
+    }
+  }
+
+  return {
+    ok: Object.keys(errors).length === 0,
+    errors: errors,
+    value: {
+      barcode: toHalfWidth(input.barcode).trim(),
+      name: name,
+      price: price,
+      category: str(input.category).trim(),
+      stock: stock
+    }
+  };
+}
+
+export function findDuplicateBarcode(products, barcode, exceptId) {
+  if (!barcode) return null;
+  const found = products.find(function (p) { return p.barcode === barcode && p.id !== exceptId; });
+  return found || null;
+}
+
+function byName(a, b) {
+  return str(a.name).localeCompare(str(b.name), 'zh-Hant');
+}
+
+export function searchProducts(products, query, category) {
+  const q = str(query).trim().toLowerCase();
+  const cat = str(category);
+  return products.filter(function (p) {
+    if (cat && p.category !== cat) return false;
+    if (!q) return true;
+    return str(p.name).toLowerCase().indexOf(q) >= 0 ||
+      str(p.barcode).toLowerCase().indexOf(q) >= 0 ||
+      str(p.category).toLowerCase().indexOf(q) >= 0;
+  }).sort(byName);
+}
+
+export function categoriesOf(products) {
+  const seen = {};
+  const out = [];
+  products.forEach(function (p) {
+    const c = str(p.category).trim();
+    if (c && !seen[c]) { seen[c] = true; out.push(c); }
+  });
+  return out.sort(function (a, b) { return a.localeCompare(b, 'zh-Hant'); });
+}
+
+// ---------- 店內自編條碼（EAN-13，20 開頭為店內用號段） ----------
+
+export function ean13CheckDigit(first12) {
+  let sum = 0;
+  for (let i = 0; i < 12; i++) {
+    sum += parseInt(first12.charAt(i), 10) * (i % 2 === 0 ? 1 : 3);
+  }
+  return (10 - (sum % 10)) % 10;
+}
+
+export function makeInternalBarcode(seq) {
+  const body = '20' + pad(seq, 10);
+  return body + ean13CheckDigit(body);
+}

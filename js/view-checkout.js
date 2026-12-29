@@ -1,0 +1,325 @@
+// 收銀頁：結帳清單、條碼輸入框、選商品、自訂品項。
+
+import {
+  emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, cartTotal,
+  searchProducts, categoriesOf, CART_STORAGE_KEY
+} from './core.js';
+import { $, $all, h, clear, money, toast, beep, openDialog, closeDialog, confirmBox, numberPad, createPad, isSubmitEnter } from './ui.js';
+
+const MAX_TILES = 240;
+const WIDE = '(min-width: 900px)';
+
+function loadCart() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CART_STORAGE_KEY));
+    const ok = saved && Array.isArray(saved.lines) && saved.lines.every(function (l) {
+      return l && typeof l.key === 'string' && typeof l.name === 'string' &&
+        Number.isInteger(l.price) && Number.isInteger(l.qty) && l.qty > 0;
+    });
+    return ok ? { lines: saved.lines } : emptyCart();
+  } catch (e) {
+    return emptyCart();
+  }
+}
+
+function saveCart(cart) {
+  try { localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart)); } catch (e) { /* 存不了就只留在記憶體 */ }
+}
+
+function tracksStock(p) {
+  return p.stock !== null && p.stock !== undefined;
+}
+
+// 看起來像條碼（英數符號、沒有空白），才值得開新增表單；中文關鍵字找不到就只提示。
+function looksLikeBarcode(text) {
+  return /^[\x21-\x7E]{3,}$/.test(text);
+}
+
+export function initCheckout(ctx) {
+  const scanBox = $('#scanBox');
+  const linesBox = $('#cartLines');
+  const dlgPicker = $('#dlgPicker');
+  const pickerSearch = $('#pickerSearch');
+  const dlgCustom = $('#dlgCustom');
+  const wide = window.matchMedia(WIDE);
+
+  let cart = loadCart();
+  let pickerCat = '';
+
+  // ---------- 清單 ----------
+
+  function removeIcon() {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M6 6l12 12M18 6L6 18');
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function render(flashKey) {
+    clear(linesBox);
+    cart.lines.forEach(function (l) {
+      linesBox.appendChild(h('li', { class: 'line' + (l.key === flashKey ? ' flash' : ''), dataset: { key: l.key } }, [
+        h('div', { class: 'line-top' }, [
+          h('span', { class: 'line-name', text: l.name }),
+          h('button', { type: 'button', class: 'line-remove', 'aria-label': '移除 ' + l.name }, [removeIcon()])
+        ]),
+        h('div', { class: 'line-bottom' }, [
+          h('button', { type: 'button', class: 'line-price num', 'aria-label': '單價 ' + l.price + ' 元，點一下修改', text: money(l.price) }),
+          h('div', { class: 'stepper' }, [
+            h('button', { type: 'button', class: 'line-minus', 'aria-label': '減少數量', text: '−' }),
+            h('button', { type: 'button', class: 'line-qty num', 'aria-label': '數量 ' + l.qty + '，點一下修改', text: String(l.qty) }),
+            h('button', { type: 'button', class: 'line-plus', 'aria-label': '增加數量', text: '+' })
+          ]),
+          h('span', { class: 'line-subtotal num', text: money(l.price * l.qty) })
+        ])
+      ]));
+    });
+    const totals = cartTotal(cart);
+    $('#cartEmpty').hidden = totals.count > 0;
+    $('#cartQty').textContent = totals.qty + ' 件';
+    $('#cartTotal').textContent = money(totals.total);
+    $('#btnPay').disabled = totals.count === 0;
+    $('#btnClear').disabled = totals.count === 0;
+    saveCart(cart);
+    if (flashKey) {
+      const el = $all('.line', linesBox).filter(function (n) { return n.getAttribute('data-key') === flashKey; })[0];
+      if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function lineOf(key) {
+    return cart.lines.filter(function (l) { return l.key === key; })[0] || null;
+  }
+
+  function add(product) {
+    cart = addProduct(cart, product);
+    const key = 'p:' + product.id;
+    render(key);
+    beep('ok');
+    // 手機的選商品視窗會蓋住清單，另外提示一下有加進去。
+    if (dlgPicker.open) toast('已加入「' + product.name + '」');
+    if (tracksStock(product)) {
+      const line = lineOf(key);
+      if (line && line.qty > product.stock) {
+        toast(product.stock > 0
+          ? '「' + product.name + '」庫存只剩 ' + product.stock
+          : '「' + product.name + '」已經沒有庫存', 'warn');
+      }
+    }
+  }
+
+  linesBox.addEventListener('click', async function (e) {
+    const lineEl = e.target.closest('.line');
+    const btn = e.target.closest('button');
+    if (!lineEl || !btn) return;
+    const key = lineEl.getAttribute('data-key');
+    const line = lineOf(key);
+    if (!line) return;
+    if (btn.classList.contains('line-remove')) {
+      cart = removeLine(cart, key);
+      render();
+    } else if (btn.classList.contains('line-minus')) {
+      cart = setQty(cart, key, line.qty - 1);
+      render();
+    } else if (btn.classList.contains('line-plus')) {
+      cart = setQty(cart, key, line.qty + 1);
+      render();
+    } else if (btn.classList.contains('line-qty')) {
+      const n = await numberPad({ title: line.name + ' 的數量', value: line.qty });
+      if (n !== null) { cart = setQty(cart, key, n); render(); }
+    } else if (btn.classList.contains('line-price')) {
+      const n = await numberPad({ title: line.name + ' 的單價', value: line.price, prefix: '$' });
+      if (n !== null) { cart = setPrice(cart, key, n); render(); }
+    }
+  });
+
+  $('#btnClear').addEventListener('click', async function () {
+    if (cart.lines.length === 0) return;
+    const yes = await confirmBox({ title: '清空清單？', message: '清單上的品項會全部移除。', okText: '清空', danger: true });
+    if (yes) { cart = emptyCart(); render(); }
+  });
+
+  $('#btnPay').addEventListener('click', function () {
+    if (cart.lines.length === 0) return;
+    ctx.pay.open(cart, function (sale) {
+      cart = emptyCart();
+      render();
+      ctx.afterSale(sale);
+    });
+  });
+
+  // ---------- 條碼與文字輸入 ----------
+
+  // 掃描槍刷到的條碼：有就加入，沒有就開新增表單，存檔後直接加入。
+  function handleScan(code) {
+    const product = ctx.findByBarcode(code);
+    if (product) { add(product); return; }
+    beep('error');
+    ctx.productForm.open({
+      barcode: code,
+      note: '找不到條碼 ' + code + '。填好品名與售價，儲存後會直接加入清單。',
+      onSaved: add
+    });
+  }
+
+  // 手動輸入：先當條碼找，找不到再當關鍵字列出商品。
+  function submitText(text) {
+    const q = String(text || '').trim();
+    if (!q) return;
+    const product = ctx.findByBarcode(q);
+    if (product) { add(product); return; }
+    const matches = searchProducts(ctx.state.products, q, '');
+    if (matches.length > 0) {
+      pickerCat = '';
+      pickerSearch.value = q;
+      renderPicker();
+      if (!wide.matches) openDialog(dlgPicker);
+      return;
+    }
+    if (looksLikeBarcode(q)) { handleScan(q); return; }
+    beep('error');
+    toast('找不到「' + q + '」', 'error');
+  }
+
+  let burstTimer = null;
+  let lastLength = 0;
+
+  function submitScanBox() {
+    clearTimeout(burstTimer);
+    const text = scanBox.value;
+    scanBox.value = '';
+    lastLength = 0;
+    submitText(text);
+  }
+
+  scanBox.addEventListener('keydown', function (e) {
+    if (isSubmitEnter(e)) { e.preventDefault(); submitScanBox(); }
+  });
+
+  // 有些內建掃描器不送按鍵，而是把整串條碼一次填進輸入框：一次多出 4 個字元以上就自動送出。
+  scanBox.addEventListener('input', function (e) {
+    const grew = typeof e.data === 'string' ? e.data.length : scanBox.value.length - lastLength;
+    lastLength = scanBox.value.length;
+    if (grew >= 4 && looksLikeBarcode(scanBox.value.trim())) {
+      clearTimeout(burstTimer);
+      burstTimer = setTimeout(submitScanBox, 80);
+    }
+  });
+
+  // ---------- 選商品 ----------
+
+  function renderPicker() {
+    const products = ctx.state.products;
+    const cats = categoriesOf(products);
+    if (pickerCat && cats.indexOf(pickerCat) < 0) pickerCat = '';
+
+    const catBox = $('#pickerCats');
+    clear(catBox);
+    if (cats.length > 0) {
+      [''].concat(cats).forEach(function (c) {
+        catBox.appendChild(h('button', {
+          type: 'button', text: c || '全部', dataset: { cat: c },
+          'aria-pressed': c === pickerCat ? 'true' : 'false'
+        }));
+      });
+    }
+
+    const list = $('#pickerList');
+    const empty = $('#pickerEmpty');
+    clear(list);
+    const found = searchProducts(products, pickerSearch.value, pickerCat);
+    found.slice(0, MAX_TILES).forEach(function (p) {
+      const stock = tracksStock(p)
+        ? h('span', { class: 'tile-stock' + (p.stock <= 0 ? ' out' : ''), text: p.stock > 0 ? '剩 ' + p.stock : '缺貨' })
+        : null;
+      list.appendChild(h('button', { type: 'button', class: 'tile', dataset: { id: p.id } }, [
+        h('span', { class: 'tile-name', text: p.name }),
+        h('span', { class: 'tile-foot' }, [h('span', { class: 'tile-price num', text: money(p.price) }), stock])
+      ]));
+    });
+    if (products.length === 0) {
+      empty.textContent = '還沒有商品。到「商品」分頁新增，或直接刷條碼建檔。';
+    } else if (found.length === 0) {
+      empty.textContent = '沒有符合的商品。';
+    } else if (found.length > MAX_TILES) {
+      empty.textContent = '還有 ' + (found.length - MAX_TILES) + ' 項沒列出，請用搜尋縮小範圍。';
+    } else {
+      empty.textContent = '';
+    }
+    empty.hidden = empty.textContent === '';
+  }
+
+  pickerSearch.addEventListener('input', renderPicker);
+
+  $('#pickerCats').addEventListener('click', function (e) {
+    const btn = e.target.closest('[data-cat]');
+    if (!btn) return;
+    pickerCat = btn.getAttribute('data-cat');
+    renderPicker();
+  });
+
+  $('#pickerList').addEventListener('click', function (e) {
+    const tile = e.target.closest('.tile');
+    if (!tile) return;
+    const id = tile.getAttribute('data-id');
+    const product = ctx.state.products.filter(function (p) { return p.id === id; })[0];
+    if (product) add(product);
+  });
+
+  $('#btnPick').addEventListener('click', function () { openDialog(dlgPicker); });
+  $('#btnPickerDone').addEventListener('click', function () { closeDialog(dlgPicker); });
+
+  // 手機：商品清單放在全螢幕視窗裡；寬螢幕：直接放在收銀頁左側。
+  function placePicker() {
+    if (wide.matches) closeDialog(dlgPicker);
+    (wide.matches ? $('#pickerPane') : $('#pickerSlot')).appendChild($('#picker'));
+  }
+  if (wide.addEventListener) wide.addEventListener('change', placePicker);
+  else wide.addListener(placePicker);
+
+  // ---------- 自訂品項 ----------
+
+  const customPad = createPad($('#customPad'), {
+    maxDigits: 7,
+    onChange: function (n) {
+      $('#customAmount').textContent = money(n);
+      $('#btnCustomAdd').disabled = n <= 0;
+    }
+  });
+
+  $('#btnCustom').addEventListener('click', function () {
+    $('#customName').value = '';
+    customPad.set(0, false);
+    $('#customAmount').textContent = money(0);
+    $('#btnCustomAdd').disabled = true;
+    openDialog(dlgCustom);
+  });
+
+  $('#btnCustomCancel').addEventListener('click', function () { closeDialog(dlgCustom); });
+
+  $('#btnCustomAdd').addEventListener('click', function () {
+    const amount = customPad.get();
+    if (amount <= 0) return;
+    cart = addCustomItem(cart, $('#customName').value, amount);
+    closeDialog(dlgCustom);
+    render(cart.lines[cart.lines.length - 1].key);
+  });
+
+  placePicker();
+  renderPicker();
+  render();
+
+  return {
+    handleScan: handleScan,
+    // 商品資料有變（新增、改價、庫存變動）時重畫商品清單。
+    refreshProducts: renderPicker,
+    // 「自動停在條碼輸入框」：設成不彈出螢幕鍵盤，讓內建掃描器把條碼填進來。
+    applyAutoFocus: function (on) {
+      if (on) scanBox.setAttribute('inputmode', 'none');
+      else scanBox.removeAttribute('inputmode');
+    }
+  };
+}

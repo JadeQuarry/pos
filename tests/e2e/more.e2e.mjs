@@ -1,0 +1,346 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import {
+  startHarness, PHONE, TOTE, POUCH, COASTER, ready, seedSales,
+  scan, dbSales, dbProducts, dbMeta, waitText, waitCount, waitVisible, waitHidden, toastTexts, noErrors
+} from './helpers.mjs';
+
+let h;
+before(async () => { h = await startHarness(); });
+after(async () => { await h.close(); });
+
+const ALL = [TOTE, POUCH, COASTER];
+const DAY = 24 * 60 * 60 * 1000;
+const BOM = '\uFEFF';
+
+async function openMore(page) {
+  await page.locator('#tabs [data-tab="more"]').click();
+  await waitVisible(page, '#view-more');
+}
+
+async function download(page, selector) {
+  const [file] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator(selector).click()
+  ]);
+  return { name: file.suggestedFilename(), text: (await readFile(await file.path())).toString('utf8') };
+}
+
+const lines = (text) => text.slice(1).split('\r\n').filter(l => l !== '');
+
+async function waitToast(page, part) {
+  await page.waitForFunction((p) => Array.from(document.querySelectorAll('#toasts .toast')).some(t => t.textContent.indexOf(p) >= 0), part, { timeout: 3000 });
+}
+
+// 今天兩筆（其中一筆作廢）、三天前一筆
+async function withSales() {
+  const page = await h.open(PHONE, ALL);
+  const now = Date.now();
+  await seedSales(page, [
+    { items: [[POUCH, 1]], time: now - 3 * DAY },
+    { items: [[TOTE, 2], [COASTER, 1]], time: now - 60000 },
+    { items: [[TOTE, 1]], method: '轉帳', time: now - 30000, voided: true }
+  ]);
+  await openMore(page);
+  return page;
+}
+
+// ---------- 匯出 CSV ----------
+
+test('下載商品清單：Excel 可直接開，13 碼條碼受保護', async () => {
+  const page = await h.open(PHONE, ALL);
+  await openMore(page);
+  const file = await download(page, '[data-export="products"]');
+  assert.match(file.name, /^商品清單_\d{8}\.csv$/);
+  assert.equal(file.text.charAt(0), BOM);
+  const rows = lines(file.text);
+  assert.equal(rows[0], '條碼,品名,售價,分類,庫存,建立時間,更新時間');
+  assert.equal(rows.length, 4);
+  assert.ok(rows.some(r => r.indexOf('"=""4710000000001""",帆布提袋,350,提袋,5,') === 0), rows.join('\n'));
+  assert.ok(rows.some(r => r.indexOf(',木質杯墊,150,餐桌,12,') === 0));
+  noErrors(page);
+});
+
+test('下載銷售明細（全部）：每個品項一列，作廢交易標示作廢', async () => {
+  const page = await withSales();
+  await page.locator('#exportRange [data-range="all"]').click();
+  const file = await download(page, '[data-export="detail"]');
+  assert.equal(file.name, '銷售明細_全部.csv');
+  const rows = lines(file.text);
+  assert.equal(rows[0], '單號,日期,時間,狀態,付款方式,條碼,品名,分類,單價,數量,小計');
+  assert.equal(rows.length, 1 + 4);
+  assert.equal(rows.filter(r => r.split(',')[3] === '作廢').length, 1);
+  assert.ok(rows.some(r => /,正常,現金,,木質杯墊,餐桌,150,1,150$/.test(r)));
+});
+
+test('預設期間是今天：只匯出今天的交易', async () => {
+  const page = await withSales();
+  const file = await download(page, '[data-export="list"]');
+  assert.match(file.name, /^交易清單_\d{8}\.csv$/);
+  const rows = lines(file.text);
+  assert.equal(rows[0], '單號,日期,時間,狀態,付款方式,品項數,件數,合計,實收,找零');
+  assert.equal(rows.length, 1 + 2);
+});
+
+test('每日彙總（全部）：每天一列，作廢不計入營業額', async () => {
+  const page = await withSales();
+  await page.locator('#exportRange [data-range="all"]').click();
+  const file = await download(page, '[data-export="daily"]');
+  assert.equal(file.name, '每日彙總_全部.csv');
+  const rows = lines(file.text);
+  assert.equal(rows[0], '日期,交易筆數,銷售件數,營業額,現金,轉帳,行動支付,信用卡,其他,作廢筆數,作廢金額');
+  assert.equal(rows.length, 1 + 2);
+  assert.match(rows[1], /^\d{4}-\d{2}-\d{2},1,1,880,880,0,0,0,0,0,0$/);
+  assert.match(rows[2], /^\d{4}-\d{2}-\d{2},1,3,850,850,0,0,0,0,1,350$/);
+});
+
+test('自訂期間：只匯出起迄日之間的交易', async () => {
+  const page = await withSales();
+  const old = await page.evaluate(async (ms) => (await import('./js/core.js')).dayKey(ms), Date.now() - 3 * DAY);
+  await page.locator('#exportRange [data-range="custom"]').click();
+  await waitVisible(page, '#exportFrom');
+  await page.locator('#exportFrom').fill(old);
+  await page.locator('#exportTo').fill(old);
+  const file = await download(page, '[data-export="detail"]');
+  assert.equal(file.name, '銷售明細_' + old.replace(/-/g, '') + '.csv');
+  const rows = lines(file.text);
+  assert.equal(rows.length, 1 + 1);
+  assert.match(rows[1], /束口收納袋/);
+});
+
+test('自訂期間的起日晚於迄日：提示錯誤，不下載', async () => {
+  const page = await withSales();
+  let downloaded = false;
+  page.on('download', () => { downloaded = true; });
+  await page.locator('#exportRange [data-range="custom"]').click();
+  await page.locator('#exportFrom').fill('2026-12-10');
+  await page.locator('#exportTo').fill('2026-12-01');
+  await page.locator('[data-export="detail"]').click();
+  await waitToast(page, '起日不能晚於迄日');
+  await page.waitForTimeout(300);
+  assert.equal(downloaded, false);
+});
+
+test('期間內沒有交易：提示沒有資料，不下載空檔', async () => {
+  const page = await h.open(PHONE, ALL);
+  await openMore(page);
+  let downloaded = false;
+  page.on('download', () => { downloaded = true; });
+  await page.locator('[data-export="detail"]').click();
+  await waitToast(page, '沒有交易');
+  await page.waitForTimeout(300);
+  assert.equal(downloaded, false);
+});
+
+test('裝置支援分享時顯示「分享」，按下後把 CSV 檔交給系統', async () => {
+  const page = await h.open(PHONE, ALL, {
+    initScript: () => {
+      window.__shared = [];
+      Object.defineProperty(navigator, 'canShare', { configurable: true, value: (d) => !!(d && d.files && d.files.length) });
+      Object.defineProperty(navigator, 'share', {
+        configurable: true,
+        value: async (d) => {
+          const f = d.files[0];
+          window.__shared.push({ name: f.name, type: f.type, text: await f.text() });
+        }
+      });
+    }
+  });
+  await openMore(page);
+  await waitVisible(page, '[data-share="products"]');
+  await page.locator('[data-share="products"]').click();
+  await page.waitForFunction(() => window.__shared.length === 1);
+  const shared = await page.evaluate(() => window.__shared[0]);
+  assert.match(shared.name, /^商品清單_\d{8}\.csv$/);
+  assert.equal(shared.type, 'text/csv');
+  assert.match(shared.text, /條碼,品名,售價/);
+});
+
+test('裝置不支援分享時不顯示「分享」', async () => {
+  const page = await h.open(PHONE, ALL, {
+    initScript: () => {
+      Object.defineProperty(navigator, 'canShare', { configurable: true, value: undefined });
+    }
+  });
+  await openMore(page);
+  await waitCount(page, '[data-share]:visible', 0);
+});
+
+// ---------- 備份與還原 ----------
+
+test('下載備份、清除全部資料、再還原：商品與交易都回來', async () => {
+  const page = await withSales();
+  const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#btnBackup').click()]);
+  assert.match(file.suggestedFilename(), /^POS備份_\d{8}-\d{4}\.json$/);
+  const path = await file.path();
+  const backup = JSON.parse((await readFile(path)).toString('utf8'));
+  assert.equal(backup.app, 'pos');
+  assert.equal(backup.products.length, 3);
+  assert.equal(backup.sales.length, 3);
+
+  await page.locator('#btnWipe').click();
+  await waitText(page, '#confirmTitle', '清除全部資料？');
+  await page.locator('#btnConfirmOk').click();
+  await waitText(page, '#confirmTitle', '最後確認');
+  await Promise.all([page.waitForNavigation(), page.locator('#btnConfirmOk').click()]);
+  await ready(page);
+  assert.equal((await dbProducts(page)).length, 0);
+  assert.equal((await dbSales(page)).length, 0);
+
+  await openMore(page);
+  await page.locator('#restoreFile').setInputFiles(path);
+  await waitVisible(page, '#dlgConfirm');
+  assert.match(await page.locator('#confirmMessage').textContent(), /商品 3 項/);
+  await Promise.all([page.waitForNavigation(), page.locator('#btnConfirmOk').click()]);
+  await ready(page);
+  assert.equal((await dbProducts(page)).length, 3);
+  const sales = await dbSales(page);
+  assert.equal(sales.length, 3);
+  assert.equal(sales.filter(s => s.voided).length, 1);
+  await waitText(page, '#todayTotal', '$850');
+});
+
+test('清除全部資料要確認兩次，中途取消就什麼都不動', async () => {
+  const page = await withSales();
+  await page.locator('#btnWipe').click();
+  await page.locator('#btnConfirmCancel').click();
+  await waitHidden(page, '#dlgConfirm');
+  await page.locator('#btnWipe').click();
+  await page.locator('#btnConfirmOk').click();
+  await waitText(page, '#confirmTitle', '最後確認');
+  await page.locator('#btnConfirmCancel').click();
+  await waitHidden(page, '#dlgConfirm');
+  assert.equal((await dbProducts(page)).length, 3);
+  assert.equal((await dbSales(page)).length, 3);
+});
+
+test('還原時選到不是備份的檔案：拒絕，原本的資料不動', async () => {
+  const page = await withSales();
+  await page.locator('#restoreFile').setInputFiles({ name: '商品.csv', mimeType: 'text/csv', buffer: Buffer.from('品名,售價\r\n甲,100\r\n') });
+  await waitToast(page, '不是本系統的備份檔');
+  assert.equal(await page.locator('#dlgConfirm').isVisible(), false);
+  assert.equal((await dbProducts(page)).length, 3);
+
+  await page.locator('#restoreFile').setInputFiles({ name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"app":"other","version":1,"products":[],"sales":[]}') });
+  await page.waitForFunction(() => document.querySelectorAll('#toasts .toast').length >= 1);
+  assert.equal((await dbProducts(page)).length, 3);
+});
+
+test('還原要先確認，取消就不還原', async () => {
+  const page = await withSales();
+  const backup = { app: 'pos', version: 1, exportedAt: 1, products: [], sales: [], meta: [] };
+  await page.locator('#restoreFile').setInputFiles({ name: 'empty.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
+  await waitVisible(page, '#dlgConfirm');
+  await page.locator('#btnConfirmCancel').click();
+  await waitHidden(page, '#dlgConfirm');
+  assert.equal((await dbProducts(page)).length, 3);
+});
+
+test('備份後顯示上次備份時間', async () => {
+  const page = await withSales();
+  await page.waitForFunction(() => /尚未備份/.test(document.querySelector('#backupInfo').textContent));
+  await Promise.all([page.waitForEvent('download'), page.locator('#btnBackup').click()]);
+  await page.waitForFunction(() => /上次備份：\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(document.querySelector('#backupInfo').textContent));
+  assert.ok((await dbMeta(page, 'lastBackupAt')) > 0);
+});
+
+test('超過 7 天沒備份又有新交易：「更多」分頁出現提醒點，備份後消失', async () => {
+  const page = await h.open(PHONE, ALL);
+  const now = Date.now();
+  await seedSales(page, [
+    { items: [[POUCH, 1]], time: now - 9 * DAY },
+    { items: [[TOTE, 1]], time: now - 60000 }
+  ]);
+  await waitCount(page, '#tabs [data-tab="more"].has-dot', 1);
+  await openMore(page);
+  await Promise.all([page.waitForEvent('download'), page.locator('#btnBackup').click()]);
+  await waitCount(page, '#tabs [data-tab="more"].has-dot', 0);
+});
+
+test('剛開始使用、交易還不滿 7 天：不提醒備份', async () => {
+  const page = await h.open(PHONE, ALL);
+  await seedSales(page, [{ items: [[TOTE, 1]], time: Date.now() - 60000 }]);
+  await waitCount(page, '#tabs [data-tab="more"]', 1);
+  await waitCount(page, '#tabs [data-tab="more"].has-dot', 0);
+});
+
+// ---------- 設定 ----------
+
+test('設定店名後顯示在頁首，重新整理仍在', async () => {
+  const page = await h.open(PHONE, ALL);
+  await waitText(page, '#shopName', 'POS 收銀');
+  await openMore(page);
+  await page.locator('#setShopName').fill('小店鋪');
+  await page.locator('#btnShopSave').click();
+  await waitText(page, '#shopName', '小店鋪');
+  await page.reload();
+  await ready(page);
+  await waitText(page, '#shopName', '小店鋪');
+  await openMore(page);
+  assert.equal(await page.locator('#setShopName').inputValue(), '小店鋪');
+});
+
+test('提示音開關會記住', async () => {
+  const page = await h.open(PHONE, ALL);
+  await openMore(page);
+  assert.equal(await page.locator('#setSound').isChecked(), true);
+  await page.locator('#setSound').uncheck();
+  await page.waitForFunction(async () => (await (await (await import('./js/store.js')).openStore()).getMeta('sound', true)) === false);
+  await page.reload();
+  await ready(page);
+  await openMore(page);
+  assert.equal(await page.locator('#setSound').isChecked(), false);
+});
+
+test('開啟「自動停在條碼輸入框」：條碼框保持選取且不彈出螢幕鍵盤，內建掃描器填入的條碼會加入清單', async () => {
+  const page = await h.open(PHONE, ALL);
+  assert.equal(await page.locator('#scanBox').getAttribute('inputmode'), null);
+  await openMore(page);
+  await page.locator('#setAutoFocus').check();
+  await page.locator('#tabs [data-tab="checkout"]').click();
+  await page.waitForFunction(() => document.activeElement === document.querySelector('#scanBox'));
+  assert.equal(await page.locator('#scanBox').getAttribute('inputmode'), 'none');
+
+  await page.keyboard.insertText(TOTE.barcode);
+  await waitText(page, '#cartLines .line .line-name', '帆布提袋');
+  await page.locator('.line-plus').click();
+  await waitText(page, '.line-qty', '2');
+  await page.waitForFunction(() => document.activeElement === document.querySelector('#scanBox'));
+  await page.keyboard.insertText(POUCH.barcode);
+  await waitCount(page, '#cartLines .line', 2);
+
+  await page.reload();
+  await ready(page);
+  await page.waitForFunction(() => document.activeElement === document.querySelector('#scanBox'));
+  assert.equal(await page.locator('#scanBox').getAttribute('inputmode'), 'none');
+});
+
+test('「自動停在條碼輸入框」開著時，仍可在商品搜尋欄打字', async () => {
+  const page = await h.open(PHONE, ALL);
+  await openMore(page);
+  await page.locator('#setAutoFocus').check();
+  await page.locator('#tabs [data-tab="checkout"]').click();
+  await page.locator('#btnPick').click();
+  await waitVisible(page, '#dlgPicker');
+  await page.locator('#pickerSearch').click();
+  await page.keyboard.type('收納');
+  await waitCount(page, '#pickerList .tile', 1);
+  assert.equal(await page.locator('#pickerSearch').inputValue(), '收納');
+});
+
+test('顯示版本與資料保存狀態', async () => {
+  const page = await h.open(PHONE, ALL);
+  await openMore(page);
+  assert.match(await page.locator('#appVersion').textContent(), /^\d+\.\d+\.\d+$/);
+  await page.waitForFunction(() => document.querySelector('#storageInfo').textContent.indexOf('資料存在這台裝置') >= 0);
+});
+
+test('在「更多」分頁刷條碼：切回收銀並加入清單', async () => {
+  const page = await h.open(PHONE, ALL);
+  await openMore(page);
+  await scan(page, TOTE.barcode);
+  await waitVisible(page, '#view-checkout');
+  await waitCount(page, '#cartLines .line', 1);
+  assert.deepEqual(await toastTexts(page), []);
+});
