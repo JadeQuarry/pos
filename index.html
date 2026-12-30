@@ -174,15 +174,31 @@
             <p id="syncCodeError" class="field-error" hidden></p>
           </div>
         </div>
+        <div id="syncWait" hidden>
+          <p id="syncWaitLead" class="hint"></p>
+          <div class="sync-facts sync-wait-facts">
+            <div><span>核對碼</span><b id="syncWaitCheck" class="num"></b></div>
+            <div><span>這台的名稱</span><b id="syncWaitName"></b></div>
+          </div>
+          <p id="syncWaitText" class="hint"></p>
+          <div class="btn-row">
+            <button id="btnSyncFinish" type="button" class="btn primary" hidden>完成連結</button>
+            <button id="btnSyncRecheck" type="button" class="btn primary">重新檢查</button>
+            <button id="btnSyncReapply" type="button" class="btn primary" hidden>再申請一次</button>
+            <button id="btnSyncCancel" type="button" class="btn">取消申請</button>
+          </div>
+        </div>
         <div id="syncOn" hidden>
           <div class="sync-facts">
             <div><span>這台裝置</span><b id="syncDevice" class="num"></b></div>
             <div><span>上次同步</span><b id="syncLast"></b></div>
             <div><span>還沒上傳</span><b id="syncPending"></b></div>
           </div>
+          <p id="syncGate" class="note sync-gate" hidden></p>
           <p id="syncStatus" class="hint"></p>
           <div class="btn-row">
             <button id="btnSyncNow" type="button" class="btn primary">立即同步</button>
+            <button id="btnSyncCheck" type="button" class="btn primary" hidden>重新檢查</button>
             <button id="btnSyncShare" type="button" class="btn">連結新裝置</button>
             <button id="btnSyncUnlink" type="button" class="btn danger">解除連結</button>
           </div>
@@ -576,10 +592,22 @@
   </div>
 </dialog>
 
-<!-- 多台共用：連結確認 -->
+<!-- 多台共用：申請連結、等待核准、完成連結 -->
 <dialog id="dlgSyncLink" class="dlg" tabindex="-1" aria-labelledby="syncLinkTitle">
   <h2 id="syncLinkTitle" class="dlg-title">連結這台裝置</h2>
   <p id="syncLinkInfo" class="confirm-message" aria-live="polite"></p>
+  <div id="syncNameBox" class="field sync-name">
+    <label for="syncName">這台的名稱</label>
+    <input id="syncName" type="text" autocomplete="off" maxlength="20">
+    <p class="hint">擁有人會在試算表看到這個名稱，用來認是哪一台。</p>
+  </div>
+  <div id="syncWaitBox" class="sync-waiting" hidden>
+    <p class="hint">這台的核對碼</p>
+    <p class="check-box"><b id="syncCheck" class="num"></b></p>
+    <p id="syncWaitInfo" class="sync-wait-info" aria-live="polite"></p>
+    <p class="note">核准之前，這台讀不到雲端的資料。照常結帳沒問題，核准後會自動接著連結。</p>
+    <p class="hint">每隔幾秒會自動檢查一次，這個視窗可以先關掉。</p>
+  </div>
   <div id="syncModeBox" class="sync-mode" hidden>
     <div id="syncMode" class="segments" role="group" aria-label="這台的資料要怎麼處理">
       <button type="button" data-mode="merge" aria-pressed="false">合併</button>
@@ -588,20 +616,24 @@
     <p id="syncModeHint" class="hint"></p>
   </div>
   <p id="syncLinkProgress" class="note sync-progress" aria-live="polite" hidden></p>
-  <div class="dlg-actions">
+  <div class="dlg-actions sync-link-actions">
     <button id="btnSyncLinkCancel" type="button" class="btn">取消</button>
-    <button id="btnSyncLinkGo" type="button" class="btn primary" disabled>連結</button>
+    <button id="btnSyncLinkHide" type="button" class="btn" hidden>先關掉</button>
+    <button id="btnSyncLinkGo" type="button" class="btn primary" disabled>申請連結</button>
   </div>
 </dialog>
 
 <!-- 多台共用：連結新裝置 -->
 <dialog id="dlgSyncShare" class="dlg" tabindex="-1" aria-labelledby="syncShareTitle">
   <h2 id="syncShareTitle" class="dlg-title">連結新裝置</h2>
-  <p class="hint">用新裝置的相機掃這個 QR 碼，會開啟 POS 並問要不要連結。</p>
-  <div class="qr-box"><canvas id="syncQr" width="1" height="1" role="img" aria-label="連結用的 QR 碼"></canvas></div>
-  <p class="hint">或在新裝置開 POS，到「更多 → 多台共用」貼上連結碼：</p>
-  <p id="syncShareCode" class="code-box"></p>
-  <p class="note">連結碼等於鑰匙，拿到的人可以讀寫整份資料。不要傳給別人，也不要把這個畫面截圖貼到公開的地方。</p>
+  <p id="syncShareInfo" class="note sync-progress" aria-live="polite" hidden></p>
+  <div id="syncShareBody">
+    <p class="hint">用新裝置的相機掃這個 QR 碼，會開啟 POS 並問要不要申請連結。</p>
+    <div class="qr-box"><canvas id="syncQr" width="1" height="1" role="img" aria-label="連結用的 QR 碼"></canvas></div>
+    <p class="hint">或在新裝置開 POS，到「更多 → 多台共用」貼上連結碼：</p>
+    <p id="syncShareCode" class="code-box"></p>
+    <p class="note">新裝置申請之後會顯示核對碼，要擁有人在試算表的「裝置-POS」分頁把它打勾才連得上。連結碼本身只能用來申請；還是不要公開張貼，免得有人亂申請。</p>
+  </div>
   <div class="dlg-actions">
     <button id="btnSyncCopy" type="button" class="btn">複製連結碼</button>
     <button id="btnSyncShareClose" type="button" class="btn primary">關閉</button>

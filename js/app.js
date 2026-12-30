@@ -382,11 +382,15 @@ async function main() {
   await sync.start();
 
   // 網路恢復、或回到這個 App 時，馬上同步一次（放在背景時計時器可能被暫停）。
+  // 還在等擁有人核准的裝置：馬上問一次「核准了沒」。
   window.addEventListener('online', function () {
     if (sync.linked()) sync.syncNow();
+    else sync.checkNow();
   });
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible' && sync.linked()) sync.syncNow();
+    if (document.visibilityState !== 'visible') return;
+    if (sync.linked()) sync.syncNow();
+    else sync.checkNow();
   });
 
   // 點完按鈕或關掉視窗後，焦點常會跑掉；稍等畫面更新完再放回條碼框。

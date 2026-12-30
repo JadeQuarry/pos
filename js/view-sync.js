@@ -1,8 +1,8 @@
-// 多台共用的畫面：頁首的同步標示、「更多」的多台共用、連結確認、連結新裝置。
-// 連結碼等於鑰匙：只在使用者自己要看的時候（連結新裝置）才放到畫面上，視窗關掉就清掉。
+// 多台共用的畫面：頁首的同步標示、「更多」的多台共用、申請連結與等待核准、連結新裝置。
+// 連結碼只在使用者自己要看的時候（連結新裝置）才放到畫面上，視窗關掉就清掉。
 
 import { dayKey, dateTimeText } from './core.js';
-import { parseLinkCode, formatLinkCode } from './sync-core.js';
+import { parseLinkCode, formatLinkCode, guessDeviceName } from './sync-core.js';
 import qrcode from './vendor/qrcode.js';
 import { $, $all, toast, openDialog, closeDialog, confirmBox, topDialog, isSubmitEnter } from './ui.js';
 
@@ -30,9 +30,59 @@ function needsAttention(st) {
   return st.state === 'error' && st.errorCode !== 'network' && st.errorCode !== 'busy';
 }
 
+// 等待核准時告訴使用者要去哪裡打勾。
+const WHERE = '請擁有人打開存放 POS 資料的 Google 試算表，在「裝置-POS」分頁找到這個核對碼，在那一列的「核准」打勾。';
+
+// 這台卡在「要擁有人核准」的哪一關時，頁首標示上的字。沒卡住回 null。
+export function gateChip(acc) {
+  const state = acc ? acc.state : 'none';
+  if (state === 'waiting') return { text: '等待核准', kind: 'bad' };
+  if (state === 'granted') return { text: '已核准', kind: 'bad' };
+  if (state === 'revoked') return { text: '已取消連結', kind: 'bad' };
+  if (state === 'removed') return { text: '連結已移除', kind: 'bad' };
+  if (state === 'lapsed') return { text: '申請已移除', kind: 'bad' };
+  if (state === 'mismatch' || state === 'invite') return { text: '要重新連結', kind: 'bad' };
+  return null;
+}
+
+// 卡在某一關時的完整說明。pending：這台還沒上傳幾筆；isLinked：這台是不是本來就連結著。
+export function describeGate(acc, pending, isLinked) {
+  const state = acc ? acc.state : 'none';
+  const check = acc && acc.check ? acc.check : '';
+  if (state === 'waiting') {
+    if (!isLinked) return WHERE + '核准之前，這台讀不到雲端的資料；照常結帳沒問題。';
+    return '多台共用現在要擁有人核准，這台正在等待' + (check ? '（核對碼 ' + check + '）' : '') + '。' + WHERE +
+      '照常結帳沒問題，' + (pending > 0 ? '有 ' + pending + ' 筆還沒上傳，核准後會自動補傳。' : '核准後會自動恢復同步。');
+  }
+  if (state === 'granted') return '擁有人已經核准這台。按「完成連結」開始下載雲端的資料。';
+  if (state === 'revoked') {
+    if (!isLinked) return '這台之前被擁有人取消了。請擁有人在試算表的「裝置-POS」分頁，把這個核對碼那一列的勾打回去。';
+    return '擁有人已經取消這台的連結，這台不再和其他裝置同步。這台的商品與交易都還在，照常結帳沒問題。' +
+      (pending > 0 ? '有 ' + pending + ' 筆還沒上傳；' : '') + '擁有人在試算表把這一台的勾打回去，就會自動恢復。';
+  }
+  if (state === 'removed') {
+    return '擁有人已經把這台從裝置清單移除，這台不再同步。這台的商品與交易都還在' + (pending > 0 ? '（有 ' + pending + ' 筆沒有上傳）' : '') +
+      '。要再連結：先按「解除連結」，再用連結碼重新申請。';
+  }
+  if (state === 'lapsed') return '這台的申請已經被移除，或等太久過期了。要連結的話，再申請一次。';
+  if (state === 'mismatch') {
+    return isLinked
+      ? '這台的身分和雲端記的不一樣，不能同步。這台的資料都還在。請先按「解除連結」，再用連結碼重新申請。'
+      : '這台的身分和雲端記的不一樣。請按「取消申請」，再用連結碼重新申請。';
+  }
+  if (state === 'invite') {
+    return isLinked
+      ? '雲端的小程式更新了，而這台原本的連結碼已經換過，所以還沒辦法申請核准。這台的資料都還在。請先按「解除連結」，再用新的連結碼重新申請。'
+      : '連結碼不對，或已經換過。請按「取消申請」，再用新的連結碼申請。';
+  }
+  return '';
+}
+
 // 頁首標示上的字。kind：'ok' 正常、'bad' 需要處理、'' 其他。
-// online：這台裝置自己知不知道有沒有網路（false 表示確定沒有）。
-export function chipOf(st, online) {
+// online：這台裝置自己知不知道有沒有網路（false 表示確定沒有）。acc：sync.access()，沒給就當成沒卡住。
+export function chipOf(st, online, acc) {
+  const gate = gateChip(acc);
+  if (gate) return gate;
   const waiting = st.pending > 0 ? '待上傳 ' + st.pending : '';
   if (st.state === 'syncing') return { text: '同步中', kind: '' };
   if (needsAttention(st)) return { text: '同步失敗', kind: 'bad' };
@@ -133,45 +183,87 @@ export function initSync(ctx) {
   const dlgShare = $('#dlgSyncShare');
   const codeInput = $('#syncCode');
 
-  // 連結確認視窗開著時的狀態。連結碼只放在記憶體裡，視窗一關就丟掉。
+  // 連結視窗開著時的狀態。連結碼只放在記憶體裡，視窗一關就丟掉。
   let pendingCode = '';
+  let step = '';         // 'ask' 填名稱申請、'wait' 等待核准、'ready' 已核准（或舊版小程式）準備連結
   let needMode = false;
   let mode = '';
-  let ready = false;     // 已經問到雲端的狀況，可以按「連結」
-  let busy = false;      // 正在連結
+  let ready = false;     // 已經知道雲端的狀況，可以按「連結」
+  let busy = false;      // 正在申請或連結
   let localSummary = ''; // 這台現有的資料（「商品 N 項、交易 M 筆」），取代前再確認時用
+  let shareCode = '';    // 「連結新裝置」視窗開著時顯示的連結碼
+  let lastGate = sync.access().state;
 
   const online = function () { return navigator.onLine !== false; };
 
   // ---------- 頁首標示與「更多」裡的狀態 ----------
 
+  function renderWaitCard(acc) {
+    const lead = {
+      waiting: '已經送出申請，等擁有人核准。',
+      granted: '擁有人已經核准這台。',
+      revoked: '這台的連結被擁有人取消了。',
+      lapsed: '申請沒有成功。',
+      mismatch: '沒辦法申請。',
+      invite: '沒辦法申請。'
+    };
+    $('#syncWaitLead').textContent = lead[acc.state] || '';
+    $('#syncWaitCheck').textContent = acc.check || '—';
+    $('#syncWaitName').textContent = acc.name || '—';
+    $('#syncWaitText').textContent = describeGate(acc, 0, false);
+    $('#btnSyncFinish').hidden = acc.state !== 'granted';
+    $('#btnSyncRecheck').hidden = !(acc.state === 'waiting' || acc.state === 'revoked');
+    $('#btnSyncReapply').hidden = acc.state !== 'lapsed';
+  }
+
   function render() {
     const st = sync.status();
+    const acc = sync.access();
     const on = sync.linked();
+    const asking = !on && acc.state !== 'none';
     const chip = $('#syncChip');
-    chip.hidden = !on;
-    if (on) {
-      const c = chipOf(st, online());
+    chip.hidden = !(on || asking);
+    if (!chip.hidden) {
+      const c = chipOf(st, online(), acc);
       chip.className = 'sync-chip' + (c.kind ? ' ' + c.kind : '');
       $('#syncChipText').textContent = c.text;
       // 手機上正常時只顯示圖示，所以狀態也寫進給螢幕閱讀器的說明裡。
       chip.setAttribute('aria-label', '多台共用：' + c.text + '。點一下看說明');
     }
     ctx.layoutHeader();
-    $('#syncOff').hidden = on;
+    $('#syncOff').hidden = on || asking;
+    $('#syncWait').hidden = !asking;
     $('#syncOn').hidden = !on;
+    if (asking) renderWaitCard(acc);
     if (on) {
+      const gated = acc.state !== 'none';
       $('#syncDevice').textContent = st.device ? st.device.code : '';
       $('#syncLast').textContent = st.lastSyncAt ? timeOf(st.lastSyncAt) : '還沒有';
       $('#syncPending').textContent = st.pending + ' 筆';
-      $('#syncStatus').textContent = describeSync(st, online());
+      $('#syncGate').hidden = !gated;
+      $('#syncGate').textContent = gated ? describeGate(acc, st.pending, true) : '';
+      $('#syncStatus').hidden = gated;
+      $('#syncStatus').textContent = gated ? '' : describeSync(st, online());
+      // 卡住的時候「立即同步」「連結新裝置」都做不了：收起來，換成「重新檢查」。
+      $('#btnSyncNow').hidden = gated;
+      $('#btnSyncShare').hidden = gated;
+      $('#btnSyncCheck').hidden = !(acc.state === 'waiting' || acc.state === 'revoked');
     }
-    if (busy) showProgress(progressText(st) || '連結中…', false);
+    if (busy && step === 'ready') showProgress(progressText(st) || '連結中…', false);
+    followGate(acc);
+  }
+
+  // 說明目前的狀況（點頁首標示時）。
+  function explain() {
+    const st = sync.status();
+    const acc = sync.access();
+    if (acc.state !== 'none') return describeGate(acc, st.pending, sync.linked());
+    return describeSync(st, online());
   }
 
   $('#syncChip').addEventListener('click', function () {
     const st = sync.status();
-    toast(describeSync(st, online()), chipOf(st, online()).kind === 'ok' ? undefined : 'warn');
+    toast(explain(), chipOf(st, online(), sync.access()).kind === 'ok' ? undefined : 'warn');
   });
 
   $('#btnSyncNow').addEventListener('click', async function () {
@@ -187,7 +279,8 @@ export function initSync(ctx) {
       return;
     }
     btn.disabled = false;
-    if (st.state === 'idle') toast('同步完成');
+    if (sync.access().state !== 'none') toast(explain(), 'warn');
+    else if (st.state === 'idle') toast('同步完成');
     else toast(describeSync(st, online()), 'warn');
   });
 
@@ -207,12 +300,63 @@ export function initSync(ctx) {
       toast('解除連結失敗：' + e.message, 'error');
       return;
     }
+    lastGate = 'none';
     render();
     ctx.emit('linked');
     toast('已解除連結');
   });
 
-  // ---------- 連結 ----------
+  // ---------- 等待核准、被取消：重新檢查 ----------
+
+  // 問雲端一次，並用一句話說結果。
+  async function recheck(btn) {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    let acc;
+    try {
+      acc = await sync.checkNow();
+    } catch (e) {
+      btn.disabled = false;
+      toast('檢查時出錯：' + (e && e.message ? e.message : e), 'error');
+      return;
+    }
+    btn.disabled = false;
+    render();
+    if (acc.state === 'waiting') toast(online() ? '還沒核准。' : '這台裝置現在沒有網路，連上後會自動檢查。', 'warn');
+    else if (acc.state === 'revoked') toast(online() ? '這台的連結還是取消的狀態。' : '這台裝置現在沒有網路，連上後會自動檢查。', 'warn');
+  }
+
+  $('#btnSyncCheck').addEventListener('click', function () { recheck($('#btnSyncCheck')); });
+  $('#btnSyncRecheck').addEventListener('click', function () { recheck($('#btnSyncRecheck')); });
+
+  $('#btnSyncFinish').addEventListener('click', function () {
+    if (!topDialog()) openCurrent();
+  });
+
+  $('#btnSyncReapply').addEventListener('click', async function () {
+    const btn = $('#btnSyncReapply');
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try {
+      await sync.reapply();
+    } catch (e) {
+      btn.disabled = false;
+      toast(askFailed(e), 'error');
+      return;
+    }
+    btn.disabled = false;
+    render();
+    if (sync.access().state === 'waiting' && !topDialog()) openCurrent();
+  });
+
+  $('#btnSyncCancel').addEventListener('click', function () {
+    sync.cancelRequest();
+    lastGate = 'none';
+    render();
+    toast('已取消申請');
+  });
+
+  // ---------- 申請連結 ----------
 
   function setCodeError(message) {
     const box = $('#syncCodeError');
@@ -230,48 +374,68 @@ export function initSync(ctx) {
   }
 
   function renderMode() {
-    $('#syncModeBox').hidden = !needMode;
+    $('#syncModeBox').hidden = !(step === 'ready' && needMode);
     $all('#syncMode [data-mode]').forEach(function (b) {
       b.setAttribute('aria-pressed', b.getAttribute('data-mode') === mode ? 'true' : 'false');
       b.disabled = busy;
     });
     $('#syncModeHint').textContent = mode ? MODE_HINT[mode] : '選一個才能繼續。';
-    $('#btnSyncLinkGo').disabled = busy || !ready || (needMode && !mode);
+    $('#btnSyncLinkGo').disabled = busy || (step === 'ready' && (!ready || (needMode && !mode)));
     $('#btnSyncLinkCancel').disabled = busy;
+    $('#btnSyncLinkHide').disabled = busy;
+    $('#syncName').disabled = busy;
   }
 
-  // 問不到雲端時的說明。
+  // 視窗現在是哪一步：換標題、該顯示的區塊與按鍵上的字。
+  function showStep(next) {
+    step = next;
+    $('#syncLinkTitle').textContent = step === 'wait' ? '等待擁有人核准' : '連結這台裝置';
+    $('#syncLinkInfo').hidden = step === 'wait';
+    $('#syncNameBox').hidden = step !== 'ask';
+    $('#syncWaitBox').hidden = step !== 'wait';
+    $('#btnSyncLinkHide').hidden = step !== 'wait';
+    $('#btnSyncLinkCancel').textContent = step === 'wait' ? '取消申請' : '取消';
+    $('#btnSyncLinkGo').textContent = step === 'ask' ? '申請連結' : (step === 'wait' ? '重新檢查' : '連結');
+    renderMode();
+  }
+
+  // 申請或詢問不成功時的說明。
   function askFailed(e) {
-    if (e && e.code === 'key') return '連結碼不對，或鑰匙已經重設。請到試算表的選單「POS 共用 → 顯示連結碼」重新複製一次。';
-    if (e && e.code === 'network') return online() ? '連不上雲端。請確認網路正常，關掉這個視窗再試一次。' : '這台裝置現在沒有網路。連上網路後再試一次。';
-    return (e && e.message ? e.message : '雲端出錯了') + '。請關掉這個視窗，等一下再試。';
+    const code = e && e.code;
+    if (code === 'invite') return '連結碼不對，或已經換過。請到試算表的選單「POS 共用 → 顯示連結碼」重新複製一次。';
+    if (code === 'key') return '連結碼不對，或鑰匙已經重設。請到試算表的選單「POS 共用 → 顯示連結碼」重新複製一次。';
+    if (code === 'full') return '等待核准的申請太多。請擁有人先到試算表的「裝置-POS」分頁，把不需要的申請刪掉，再試一次。';
+    if (code === 'secret') return '這台的身分和雲端記的不一樣，沒辦法申請。請到「更多 → 清除全部資料」之後再試，或請擁有人把這台舊的那一列刪掉。';
+    if (code === 'network') return online() ? '連不上雲端。請確認網路正常，再試一次。' : '這台裝置現在沒有網路。連上網路後再試一次。';
+    return (e && e.message ? e.message : '雲端出錯了') + '。請等一下再試。';
   }
 
-  // 開啟連結確認視窗：先問雲端目前有沒有資料，再說明連結後會發生什麼事。
-  async function openLink(code) {
-    pendingCode = code;
+  function showWait(acc) {
+    $('#syncCheck').textContent = acc.check || '…';
+    $('#syncWaitInfo').textContent = acc.state === 'revoked'
+      ? '這台之前被擁有人取消了。請擁有人在試算表的「裝置-POS」分頁，把這個核對碼那一列的勾打回去。'
+      : WHERE;
+    showStep('wait');
+  }
+
+  // 已核准（或小程式是舊版，不用核准）：說明連結後會發生什麼事。兩邊都有資料時要選怎麼處理，否則直接開始。
+  async function enterReady(rows) {
     needMode = false;
     mode = '';
     ready = false;
-    busy = false;
-    $('#syncLinkInfo').textContent = '正在詢問雲端…';
-    showProgress('', false);
-    renderMode();
-    openDialog(dlgLink);
-    let info;
+    showStep('ready');
+    $('#syncLinkInfo').textContent = '正在準備…';
     let sales;
     try {
       sales = await store.countSales();
-      info = await sync.cloudInfo(code);
     } catch (e) {
-      if (pendingCode !== code) return;
-      $('#syncLinkInfo').textContent = askFailed(e);
+      $('#syncLinkInfo').textContent = '讀不到這台的資料：' + (e && e.message ? e.message : e) + '。請關掉這個視窗再試一次。';
       return;
     }
-    if (pendingCode !== code) return;   // 視窗已經關掉，或換了一個連結碼
+    if (step !== 'ready' || !dlgLink.open) return;   // 等的時候視窗被關掉了
     const products = ctx.state.products.length;
     const hasLocal = products > 0 || sales > 0;
-    const hasCloud = info.rows > 0;
+    const hasCloud = rows > 0;
     const mine = '商品 ' + products + ' 項、交易 ' + sales + ' 筆';
     localSummary = mine;
     let text;
@@ -288,16 +452,77 @@ export function initSync(ctx) {
     $('#syncLinkInfo').textContent = text;
     ready = true;
     renderMode();
+    if (!needMode) finish('merge');
   }
 
-  // 這段文字如果是連結碼（或含連結碼的網址），就開啟連結確認並回傳 true；不是就回傳 false。
+  // 開啟連結視窗：說明申請之後會發生什麼事，填這台的名稱，按「申請連結」。
+  async function openLink(code) {
+    pendingCode = code;
+    needMode = false;
+    mode = '';
+    ready = false;
+    busy = false;
+    $('#syncName').value = guessDeviceName(navigator.userAgent, navigator.maxTouchPoints);
+    $('#syncLinkInfo').textContent = '申請之後，要等擁有人在試算表把這台打勾，才會開始同步。';
+    showProgress('', false);
+    showStep('ask');
+    openDialog(dlgLink);
+    // 這台已經有資料的話，先講清楚核准之後它們會怎麼樣。
+    let sales = 0;
+    try {
+      sales = await store.countSales();
+    } catch (e) { /* 讀不到就用上面那句一般的說明 */ }
+    if (pendingCode !== code || step !== 'ask') return;
+    const products = ctx.state.products.length;
+    $('#syncLinkInfo').textContent = products > 0 || sales > 0
+      ? '申請之後，要等擁有人在試算表把這台打勾。核准後，這台的商品 ' + products + ' 項、交易 ' + sales + ' 筆會上傳到雲端；雲端已經有資料的話，會先問你要合併還是取代。'
+      : '申請之後，要等擁有人在試算表把這台打勾。核准後，雲端的資料會下載到這台，之後各台自動保持一致。';
+  }
+
+  // 已經申請過（等待中、已核准）：把視窗開在目前那一步。
+  function openCurrent() {
+    const acc = sync.access();
+    pendingCode = '';
+    busy = false;
+    showProgress('', false);
+    if (acc.state === 'granted') {
+      openDialog(dlgLink);
+      enterReady(acc.rows);
+    } else {
+      showWait(acc);
+      openDialog(dlgLink);
+    }
+  }
+
+  // 視窗開著等核准時，狀態一變就跟著走；視窗沒開時，用提示告訴使用者。
+  function followGate(acc) {
+    const before = lastGate;
+    lastGate = acc.state;
+    if (dlgLink.open && step === 'wait' && !busy) {
+      if (acc.state === 'granted') { enterReady(acc.rows); return; }
+      if (acc.state === 'waiting' || acc.state === 'revoked') { showWait(acc); return; }
+      // 申請被移除、身分對不上…：關掉視窗，「多台共用」那一塊有說明與按鍵。
+      closeDialog(dlgLink);
+      if (acc.state !== 'none') toast(describeGate(acc, 0, sync.linked()), 'warn');
+      return;
+    }
+    if (before === acc.state || dlgLink.open) return;
+    const on = sync.linked();
+    if (acc.state === 'granted') toast('擁有人已經核准這台。到「更多 → 多台共用」按「完成連結」。', 'warn');
+    else if (acc.state === 'none' && on && (before === 'waiting' || before === 'revoked')) toast('擁有人已經核准，恢復同步。');
+    else if (acc.state === 'waiting' && on) toast(describeGate(acc, sync.status().pending, true), 'warn');
+    else if (acc.state === 'revoked' || acc.state === 'removed' || acc.state === 'invite' || acc.state === 'mismatch') toast(describeGate(acc, sync.status().pending, on), 'warn');
+    else if (acc.state === 'lapsed') toast(describeGate(acc, 0, false), 'warn');
+  }
+
+  // 這段文字如果是連結碼（或含連結碼的網址），就開啟連結視窗並回傳 true；不是就回傳 false。
   function tryLink(text) {
     const link = parseLinkCode(text);
     if (!link) return false;
     const code = formatLinkCode(link);
     if (dlgLink.open) return true;   // 已經在問了
     if (sync.linked()) {
-      toast(sync.linkCode() === code
+      toast(sync.linkedDep() === link.dep
         ? '這台已經連結了。'
         : '這台已經連結到另一份資料。要換的話，先到「更多 → 多台共用」解除連結。', 'warn');
       return true;
@@ -306,6 +531,13 @@ export function initSync(ctx) {
       toast('請先關閉視窗，再連結。', 'warn');
       return true;
     }
+    const acc = sync.access();
+    if (acc.state === 'waiting' || acc.state === 'revoked' || acc.state === 'granted') {
+      toast('這台已經送出申請了。要換一組連結碼，先到「更多 → 多台共用」按「取消申請」。', 'warn');
+      openCurrent();
+      return true;
+    }
+    if (acc.state !== 'none') sync.cancelRequest();   // 之前沒成功的申請：直接用新的連結碼重來
     openLink(code);
     return true;
   }
@@ -318,7 +550,7 @@ export function initSync(ctx) {
     tryLink(text);
   }
 
-  // 貼了連結碼但沒有連結就離開「更多」：把欄位清掉，鑰匙不留在畫面上。
+  // 貼了連結碼但沒有連結就離開「更多」：把欄位清掉，連結碼不留在畫面上。
   ctx.on('tab', function () {
     if (ctx.state.tab !== 'more' && codeInput.value !== '') {
       codeInput.value = '';
@@ -340,10 +572,23 @@ export function initSync(ctx) {
   });
 
   $('#btnSyncLinkCancel').addEventListener('click', function () {
+    if (busy) return;
+    if (step === 'wait') {
+      sync.cancelRequest();
+      lastGate = 'none';
+      closeDialog(dlgLink);
+      render();
+      toast('已取消申請');
+      return;
+    }
+    closeDialog(dlgLink);
+  });
+
+  $('#btnSyncLinkHide').addEventListener('click', function () {
     if (!busy) closeDialog(dlgLink);
   });
 
-  // 連結進行中不讓返回鍵或 Esc 把視窗關掉。
+  // 申請或連結進行中不讓返回鍵或 Esc 把視窗關掉。
   dlgLink.addEventListener('cancel', function (e) {
     if (busy) e.preventDefault();
   });
@@ -351,12 +596,38 @@ export function initSync(ctx) {
   dlgLink.addEventListener('close', function () {
     pendingCode = '';
     ready = false;
+    step = '';
+    render();
   });
 
-  $('#btnSyncLinkGo').addEventListener('click', async function () {
-    if (busy || !ready || !pendingCode || (needMode && !mode)) return;
+  // 送出申請。
+  async function ask() {
     const code = pendingCode;
-    const useMode = needMode ? mode : 'merge';
+    busy = true;
+    renderMode();
+    showProgress('申請中…', false);
+    let got;
+    try {
+      got = await sync.request(code, { name: $('#syncName').value });
+    } catch (e) {
+      busy = false;
+      renderMode();
+      showProgress(askFailed(e), true);
+      return;
+    }
+    busy = false;
+    showProgress('', false);
+    // 申請送出去了：欄位裡的連結碼不用再留在畫面上。
+    codeInput.value = '';
+    setCodeError('');
+    if (!dlgLink.open) return;
+    if (got.state === 'approved' || got.state === 'legacy') enterReady(got.rows);
+    else showWait(sync.access());
+  }
+
+  // 完成連結。useMode：'merge' 或 'replace'。
+  async function finish(useMode) {
+    const code = pendingCode;
     if (useMode === 'replace') {
       // 會刪掉這台的資料，再確認一次。
       const yes = await confirmBox({
@@ -365,7 +636,7 @@ export function initSync(ctx) {
         okText: '取代並連結',
         danger: true
       });
-      if (!yes || pendingCode !== code || busy) return;
+      if (!yes || step !== 'ready' || busy) return;
     }
     busy = true;
     renderMode();
@@ -376,7 +647,7 @@ export function initSync(ctx) {
         await ctx.downloadBackup();
       }
       showProgress('連結中…', false);
-      st = await sync.link(code, { mode: useMode });
+      st = await sync.link(code || undefined, { mode: useMode });
     } catch (e) {
       busy = false;
       renderMode();
@@ -384,6 +655,7 @@ export function initSync(ctx) {
       return;
     }
     busy = false;
+    lastGate = 'none';
     closeDialog(dlgLink);
     codeInput.value = '';
     setCodeError('');
@@ -395,13 +667,59 @@ export function initSync(ctx) {
     const name = st.device ? st.device.code : '';
     if (st.state === 'idle') toast('已連結，這台是 ' + name);
     else toast('已連結（這台是 ' + name + '），但資料還沒同步完：' + describeSync(st, online()), 'warn');
+  }
+
+  $('#btnSyncLinkGo').addEventListener('click', async function () {
+    if (busy) return;
+    if (step === 'ask') {
+      if (pendingCode) ask();
+      return;
+    }
+    if (step === 'wait') {
+      busy = true;
+      renderMode();
+      showProgress('檢查中…', false);
+      try {
+        await sync.checkNow();
+      } catch (e) { /* 結果看下面的狀態 */ }
+      busy = false;
+      renderMode();
+      const acc = sync.access();
+      showProgress(acc.state === 'waiting' ? (online() ? '還沒核准。' : '這台裝置現在沒有網路，連上後會自動檢查。') : '', false);
+      render();
+      return;
+    }
+    if (step === 'ready' && ready && !(needMode && !mode)) finish(needMode ? mode : 'merge');
   });
 
   // ---------- 連結新裝置 ----------
 
-  $('#btnSyncShare').addEventListener('click', function () {
-    const code = sync.linkCode();
-    if (!code) return;
+  function showShareInfo(message, failed) {
+    const box = $('#syncShareInfo');
+    box.textContent = message || '';
+    box.hidden = !message;
+    box.className = 'note sync-progress' + (failed ? ' failed' : '');
+  }
+
+  $('#btnSyncShare').addEventListener('click', async function () {
+    if (!sync.linked()) return;
+    shareCode = '';
+    $('#syncShareBody').hidden = true;
+    $('#btnSyncCopy').disabled = true;
+    showShareInfo('正在向雲端要連結碼…', false);
+    openDialog(dlgShare);
+    let code;
+    try {
+      code = await sync.shareCode();
+    } catch (e) {
+      const why = e && e.code === 'network'
+        ? (online() ? '連不上雲端，所以拿不到連結碼。請確認網路正常，關掉這個視窗再試一次。' : '這台裝置現在沒有網路。連上網路後才能顯示連結碼。')
+        : '拿不到連結碼：' + (e && e.message ? e.message : e) + '。請關掉這個視窗，等一下再試。';
+      if (dlgShare.open) showShareInfo(why, true);
+      return;
+    }
+    if (!dlgShare.open || !code) return;
+    shareCode = code;
     $('#syncShareCode').textContent = code;
     try {
       drawQr($('#syncQr'), location.origin + location.pathname + '#link=' + code);
@@ -410,11 +728,13 @@ export function initSync(ctx) {
       // 畫不出來（極舊的瀏覽器）：還有下面的連結碼可以用。
       $('#syncQr').hidden = true;
     }
-    openDialog(dlgShare);
+    showShareInfo('', false);
+    $('#syncShareBody').hidden = false;
+    $('#btnSyncCopy').disabled = false;
   });
 
   $('#btnSyncCopy').addEventListener('click', async function () {
-    const code = sync.linkCode();
+    const code = shareCode;
     if (!code) return;
     let ok = false;
     try {
@@ -432,6 +752,7 @@ export function initSync(ctx) {
 
   // 視窗關掉就把畫面上的連結碼與 QR 碼清掉。
   function clearShare() {
+    shareCode = '';
     $('#syncShareCode').textContent = '';
     wipeCanvas($('#syncQr'));
   }

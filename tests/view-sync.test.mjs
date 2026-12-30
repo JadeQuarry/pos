@@ -70,3 +70,69 @@ test('說明文字：時間不準、有資料太長沒上傳，會加在後面',
   assert.match(text, /時間和雲端差了 5 分鐘以上/);
   assert.match(text, /有 1 筆資料內容太長，沒有上傳。$/);
 });
+
+// ---------- 連結要擁有人核准（1.4.0）----------
+
+import { gateChip, describeGate } from '../js/view-sync.js';
+
+const IDLE = { state: 'idle', pending: 0, lastSyncAt: null, error: '', errorCode: '', clockOff: false, device: { no: 1, code: 'A' }, skipped: [], progress: null };
+const acc = (state, check) => ({ state: state, check: check || '', name: '', rows: 0 });
+
+test('頁首標示：卡在核准的某一關時，先講這件事（都用需要處理的樣子）；沒卡住照原本的', () => {
+  assert.deepEqual(chipOf(IDLE, true, acc('waiting', '4821')), { text: '等待核准', kind: 'bad' });
+  assert.deepEqual(chipOf(IDLE, true, acc('granted')), { text: '已核准', kind: 'bad' });
+  assert.deepEqual(chipOf(IDLE, true, acc('revoked')), { text: '已取消連結', kind: 'bad' });
+  assert.deepEqual(chipOf(IDLE, true, acc('removed')), { text: '連結已移除', kind: 'bad' });
+  assert.deepEqual(chipOf(IDLE, true, acc('lapsed')), { text: '申請已移除', kind: 'bad' });
+  assert.deepEqual(chipOf(IDLE, true, acc('mismatch')), { text: '要重新連結', kind: 'bad' });
+  assert.deepEqual(chipOf(IDLE, true, acc('invite')), { text: '要重新連結', kind: 'bad' });
+  // 就算離線、還有待上傳的，卡住的事也排在前面。
+  assert.deepEqual(chipOf(Object.assign({}, IDLE, { state: 'offline', pending: 3 }), false, acc('revoked')), { text: '已取消連結', kind: 'bad' });
+  assert.deepEqual(chipOf(IDLE, true, acc('none')), { text: '已同步', kind: 'ok' });
+  assert.deepEqual(chipOf(IDLE, true), { text: '已同步', kind: 'ok' });
+  assert.equal(gateChip(acc('none')), null);
+  assert.equal(gateChip(undefined), null);
+});
+
+test('說明：等待核准——寫出核對碼、要去哪裡打勾、照常結帳、有幾筆等著補傳', () => {
+  const linked = describeGate(acc('waiting', '4821'), 2, true);
+  assert.match(linked, /核對碼 4821/);
+  assert.match(linked, /「裝置-POS」分頁/);
+  assert.match(linked, /打勾/);
+  assert.match(linked, /照常結帳沒問題/);
+  assert.match(linked, /有 2 筆還沒上傳，核准後會自動補傳/);
+  assert.match(describeGate(acc('waiting', '4821'), 0, true), /核准後會自動恢復同步/);
+  // 核對碼還沒拿到（申請還在路上）：不寫空的括號。
+  assert.equal(describeGate(acc('waiting', ''), 0, true).indexOf('（核對碼'), -1);
+  const fresh = describeGate(acc('waiting', '4821'), 0, false);
+  assert.match(fresh, /讀不到雲端的資料/);
+  assert.match(fresh, /「裝置-POS」分頁/);
+});
+
+test('說明：被取消、被移除、申請被移除、身分對不上、連結碼換過——各自說清楚資料還在、接下來要做什麼', () => {
+  const revoked = describeGate(acc('revoked'), 3, true);
+  assert.match(revoked, /已經取消這台的連結/);
+  assert.match(revoked, /商品與交易都還在/);
+  assert.match(revoked, /有 3 筆還沒上傳/);
+  assert.match(revoked, /把這一台的勾打回去/);
+  assert.equal(describeGate(acc('revoked'), 0, true).indexOf('筆還沒上傳'), -1);
+  assert.match(describeGate(acc('revoked', '4821'), 0, false), /之前被擁有人取消了/);
+  const removed = describeGate(acc('removed'), 1, true);
+  assert.match(removed, /從裝置清單移除/);
+  assert.match(removed, /有 1 筆沒有上傳/);
+  assert.match(removed, /解除連結/);
+  assert.match(describeGate(acc('lapsed'), 0, false), /再申請一次/);
+  assert.match(describeGate(acc('mismatch'), 0, true), /身分和雲端記的不一樣[\s\S]*解除連結/);
+  assert.match(describeGate(acc('invite'), 0, true), /連結碼已經換過[\s\S]*新的連結碼/);
+  assert.match(describeGate(acc('granted'), 0, false), /完成連結/);
+  assert.equal(describeGate(acc('none'), 0, true), '');
+  assert.equal(describeGate(undefined, 0, true), '');
+  // 這些說明裡不能出現「鑰匙」這個舊說法，也不用「惟」。
+  ['waiting', 'granted', 'revoked', 'removed', 'lapsed', 'mismatch', 'invite'].forEach((s) => {
+    [true, false].forEach((on) => {
+      const text = describeGate(acc(s, '4821'), 2, on);
+      assert.equal(text.indexOf('鑰匙'), -1, s);
+      assert.equal(text.indexOf('惟'), -1, s);
+    });
+  });
+});

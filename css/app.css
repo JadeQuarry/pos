@@ -1050,6 +1050,33 @@ html:not([data-ready]) #app { visibility: hidden; }
 .sync-facts b.num { font-size: 25px; line-height: 1.1; font-weight: 600; }
 #syncStatus { margin-top: 10px; }
 
+/* 申請連結：這台的名稱 */
+.sync-name { margin: 14px 0 4px; }
+/* 等待核准：核對碼用價格貼紙的樣子，大到隔一張桌子也看得清楚。 */
+.check-box { margin: 8px 0 14px; text-align: center; }
+.check-box b {
+  display: inline-block;
+  padding: 6px 22px 8px;
+  border-radius: 4px;
+  background: var(--sticker);
+  color: var(--ink);
+  font-size: 58px;
+  line-height: 1.1;
+  font-weight: 700;
+  letter-spacing: .14em;
+  text-indent: .14em;
+}
+.sync-waiting .note { margin: 12px 0 4px; }
+.sync-waiting .hint { margin-top: 10px; }
+.sync-waiting > .hint:first-child { margin-top: 0; }
+/* 三顆鍵在窄螢幕排不下時換行，每一顆仍然按得到。 */
+.sync-link-actions { flex-wrap: wrap; }
+.sync-link-actions .btn { min-width: 0; margin-top: 6px; }
+.sync-wait-facts { margin-top: 10px; }
+.sync-wait-facts b:not(.num) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#syncWaitText { margin-top: 10px; }
+.sync-gate { margin: 12px 0 4px; }
+
 .sync-mode { margin-top: 12px; }
 .sync-mode .segments { margin: 0 0 6px; }
 .sync-progress { margin: 12px 0 4px; }
