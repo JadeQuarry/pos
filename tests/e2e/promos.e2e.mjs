@@ -720,6 +720,70 @@ test('更窄的手機（320 寬）：動作列的四顆鍵排得下', async () =
   }
 });
 
+// 「選商品」是手機與平板直放時最常按的鍵：用黃色外框標出來。整塊黃色留給開著的「優惠」鍵，兩者才分得出來。
+const YELLOW = 'rgb(255, 210, 63)';
+const actionLook = (page) => page.evaluate(() => {
+  const look = (selector) => {
+    const el = document.querySelector(selector);
+    const s = getComputedStyle(el);
+    const box = el.getBoundingClientRect();
+    return {
+      frame: Array.from(new Set([s.borderTopColor, s.borderRightColor, s.borderBottomColor, s.borderLeftColor])).join(' / '),
+      frameWidth: Array.from(new Set([s.borderTopWidth, s.borderRightWidth, s.borderBottomWidth, s.borderLeftWidth])).join(' / '),
+      frameStyle: s.borderTopStyle,
+      bg: s.backgroundColor,
+      color: s.color,
+      bold: Number(s.fontWeight) >= 700,
+      char: Math.round(parseFloat(s.fontSize)),
+      left: Math.round(box.left), top: Math.round(box.top), width: Math.round(box.width), height: Math.round(box.height)
+    };
+  };
+  return { pick: look('#btnPick'), custom: look('#btnCustom'), promo: look('#btnPromo'), clear: look('#btnClear'), row: Math.round(document.querySelector('.cart-actions').getBoundingClientRect().left) };
+});
+
+test('收銀頁的「選商品」鍵有黃色外框、字加粗、中間不塗滿；旁邊的鍵照舊', async () => {
+  const page = await openCheckout(SHELF, [B2G1], null);
+  const look = await actionLook(page);
+  assert.equal(look.pick.frame, YELLOW, '「選商品」四邊的外框都要是價格貼紙的黃色');
+  assert.equal(look.pick.frameWidth, '2px');
+  assert.equal(look.pick.frameStyle, 'solid');
+  assert.equal(look.pick.bg, 'rgba(0, 0, 0, 0)', '「選商品」中間不塗滿');
+  assert.equal(look.pick.color, 'rgb(255, 255, 255)');
+  assert.equal(look.pick.bold, true);
+  assert.equal(look.custom.frame, 'rgb(53, 100, 90)', '「自訂品項」維持原本的框線');
+  assert.equal(look.custom.frameWidth, '1px');
+  assert.equal(look.custom.bold, false);
+  assert.equal(look.promo.frame, 'rgb(53, 100, 90)', '沒開優惠時「優惠」鍵維持原本的框線');
+  assert.equal(look.promo.bg, 'rgba(0, 0, 0, 0)');
+});
+
+test('優惠開著時，「優惠」鍵照舊整塊黃色，「選商品」只有外框：兩顆分得出來', async () => {
+  const page = await openCheckout(SHELF, [B2G1], 'p1');
+  await scanAll(page, [TOTE.barcode, TOTE.barcode, CUP.barcode]);
+  await waitVisible(page, '#cartPromo');
+  const look = await actionLook(page);
+  assert.equal(look.promo.bg, YELLOW, '開著的「優惠」鍵要整塊黃色');
+  assert.equal(look.promo.bold, true);
+  assert.equal(look.pick.bg, 'rgba(0, 0, 0, 0)', '「選商品」不能也整塊黃色');
+  assert.equal(look.pick.frame, YELLOW);
+  assert.equal(await page.locator('#cartPromoName').textContent(), '買二送一', '清單底下的優惠貼紙行還在');
+});
+
+test('「選商品」加了外框之後位置和大小不變：同一排最左邊、和旁邊的鍵一樣高、沒有變寬', async () => {
+  for (const vp of [PHONE, { width: 360, height: 640 }, { width: 320, height: 640 }, { width: 768, height: 1024 }]) {
+    const page = await openCheckout(SHELF, [B2G1], 'p1', vp);
+    const look = await actionLook(page);
+    const where = vp.width + ' 寬：' + JSON.stringify(look);
+    assert.equal(look.pick.left, look.row, '「選商品」要在這一排的最左邊。' + where);
+    assert.deepEqual([look.custom.top, look.promo.top, look.clear.top], [look.pick.top, look.pick.top, look.pick.top], '四顆鍵要在同一排。' + where);
+    assert.deepEqual([look.pick.height, look.custom.height, look.promo.height], [44, 44, 44], where);
+    // 兩顆鍵的字一樣大、內距加框線也一樣寬，所以少一個字就剛好窄一個字寬（外框多的 1px 從內距扣回來）。
+    assert.equal(look.pick.char, look.custom.char, where);
+    assert.equal(look.custom.width - look.pick.width, look.pick.char, '「選商品」比「自訂品項」少一個字，就該剛好窄一個字寬。' + where);
+    assert.ok(look.clear.left + look.clear.width <= vp.width, '「清空」超出畫面。' + where);
+  }
+});
+
 // ---------- 紀錄：顯示折扣 ----------
 
 async function openSales(page) {

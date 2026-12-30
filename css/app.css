@@ -414,8 +414,12 @@ html:not([data-ready]) #app { visibility: hidden; }
 
 .cart-actions { flex: none; display: flex; align-items: center; margin-top: 10px; }
 .cart-actions .btn + .btn { margin-left: 8px; }
+/* 「選商品」：手機與平板直放時最常按的鍵，用黃色外框標出來。
+   整塊黃色留給開著的「優惠」鍵，兩顆才分得出來。外框多的 1px 從內距扣回來，鍵的大小不變。 */
+.cart-actions .btn.lead { padding: 0 15px; border: 2px solid var(--sticker); font-weight: 700; }
 @media (max-width: 380px) {
   .cart-actions .btn { padding: 0 10px; }
+  .cart-actions .btn.lead { padding: 0 9px; }
   .cart-actions .btn + .btn { margin-left: 6px; }
 }
 
