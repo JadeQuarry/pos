@@ -14,7 +14,14 @@ import {
 const STORE_NAMES = ['products', 'sales', 'meta'];
 
 // 各台共用的設定；其餘設定（音效、自動對焦、定位）各台自己管。
-const SHARED_SETTINGS = ['activePromo', 'shopName'];
+const SHARED_SETTINGS = ['activePromo', 'shopName', 'productOrder'];
+
+// 「選商品」的排列順序（productOrder）：商品編號的清單。別台傳來的要長這樣才收。
+function isOrder(value) {
+  return Array.isArray(value) && value.length <= 5000 && value.every(function (id) {
+    return typeof id === 'string' && id.length >= 1 && id.length <= 100;
+  });
+}
 
 function request(req) {
   return new Promise(function (resolve, reject) {
@@ -731,6 +738,7 @@ function makeStore(db) {
           const value = doc.v ? doc.v.value : undefined;
           if (doc.i === 'activePromo' && !(value === null || typeof value === 'string')) return;
           if (doc.i === 'shopName' && (typeof value !== 'string' || value.length > 100)) return;
+          if (doc.i === 'productOrder' && !isOrder(value)) return;
           const localAt = (await metaValue(tx, 'at:' + doc.i)) || 0;
           if (doc.a <= localAt) return;
           meta.put({ key: doc.i, value: value });

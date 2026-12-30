@@ -45,6 +45,11 @@ export function httpPost(dep, body) {
   return Promise.race([work, timeout]);
 }
 
+// 這一版認得的共用資料種類。之後的版本多認得一種（例如新的共用設定）時加 1：
+// 已連結的裝置更新後第一次開啟，會把雲端的資料從頭再收一次，補上舊版當時看不懂而略過的那些。
+// 記在資料庫的 sync:schema（和下載進度放在一起；沒有這一項的是 1）。2：多了商品排列順序（productOrder）。
+const PULL_SCHEMA = 2;
+
 // deps：{ store, config: { get, set, clear }, post(dep, body), now(), setTimer(fn, ms), clearTimer(id), isOnline() }
 // config 存的是 { dep, key, deviceId, no, code, fresh }；解除連結後只留 { deviceId }。
 export function createSync(deps) {
@@ -197,6 +202,8 @@ export function createSync(deps) {
       if (!res.more) break;
     }
     await store.prepareForSync(now(), known);
+    // 剛才是用這一版從頭收的，之後更新到同一版不必再重收。
+    await store.setMeta('sync:schema', PULL_SCHEMA);
     cfg.fresh = false;
     config.set(cfg);
   }
@@ -310,6 +317,11 @@ export function createSync(deps) {
       const saved = config.get();
       if (!saved || !saved.dep || !saved.key || !saved.deviceId) return;
       cfg = saved;
+      // 上次收資料的時候還是舊版：從頭再收一次。資料是「比較新的才採用」，重收不會弄亂。
+      if (!((await store.getMeta('sync:schema', 1)) >= PULL_SCHEMA)) {
+        await store.setCursor(0);
+        await store.setMeta('sync:schema', PULL_SCHEMA);
+      }
       store.setSync({ no: cfg.no, code: cfg.code });
       const saveSkipped = await store.getMeta('sync:skipped', []);
       skipped = Array.isArray(saveSkipped) ? saveSkipped : [];

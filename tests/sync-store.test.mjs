@@ -565,3 +565,51 @@ test('下載進度：applyRemote 可以順便記下處理到第幾號；沒記�
   await store.setCursor(12);
   assert.equal(await store.getCursor(), 12);
 });
+
+// ---------- 商品排列順序（各台共用的設定） ----------
+
+test('商品排列順序：連結後存檔會待上傳，上傳的是整份編號清單；沒連結不留同步紀錄', async () => {
+  const store = await linked();
+  await store.setMeta('productOrder', ['b', 'a'], T + 5);
+  const entries = await dirty(store);
+  assert.deepEqual(entries, [{ kind: 'setting', id: 'productOrder', at: T + 5 }]);
+  assert.deepEqual((await store.buildDocs(entries)).docs, [settingDoc('productOrder', ['b', 'a'], T + 5)]);
+
+  const solo = await fresh();
+  await solo.setMeta('productOrder', ['x']);
+  assert.equal(await solo.countDirty(), 0);
+  assert.deepEqual(await solo.getMeta('productOrder', []), ['x']);
+});
+
+test('applyRemote：商品排列順序以比較晚排的為準；格式不對的整份不收', async () => {
+  const store = await linked(DEV_B);
+  assert.deepEqual(await store.applyRemote([settingDoc('productOrder', ['b', 'a'], 50)]), { products: false, sales: false, promos: false, settings: true });
+  assert.deepEqual(await store.getMeta('productOrder'), ['b', 'a']);
+  assert.deepEqual(await store.applyRemote([settingDoc('productOrder', ['a', 'b'], 40)]), NONE);
+  assert.deepEqual(await store.getMeta('productOrder'), ['b', 'a']);
+  // 清空（照品名排）也是一種順序
+  await store.applyRemote([settingDoc('productOrder', [], 60)]);
+  assert.deepEqual(await store.getMeta('productOrder'), []);
+  // 壞掉的內容：整份不收
+  const many = [];
+  for (let n = 0; n < 5001; n++) many.push('p' + n);
+  for (const bad of ['a,b', null, { 0: 'a', length: 1 }, ['a', 7], ['a', ''], ['x'.repeat(101)], many]) {
+    assert.deepEqual(await store.applyRemote([settingDoc('productOrder', bad, 999)]), NONE, JSON.stringify(bad).slice(0, 40));
+  }
+  assert.deepEqual(await store.getMeta('productOrder'), []);
+  // 剛好在上限內的收
+  await store.applyRemote([settingDoc('productOrder', many.slice(0, 5000).concat(), 1000), settingDoc('shopName', '小店', 1000)]);
+  assert.equal((await store.getMeta('productOrder')).length, 5000);
+  await store.applyRemote([settingDoc('productOrder', ['y'.repeat(100)], 1001)]);
+  assert.deepEqual(await store.getMeta('productOrder'), ['y'.repeat(100)]);
+});
+
+test('商品排列順序跟著備份走；連結時選「取代」會清掉', async () => {
+  const store = await linked();
+  await store.setMeta('productOrder', ['b', 'a'], T);
+  const backup = await store.exportAll();
+  assert.deepEqual(backup.meta.filter((m) => m.key === 'productOrder'), [{ key: 'productOrder', value: ['b', 'a'] }]);
+  await store.clearShared();
+  assert.equal(await store.getMeta('productOrder', null), null);
+});
+

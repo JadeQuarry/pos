@@ -573,3 +573,64 @@ test('連結到一半斷線：這台算是已連結，之後自動接著做完�
   assert.equal((await a.store.getAllProducts()).some((p) => p.id === 'z'), true);
   assert.equal(w.cloud.rows.length, 302);
 });
+
+// ---------- 商品排列順序、更新後補收 ----------
+
+test('商品排列順序：連結前就排好的會帶上雲端；之後任何一台重排，別台同步後一樣', async () => {
+  const w = world();
+  const a = await device(w);
+  await a.store.putProducts([TOTE, POUCH]);
+  await a.store.setMeta('productOrder', ['b', 'a']);
+  await a.sync.link(CODE, { mode: 'merge' });
+  const b = await device(w);
+  await b.sync.link(CODE, { mode: 'merge' });
+  assert.deepEqual(await b.store.getMeta('productOrder'), ['b', 'a']);
+  w.clock.now += 1000;
+  await b.store.setMeta('productOrder', ['a', 'b'], w.clock.now);
+  await b.sync.syncNow();
+  await a.sync.syncNow();
+  assert.deepEqual(await a.store.getMeta('productOrder'), ['a', 'b']);
+});
+
+// 直接從資料庫刪掉一項（模擬舊版留下來的資料庫：裡面沒有這一項）。
+function dropMeta(d, key) {
+  return new Promise((resolve, reject) => {
+    const open = d.idb.open('pos-test');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('meta', 'readwrite');
+      tx.objectStore('meta').delete(key);
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+  });
+}
+
+test('更新到認得新資料的版本：已連結的裝置把雲端的資料從頭再收一次，補上舊版當時看不懂而略過的；之後不再重收', async () => {
+  const w = world();
+  const { a, b } = await linkedPair(w);
+  assert.equal(await a.store.getMeta('sync:schema'), 2, '新連結的裝置直接記下這一版的記號');
+  w.clock.now += 1000;
+  await a.store.setMeta('productOrder', ['b', 'a'], w.clock.now);
+  await a.sync.syncNow();
+  // 模擬 B 當時還是舊版：那一列已經收過（進度在最後面）但看不懂、沒有套用；設定裡也沒有新版的記號。
+  await b.store.setCursor(w.cloud.rows.length);
+  await dropMeta(b, 'sync:schema');
+  assert.equal(await b.store.getMeta('productOrder', null), null);
+
+  const updated = await device(w, b);
+  await updated.sync.start();
+  await updated.fire();
+  assert.deepEqual(await updated.store.getMeta('productOrder'), ['b', 'a']);
+  assert.equal(await updated.store.getMeta('sync:schema'), 2);
+  assert.equal(await updated.store.getCursor(), w.cloud.rows.length);
+  assert.deepEqual(await snapshot(updated), await snapshot(a), '重收一次不會把資料弄亂');
+
+  // 已經有記號的：再開啟不會把進度歸零
+  await updated.store.setCursor(3);
+  const again = await device(w, updated);
+  await again.sync.start();
+  assert.equal(await again.store.getCursor(), 3);
+});
+
