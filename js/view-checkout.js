@@ -2,8 +2,9 @@
 
 import {
   emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, setLineLoc,
-  searchProducts, categoriesOf, CART_STORAGE_KEY
+  searchProducts, orderProducts, mergeOrder, categoriesOf, CART_STORAGE_KEY
 } from './core.js';
+import { initArrange, canArrange } from './arrange.js';
 import { lineTag } from './promo.js';
 import { $, $all, h, clear, money, toast, beep, openDialog, closeDialog, confirmBox, numberPad, createPad, isSubmitEnter } from './ui.js';
 
@@ -278,6 +279,8 @@ export function initCheckout(ctx) {
 
   function renderPicker() {
     const products = ctx.state.products;
+    arrange.cancel();   // 商品牌要重畫了，拖到一半的那一次放棄
+    $('#btnArrange').hidden = !(canArrange() && products.length >= 2);
     const cats = categoriesOf(products);
     if (pickerCat && cats.indexOf(pickerCat) < 0) pickerCat = '';
 
@@ -296,7 +299,8 @@ export function initCheckout(ctx) {
     const empty = $('#pickerEmpty');
     clearPress();   // 商品牌要重畫了，還按著的那一下不算
     clear(list);
-    const found = searchProducts(products, pickerSearch.value, pickerCat);
+    // 調整位置時列出全部商品；平常照搜尋與分類篩選。兩種都照自己排的順序。
+    const found = orderProducts(arrange.active() ? products : searchProducts(products, pickerSearch.value, pickerCat), ctx.state.productOrder);
     found.slice(0, MAX_TILES).forEach(function (p) {
       const stock = tracksStock(p)
         ? h('span', { class: 'tile-stock' + (p.stock <= 0 ? ' out' : ''), text: p.stock > 0 ? '剩 ' + p.stock : '缺貨' })
@@ -379,6 +383,7 @@ export function initCheckout(ctx) {
   }
 
   pickerList.addEventListener('pointerdown', function (e) {
+    if (arrange.active()) return;        // 調整位置時，按住是用來拖的
     if (e.isPrimary === false) return;   // 第二根手指不算，照第一根的
     endPress();
     skipClickUntil = 0;
@@ -416,9 +421,48 @@ export function initCheckout(ctx) {
   });
   pickerList.addEventListener('click', function (e) {
     const tile = e.target.closest('.tile');
-    if (!tile || Date.now() < skipClickUntil) return;
+    if (!tile || arrange.active() || Date.now() < skipClickUntil) return;
     const product = productOfTile(tile);
     if (product) add(product);
+  });
+
+  // ---------- 調整位置 ----------
+
+  // 放開時存下新的順序：畫面上排好的在前，沒列在畫面上的（超過上限的）接在後面。
+  const arrange = initArrange(pickerList, {
+    onDrop: function (shownIds) {
+      const all = orderProducts(ctx.state.products, ctx.state.productOrder).map(function (p) { return p.id; });
+      ctx.setProductOrder(mergeOrder(shownIds, all));
+    }
+  });
+
+  function setArranging(next) {
+    if (next === arrange.active()) return;
+    if (next) {
+      // 搬的是整份清單的位置：先把搜尋與分類清掉，列出全部。
+      pickerSearch.value = '';
+      pickerCat = '';
+      arrange.start();
+    } else {
+      arrange.stop();
+    }
+    $('#picker').classList.toggle('arranging-mode', next);
+    $('#arrangeBar').hidden = !next;
+    renderPicker();
+  }
+
+  $('#btnArrange').addEventListener('click', function () { setArranging(true); });
+  $('#btnArrangeDone').addEventListener('click', function () { setArranging(false); });
+  dlgPicker.addEventListener('close', function () { setArranging(false); });
+  $('#btnArrangeReset').addEventListener('click', async function () {
+    const ok = await confirmBox({
+      title: '排回照品名的順序？',
+      message: '你排好的位置會清掉；已連結的其他裝置也會跟著變。',
+      okText: '照品名排'
+    });
+    if (!ok) return;
+    await ctx.setProductOrder([]);
+    renderPicker();
   });
 
   $('#btnPick').addEventListener('click', function () { openDialog(dlgPicker); });

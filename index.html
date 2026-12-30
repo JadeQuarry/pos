@@ -364,7 +364,15 @@
   </div>
   <div id="pickerSlot">
     <div id="picker" class="picker">
-      <input id="pickerSearch" class="searchbox" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="搜尋品名、條碼、分類" aria-label="搜尋商品">
+      <div class="picker-tools">
+        <input id="pickerSearch" class="searchbox" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="搜尋品名、條碼、分類" aria-label="搜尋商品">
+        <button id="btnArrange" type="button" class="btn on-leaf" hidden>調整位置</button>
+      </div>
+      <div id="arrangeBar" class="arrange-bar" hidden>
+        <p class="arrange-hint">按住商品，拖到想放的位置。</p>
+        <button id="btnArrangeReset" type="button" class="btn on-leaf">照品名排</button>
+        <button id="btnArrangeDone" type="button" class="btn primary">排好了</button>
+      </div>
       <div id="pickerCats" class="chips on-leaf" role="group" aria-label="分類"></div>
       <div id="pickerList" class="tiles"></div>
       <p id="pickerEmpty" class="picker-empty" hidden></p>

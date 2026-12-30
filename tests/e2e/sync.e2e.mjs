@@ -696,3 +696,42 @@ test('平板橫式：同步標示與「多台共用」正常顯示', async () =>
   await waitText(a, '#syncDevice', 'A');
   noErrors(a);
 });
+
+// ---------- 調整商品位置 ----------
+
+const pickerIds = (page) => page.evaluate(() => Array.from(document.querySelectorAll('#pickerList .tile')).map((t) => t.getAttribute('data-id')));
+
+test('調整商品位置：一台排好，另一台同步後「選商品」也是同樣的順序；正在看的那一台會自己跟著變', async () => {
+  const { a, b } = await pair([TOTE, POUCH, COASTER]);
+  await openTab(a, 'checkout');
+  await a.locator('#btnPick').click();
+  await waitVisible(a, '#dlgPicker');
+  const first = await pickerIds(a);
+  assert.equal(first.length, 3);
+  // B 也開著「選商品」，一開始和 A 一樣照品名
+  await openTab(b, 'checkout');
+  await b.locator('#btnPick').click();
+  await waitVisible(b, '#dlgPicker');
+  assert.deepEqual(await pickerIds(b), first);
+
+  // A：把第 3 個拖到第 1 個
+  await a.locator('#btnArrange').click();
+  const from = await a.locator('#pickerList .tile[data-id="' + first[2] + '"]').boundingBox();
+  const to = await a.locator('#pickerList .tile[data-id="' + first[0] + '"]').boundingBox();
+  await a.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await a.mouse.down();
+  await a.mouse.move(from.x + from.width / 2 + 6, from.y + from.height / 2 + 6);
+  await a.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 });
+  await a.mouse.up();
+  const want = [first[2], first[0], first[1]];
+  assert.deepEqual(await pickerIds(a), want);
+  await a.locator('#btnArrangeDone').click();
+  await waitChip(a, '已同步');
+
+  // B：收到之後，開著的清單自己換成新的順序
+  await b.evaluate(() => window.dispatchEvent(new Event('online')));
+  await b.waitForFunction((w) => Array.from(document.querySelectorAll('#pickerList .tile')).map((t) => t.getAttribute('data-id')).join('|') === w, want.join('|'), { timeout: 8000 });
+  noErrors(a);
+  noErrors(b);
+});
+

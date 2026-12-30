@@ -10,6 +10,7 @@ const FILES = [
   'css/app.css',
   'fonts/barlow-condensed-600.woff2',
   'js/app.js',
+  'js/arrange.js',
   'js/core.js',
   'js/csv.js',
   'js/promo.js',

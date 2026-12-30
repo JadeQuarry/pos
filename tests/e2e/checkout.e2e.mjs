@@ -1025,8 +1025,8 @@ test('手機的「選商品」視窗，標題旁顯示目前選了幾項、共�
   // 沒有計數的時候，「完成」還是靠在視窗右邊
   const doneAtRight = () => page.evaluate(() => {
     const done = document.querySelector('#btnPickerDone').getBoundingClientRect();
-    const search = document.querySelector('#pickerSearch').getBoundingClientRect();
-    return Math.abs(done.right - search.right) <= 1;
+    const body = document.querySelector('#picker').getBoundingClientRect();
+    return Math.abs(done.right - body.right) <= 1;
   });
   assert.equal(await doneAtRight(), true);
   await tileOf(page, '木質杯墊').click();

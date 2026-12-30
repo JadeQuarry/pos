@@ -119,9 +119,14 @@ async function main() {
     config: syncConfig,
     isOnline: function () { return navigator.onLine !== false; }
   });
+  async function readProductOrder() {
+    const order = await store.getMeta('productOrder', []);
+    return Array.isArray(order) ? order : [];
+  }
   const state = {
     products: [],
     byBarcode: {},
+    productOrder: [],      // 「選商品」裡自己排的順序（商品編號的清單；空的就是照品名）
     promos: [],            // 優惠清單
     activePromoId: null,   // 目前開著哪一個優惠（一次只開一個）
     tab: 'checkout',
@@ -155,7 +160,14 @@ async function main() {
     reloadProducts: async function () {
       state.products = await store.getAllProducts();
       state.byBarcode = indexByBarcode(state.products);
+      state.productOrder = await readProductOrder();
       ctx.emit('products');
+    },
+
+    // 存下「選商品」的排列順序。畫面由呼叫的人自己更新（拖曳放開時清單已經是新的順序）。
+    setProductOrder: async function (ids) {
+      await store.setMeta('productOrder', ids);
+      state.productOrder = ids;
     },
 
     // ---------- 位置 ----------
@@ -355,7 +367,9 @@ async function main() {
         applySettings();
         if (state.tab === 'more' && document.activeElement !== $('#setShopName')) $('#setShopName').value = state.settings.shopName || '';
       }
-      if (changes.products) await ctx.reloadProducts();
+      // 別台重排了商品位置：清單要照新的順序重畫。
+      const reordered = changes.settings && JSON.stringify(await readProductOrder()) !== JSON.stringify(state.productOrder);
+      if (changes.products || reordered) await ctx.reloadProducts();
       if (changes.promos || changes.settings) await ctx.reloadPromos();
       if (changes.sales) {
         await refreshToday();

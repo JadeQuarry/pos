@@ -441,6 +441,14 @@ html:not([data-ready]) #app { visibility: hidden; }
 /* ---------- 選商品 ---------- */
 
 .picker { height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.picker-tools { flex: none; display: flex; align-items: center; }
+.picker-tools .searchbox { flex: 1 1 auto; width: auto; min-width: 0; }
+.picker-tools .btn { flex: none; min-height: 48px; margin-left: 8px; }
+/* 調整位置：搜尋與分類收起來，換成一行說明和兩個鍵。 */
+.arranging-mode .picker-tools, .arranging-mode .chips { display: none; }
+.arrange-bar { flex: none; display: flex; align-items: center; margin-bottom: 10px; }
+.arrange-hint { flex: 1 1 auto; min-width: 0; margin: 0 8px 0 2px; color: #fff; font-size: 15px; line-height: 1.35; }
+.arrange-bar .btn { flex: none; margin-left: 8px; }
 .searchbox {
   flex: none;
   width: 100%;
@@ -513,6 +521,32 @@ html:not([data-ready]) #app { visibility: hidden; }
   from { transform: scaleX(0); }
   to { transform: scaleX(1); }
 }
+/* 調整位置：被拿起來的先藏著（還留在原位）；虛線框是它放開後會落的地方；浮著的那一個跟著手指走。 */
+.tiles.arranging .tile { cursor: grab; }
+/* 每個商品牌右上角一個「可以拖」的點點記號；已選的數量這時候先不顯示。 */
+.tiles.arranging .tile-count, .tile-ghost .tile-count { display: none; }
+.tiles.arranging .tile-name, .tile-ghost .tile-name { padding-right: 26px; }
+.tiles.arranging .tile::after, .tile-ghost .tile::after {
+  content: '';
+  position: absolute;
+  top: 14px; right: 18px;
+  width: 12px; height: 18px;
+  background-image: radial-gradient(circle, var(--ink) 1.5px, transparent 1.9px);
+  background-size: 6px 6px;
+  opacity: .4;
+}
+.tiles.dragging, .tiles.dragging .tile { cursor: grabbing; }
+.tile.lifted { display: none; }
+.tile-slot { min-height: 94px; border: 2px dashed var(--stem); border-radius: 3px; }
+.tile-ghost {
+  position: fixed;
+  z-index: 60;
+  pointer-events: none;
+  -webkit-filter: drop-shadow(0 8px 10px rgba(0, 0, 0, .45));
+  filter: drop-shadow(0 8px 10px rgba(0, 0, 0, .45));
+  transform: scale(1.04);
+}
+.tile-ghost .tile { width: 100%; height: 100%; }
 .tile.picked { background: var(--sticker); }
 .tile.picked:active { background: var(--sticker-press); }
 .tile.picked .tile-name { padding-right: 32px; }
