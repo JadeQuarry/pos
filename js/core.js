@@ -390,6 +390,27 @@ export function searchProducts(products, query, category) {
   }).sort(byName);
 }
 
+// 「選商品」的排列。order 是使用者自己排的商品編號清單：清單裡有的照清單順序排在前面，
+// 其餘的（之後才新增的商品）照品名排在後面。order 不是陣列就當成沒排過。回傳新的陣列。
+export function orderProducts(products, order) {
+  const rank = Object.create(null);
+  (Array.isArray(order) ? order : []).forEach(function (id, n) {
+    if (typeof id === 'string' && !(id in rank)) rank[id] = n;
+  });
+  const listed = [];
+  const rest = [];
+  products.forEach(function (p) { (p.id in rank ? listed : rest).push(p); });
+  listed.sort(function (a, b) { return rank[a.id] - rank[b.id]; });
+  return listed.concat(rest.sort(byName));
+}
+
+// 調整位置之後要存的順序：畫面上排好的（shownIds）在前，沒列在畫面上的接在後面、彼此先後不變。
+export function mergeOrder(shownIds, allIds) {
+  const shown = Object.create(null);
+  shownIds.forEach(function (id) { shown[id] = true; });
+  return shownIds.concat(allIds.filter(function (id) { return !shown[id]; }));
+}
+
 export function categoriesOf(products) {
   const seen = {};
   const out = [];

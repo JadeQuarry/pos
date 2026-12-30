@@ -7,7 +7,7 @@ import {
   parseAmount, formatMoney, dayKey, timeText, dateTimeText, saleNo, uid, PAY_METHODS, OLD_PAY_METHODS, payMethodOf,
   emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, cartTotal,
   calcChange, buildSale, stockChanges, validateProduct, findDuplicateBarcode,
-  searchProducts, categoriesOf, ean13CheckDigit, makeInternalBarcode, shiftDay, monthStart,
+  searchProducts, orderProducts, mergeOrder, categoriesOf, ean13CheckDigit, makeInternalBarcode, shiftDay, monthStart,
   cleanLoc, setLineLoc, distanceMeters
 } from '../js/core.js';
 import { priceCart } from '../js/promo.js';
@@ -530,4 +530,43 @@ test('duplicateBarcodes：列出被兩個以上商品共用的條碼，各組裡
   assert.deepEqual(dups[0].products.map((p) => p.id), ['c', 'b']);
   assert.deepEqual(duplicateBarcodes(list.slice(0, 2)), []);
   assert.deepEqual(duplicateBarcodes([]), []);
+});
+
+// ---------- 「選商品」自訂排列 ----------
+
+const P = (id, name) => ({ id: id, name: name, price: 10 });
+
+test('orderProducts：沒有自訂順序時照品名，和 searchProducts 一樣', () => {
+  const list = [P('b', '乙'), P('a', '甲'), P('c', '丙')];
+  const want = searchProducts(list, '', '').map(p => p.id);
+  assert.deepEqual(orderProducts(list, []).map(p => p.id), want);
+  assert.deepEqual(orderProducts(list, null).map(p => p.id), want);
+  assert.deepEqual(orderProducts(list, 'abc').map(p => p.id), want);
+  assert.deepEqual(list.map(p => p.id), ['b', 'a', 'c'], '不改動傳入的陣列');
+});
+
+test('orderProducts：清單裡的照清單順序排前面，其餘照品名排後面', () => {
+  const list = [P('a', '甲'), P('b', '乙'), P('c', '丙'), P('d', '丁')];
+  const rest = searchProducts([P('a', '甲'), P('d', '丁')], '', '').map(p => p.id);
+  assert.deepEqual(orderProducts(list, ['c', 'b']).map(p => p.id), ['c', 'b'].concat(rest));
+  // 超過 10 個也一樣（舊版瀏覽器的排序在超過 10 個時不保證順序穩定）
+  const many = [];
+  for (let n = 0; n < 30; n++) many.push(P('p' + n, '品' + String(n).padStart(2, '0')));
+  const order = many.map(p => p.id).reverse();
+  assert.deepEqual(orderProducts(many, order).map(p => p.id), order);
+});
+
+test('orderProducts：清單裡有已刪除的、重複的、不是字串的編號都略過', () => {
+  const list = [P('a', '甲'), P('b', '乙')];
+  assert.deepEqual(orderProducts(list, ['x', 'b', 7, 'b', 'a', null]).map(p => p.id), ['b', 'a']);
+  // 編號剛好和物件內建的名字一樣也不會出錯
+  const odd = [P('constructor', '甲'), P('toString', '乙'), P('a', '丙')];
+  assert.deepEqual(orderProducts(odd, ['a']).map(p => p.id)[0], 'a');
+  assert.deepEqual(orderProducts(odd, ['toString', 'a', 'constructor']).map(p => p.id), ['toString', 'a', 'constructor']);
+});
+
+test('mergeOrder：畫面上的新順序在前，沒列出來的接在後面、先後不變', () => {
+  assert.deepEqual(mergeOrder(['c', 'a', 'b'], ['a', 'b', 'c', 'd', 'e']), ['c', 'a', 'b', 'd', 'e']);
+  assert.deepEqual(mergeOrder(['b', 'a'], ['a', 'b']), ['b', 'a']);
+  assert.deepEqual(mergeOrder([], ['a']), ['a']);
 });
