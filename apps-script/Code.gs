@@ -505,6 +505,8 @@ function doPost(e) {
   try {
     return answer_(handleRequest(req, sheetEnv_(APPS[name], name)));
   } catch (err) {
+    // 原因寫進執行紀錄（只有擁有人在 Apps Script 的「執行項目」看得到），查問題用。不寫請求的內容。
+    console.error('同步請求處理失敗：' + (err && err.stack ? err.stack : String(err)));
     return answer_(refuse('server'));
   } finally {
     lock.releaseLock();

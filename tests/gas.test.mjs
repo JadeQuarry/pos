@@ -151,6 +151,21 @@ test('doPost：還沒 setup、內容不是 JSON、連結碼不對，各自回對
   assert.equal(g.sheets[POS_DEVICES].cells.length, 1);
 });
 
+test('doPost：處理時出錯會回 server，並把原因寫進執行紀錄（給擁有人查問題用）；紀錄裡沒有請求的內容，被拒絕的請求不寫', () => {
+  const g = loadScript();
+  const out = g.post({ v: 2, invite: 'x'.repeat(40), op: 'join', device: D1 });
+  assert.deepEqual(out.json, { ok: false, error: 'server' });
+  assert.equal(g.ui.errors.length, 1);
+  assert.match(g.ui.errors[0], /同步請求處理失敗[\s\S]*還沒執行 setup/);
+  assert.ok(g.ui.errors[0].indexOf(D1.secret) < 0 && g.ui.errors[0].indexOf('x'.repeat(40)) < 0, '紀錄裡不能有裝置密碼或連結碼');
+  assert.equal(g.lock.held, 0, '出錯也要把鎖放掉');
+  // 被拒絕（連結碼不對、格式不對）不是出錯，不寫紀錄。
+  g.api.setup();
+  assert.deepEqual(join(g, D1, { invite: 'wrong' }), { ok: false, error: 'invite' });
+  assert.deepEqual(g.post('這不是 JSON').json, { ok: false, error: 'request' });
+  assert.equal(g.ui.errors.length, 1);
+});
+
 test('doPost：申請 → 試算表打勾 → 上傳、下載一整輪；「核准」欄是核取方塊，其餘每一格都是文字', () => {
   const g = ready();
   const asked = join(g, Object.assign({ name: '櫃台平板' }, D1));

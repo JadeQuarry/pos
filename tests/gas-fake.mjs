@@ -121,7 +121,7 @@ export function loadScript(options) {
   const opts = options || {};
   const sheets = {};
   const props = {};
-  const ui = { alerts: [], prompts: [], dialogs: [], menus: [], toasts: [], logs: [], answers: (opts.answers || []).slice() };
+  const ui = { alerts: [], prompts: [], dialogs: [], menus: [], toasts: [], logs: [], errors: [], answers: (opts.answers || []).slice() };
   const lock = { busy: false, held: 0 };
 
   const Button = { OK: 'OK', CANCEL: 'CANCEL' };
@@ -188,7 +188,10 @@ export function loadScript(options) {
       },
       formatDate: formatDate
     },
-    console: { log: (message) => { ui.logs.push(String(message)); } }
+    console: {
+      log: (message) => { ui.logs.push(String(message)); },
+      error: (message) => { ui.errors.push(String(message)); }
+    }
   };
 
   const names = Object.keys(globals);
