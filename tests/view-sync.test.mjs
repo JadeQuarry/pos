@@ -2,7 +2,7 @@ process.env.TZ = 'Asia/Taipei';
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chipOf, describeSync, rowsText, describeCloudFull } from '../js/view-sync.js';
+import { chipOf, describeSync, rowsText, describeCloudFull, describeFloor, describeSkipped } from '../js/view-sync.js';
 
 const base = { state: 'idle', pending: 0, lastSyncAt: null, error: '', errorCode: '', clockOff: false, device: { no: 1, code: 'A' }, skipped: [], progress: null };
 const st = (over) => Object.assign({}, base, over);
@@ -167,4 +167,29 @@ test('快滿的提醒：超過 3 萬列才有字；寫出目前幾列、門檻�
   assert.match(text, /擁有人/);
   assert.match(text, /封存/);
   assert.doesNotMatch(text, /惟/);
+  // 1.6.0 起：寫出要去哪裡按，還有選單裡沒有的時候怎麼辦。
+  assert.match(text, /電腦/);
+  assert.match(text, /POS 共用 → 封存舊交易/);
+  assert.match(text, /小程式更新/);
+});
+
+test('雲端封存到哪裡：沒封存過不寫；封存過寫出「只留哪一天起的交易」', () => {
+  assert.equal(describeFloor(0), '');
+  assert.equal(describeFloor(undefined), '');
+  const floor = new Date(2026, 0, 1, 0, 0, 0).getTime() - 1;   // 2026-01-01 零點的前一毫秒
+  const text = describeFloor(floor);
+  assert.match(text, /雲端只留 2026-01-01 起的交易/);
+  assert.match(text, /已經封存/);
+  assert.match(text, /原本就有它們的裝置/);
+});
+
+test('連結視窗：這台有比界線更早的交易時，寫出有幾筆、不會上傳、只留在這台；沒有就不寫', () => {
+  const floor = new Date(2026, 0, 1, 0, 0, 0).getTime() - 1;
+  assert.equal(describeSkipped(0, floor), '');
+  assert.equal(describeSkipped(5, 0), '');
+  const text = describeSkipped(1234, floor);
+  assert.match(text, /2026-01-01 起/);
+  assert.match(text, /1,234 筆更早的交易/);
+  assert.match(text, /不會上傳/);
+  assert.match(text, /只留在這台/);
 });

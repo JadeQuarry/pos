@@ -88,7 +88,25 @@ export function describeCloudFull(rows) {
   if (!cloudNearlyFull(rows)) return '';
   return '雲端紀錄已經累積 ' + rowsText(rows) + '，超過 ' + rowsText(CLOUD_ROWS_WARN) + '了。' +
     '再累積下去，存資料的試算表會滿，到時各台之間不能互通（各台的資料不會不見）。' +
-    '請通知擁有人安排封存舊交易。';
+    '請通知擁有人封存舊交易：在電腦上打開那份試算表，從選單「POS 共用 → 封存舊交易」處理；' +
+    '選單裡沒有這一項的話，要先把 Google 上的小程式更新到新版。';
+}
+
+// 雲端封存到哪裡。floor：界線（毫秒；那一刻以前的交易已經移出雲端），沒封存過是 0。
+// 界線的下一毫秒就是「從哪一天起的交易還留著」。
+function keptFrom(floor) {
+  return dayKey(floor + 1);
+}
+
+export function describeFloor(floor) {
+  if (!Number.isInteger(floor) || floor <= 0) return '';
+  return '雲端只留 ' + keptFrom(floor) + ' 起的交易；更早的已經封存，只留在原本就有它們的裝置上。';
+}
+
+// 連結之前：這台有 count 筆比界線更早的交易。它們不會上傳。
+export function describeSkipped(count, floor) {
+  if (!Number.isInteger(floor) || floor <= 0 || !(count > 0)) return '';
+  return '雲端只留 ' + keptFrom(floor) + ' 起的交易：這台有 ' + formatMoney(count) + ' 筆更早的交易，它們不會上傳，只留在這台。';
 }
 
 // 頁首標示上的字。kind：'ok' 正常、'bad' 需要處理、'' 其他。
@@ -256,6 +274,9 @@ export function initSync(ctx) {
       $('#syncLast').textContent = st.lastSyncAt ? timeOf(st.lastSyncAt) : '還沒有';
       $('#syncPending').textContent = st.pending + ' 筆';
       $('#syncRows').textContent = rowsText(st.cloudRows);
+      const floorText = describeFloor(st.floor);
+      $('#syncFloorNote').hidden = floorText === '';
+      $('#syncFloorNote').textContent = floorText;
       // 這台的名稱：連結時取的，之後固定，這裡只顯示（用以前的版本連結的沒有名稱，就不顯示這一行）。
       // 新版小程式：擁有人可以在試算表改，下一次同步會跟著變。舊版小程式的試算表沒有名稱這一欄。
       $('#syncNameRow').hidden = !acc.name;
@@ -477,7 +498,15 @@ export function initSync(ctx) {
       text = '雲端已經有資料，這台也有' + mine + '。這台的資料要怎麼處理？';
       needMode = true;
     }
-    $('#syncLinkInfo').textContent = text;
+    // 雲端封存過：比界線更早的交易不會從這台補傳上去，先講清楚。
+    const floor = sync.access().floor;
+    let skipped = 0;
+    if (floor > 0 && sales > 0) {
+      try { skipped = await store.countSalesUpTo(floor); } catch (ignore) { /* 數不出來就不寫這一句 */ }
+      if (step !== 'ready' || !dlgLink.open) return;
+    }
+    const note = describeSkipped(skipped, floor);
+    $('#syncLinkInfo').textContent = text + (note ? '\n' + note : '');
     ready = true;
     renderMode();
     if (!needMode) finish('merge');

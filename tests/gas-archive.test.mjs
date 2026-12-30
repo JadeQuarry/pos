@@ -95,7 +95,7 @@ test('開始封存：log 換成留下的列加一份庫存基準；新的 log �
   assert.equal(g.lock.held, 0);
   // 界線是「12 個月前的那一天」零點的前一毫秒（試算表的時區）。
   assert.ok(result.floor < NOW - 360 * DAY && result.floor > NOW - 370 * DAY, String(result.floor));
-  assert.equal(new Date(result.floor + 1 + 8 * 3600000).toISOString().slice(11, 19), '00:00:00');
+  assert.equal(new Date(result.floor + 1 + 8 * 3600000).toISOString().slice(11, 23), '00:00:00.000', '界線的下一毫秒剛好是台灣時間零點');
   // 補的庫存基準：50 − 3 − 2 ＝ 45。
   assert.equal(JSON.parse(log.cells[4][8]).base, 45);
   // 裝置：舊的世代被擋，新的世代照常，拿到的就是新的 log。
@@ -127,6 +127,7 @@ test('寫新的 log 寫到一半出錯：舊的 log 完全沒動，世代不變�
   g.failAt('setValues:' + TEMP, 2);            // 第 1 次是標題列，第 2 次是資料
   assert.throws(() => g.api.archiveNow(12), /測試故意/);
   assert.equal(JSON.stringify(g.sheets.log.cells), before);
+  assert.equal(g.sheets[TEMP], undefined, '寫到一半的暫存分頁有清掉');
   assert.equal(g.props.EPOCH_pos, undefined);
   assert.equal(g.props.SWAP_pos, undefined);
   assert.equal(g.lock.held, 0);

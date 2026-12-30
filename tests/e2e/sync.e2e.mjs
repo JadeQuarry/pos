@@ -1375,6 +1375,92 @@ test('還沒連結的裝置：沒有快滿的提醒', async () => {
   noErrors(page);
 });
 
+// ---------- 雲端封存舊交易之後（1.6.0）----------
+
+const cloudSales = (cloud) => Array.from(new Set(cloud.rows.filter((r) => r[3] === 'sale').map((r) => r[4])));
+const keptFromOf = (page, floor) => page.evaluate((f) => import('./js/core.js').then((m) => m.dayKey(f + 1)), floor);
+
+// 第一台原本就有一筆 400 天前的交易和一筆 5 天前的交易，連結後都傳上雲端；第二台是空的，連結後拿到同一份。
+async function agedCloud() {
+  const cloud = newCloud();
+  const a = await h.open(PHONE, [TOTE, POUCH], { cloud });
+  await seedSales(a, [{ items: [[TOTE, 1]], time: Date.now() - 400 * DAY }, { items: [[POUCH, 1]], time: Date.now() - 5 * DAY }]);
+  await linkByPaste(a);
+  const b = await h.open(PHONE, [], { cloud });
+  await linkByPaste(b);
+  assert.equal(cloudSales(cloud).length, 2);
+  assert.equal((await dbSales(b)).length, 2);
+  return { cloud, a, b, floor: Date.now() - 365 * DAY };
+}
+
+test('雲端封存舊交易之後：已連結的裝置照常同步、舊交易還在這台；「多台共用」寫出雲端只留哪一天起的交易，列數變少', async () => {
+  const { cloud, a, b, floor } = await agedCloud();
+  const rowsBefore = cloud.rows.length;
+  const result = cloud.archive(floor);
+  assert.equal(result.salesMoved, 1);
+  assert.ok(cloud.rows.length < rowsBefore);
+  for (const page of [a, b]) {
+    await syncNow(page);
+    await waitChip(page, '已同步');
+    await waitText(page, '#syncRows', listed(cloud.rows.length));
+    await waitVisible(page, '#syncFloorNote');
+    const note = await textOf(page, '#syncFloorNote');
+    assert.ok(note.indexOf('雲端只留 ' + (await keptFromOf(page, floor)) + ' 起的交易') >= 0, note);
+    assert.equal((await dbSales(page)).length, 2, '舊交易還留在這台');
+    await openTab(page, 'sales');
+    await openTab(page, 'more');
+  }
+  assert.equal(cloudSales(cloud).length, 1, '舊交易沒有被傳回雲端');
+  // 之後照常互通：第一台賣一筆，第二台收得到。
+  await openTab(a, 'checkout');
+  await scan(a, TOTE.barcode);
+  await pay(a);
+  await syncNow(a);
+  await syncNow(b);
+  assert.equal((await dbSales(b)).length, 3);
+  noErrors(a);
+  noErrors(b);
+});
+
+test('封存之後才連結的新裝置：商品一樣，交易只有界線之後的；沒封存過的雲端不會出現「只留哪一天起」那一行', async () => {
+  const { cloud, a, floor } = await agedCloud();
+  assert.equal(await a.locator('#syncFloorNote').evaluate((el) => el.hidden), true, '沒封存過：那一行是收起來的');
+  cloud.archive(floor);
+  const c = await h.open(PHONE, [], { cloud });
+  await linkByPaste(c);
+  assert.deepEqual((await dbProducts(c)).map((p) => p.id).sort(), ['a', 'b']);
+  const sales = await dbSales(c);
+  assert.equal(sales.length, 1);
+  assert.ok(sales[0].time > floor);
+  await waitVisible(c, '#syncFloorNote');
+  noErrors(c);
+});
+
+test('這台有比界線更早的交易、要連到封存過的雲端：連結視窗寫出有幾筆不會上傳；連結後它們還在這台，雲端只多了界線之後的那一筆', async () => {
+  const { cloud, floor } = await agedCloud();
+  cloud.archive(floor);
+  const before = cloudSales(cloud).length;
+  const d = await h.open(PHONE, [COASTER], { cloud });
+  await seedSales(d, [
+    { items: [[COASTER, 1]], time: Date.now() - 500 * DAY },
+    { items: [[COASTER, 2]], time: Date.now() - 450 * DAY },
+    { items: [[COASTER, 1]], time: Date.now() - 2 * DAY }
+  ]);
+  await openTab(d, 'more');
+  await d.locator('#syncCode').fill(CODE);
+  await d.locator('#btnSyncLink').click();
+  await apply(d);
+  await waitVisible(d, '#syncModeBox');
+  const info = await d.locator('#syncLinkInfo').textContent();
+  assert.ok(info.indexOf('雲端只留 ' + (await keptFromOf(d, floor)) + ' 起的交易：這台有 2 筆更早的交易，它們不會上傳，只留在這台。') >= 0, info);
+  await chooseMode(d, 'merge');
+  await waitHidden(d, '#dlgSyncLink');
+  await waitChip(d, '已同步');
+  assert.equal(cloudSales(cloud).length, before + 1);
+  assert.equal((await dbSales(d)).length, 3 + before, '這台原本的三筆都在，另外收到雲端的');
+  noErrors(d);
+});
+
 // ---------- 左上角顯示這台的裝置名稱（1.4.4 起；以前顯示的是店名）----------
 
 async function titleOf(page) {

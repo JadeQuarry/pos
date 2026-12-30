@@ -121,6 +121,22 @@ test('寧可多留：讀不懂的列、內容看不懂的交易、修改時間�
   assert.deepEqual(idsOf(out.kept), ['sale:' + odd.id, 'sale:' + late.id, 'sale:zz']);
 });
 
+test('同一筆交易有一列看得懂、另一列看不懂：整筆留下（看不懂的那一列可能是比較新的寫法）', () => {
+  const s = sale(F - 50 * DAY, [['a', 1]]);
+  const rows = rowsOf([saleDoc(s), saleDoc(s)]);
+  rows[1][8] = JSON.stringify(Object.assign({}, s, { items: [{ productId: 'a', qty: '很多' }] }));
+  const out = archive(rows, F);
+  assert.equal(out.kept.length, 2);
+  assert.equal(out.stats.salesMoved, 0);
+});
+
+test('別種資料剛好和被移出的交易同一個編號：不受影響，照樣留下', () => {
+  const s = sale(F - 50 * DAY, [['a', 1]]);
+  const rows = rowsOf([saleDoc(s), productDoc(Object.assign({}, TOTE, { id: s.id })), stockDoc(s.id, { base: 3, baseAt: T0 })]);
+  const out = archive(rows, F);
+  assert.deepEqual(idsOf(out.kept), ['product:' + s.id, 'stock:' + s.id]);
+});
+
 // ---------- 庫存基準 ----------
 
 test('被移出的交易碰到的商品：補一份新的庫存基準，時間是界線，數量是「界線當下」的庫存', () => {
@@ -182,6 +198,14 @@ test('不用補的情況：沒有被移出的交易碰到它、基準本來就�
   const out = archive(rows, F);
   assert.deepEqual(out.extra, []);
   assert.equal(out.stats.rebased, 0);
+});
+
+test('只被「留下的舊交易」（很久以前賣、最近才作廢）碰到的商品：不補基準，原本的基準照用', () => {
+  const s = sale(T0 + DAY, [['a', 2]]);
+  const rows = rowsOf([stockDoc('a', { base: 10, baseAt: T0 }), saleDoc(s), saleDoc(voidOf(s, F + DAY))]);
+  const out = archive(rows, F);
+  assert.equal(out.kept.length, 3);
+  assert.deepEqual(out.extra, []);
 });
 
 test('同一筆交易有兩個作廢的版本（兩台各自作廢）：以比較早的作廢時間為準，不管哪一個先傳上來（和裝置一樣）', () => {

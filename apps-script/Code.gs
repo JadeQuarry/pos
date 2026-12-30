@@ -16,6 +16,9 @@
  *
  * 這個檔案不含任何連結碼。連結碼裡那一串字在第一次執行 setup 時產生，存在這份試算表的指令碼屬性裡。
  * 設定步驟見專案的 docs/Google設定步驟.md。
+ *
+ * 封存舊交易（選單「POS 共用 → 封存舊交易」）：log 太長時，把很久以前的交易移出這一份試算表；
+ * 做法與規則見下面「封存舊交易的規則」那一段，以及 docs/2026-12-30-封存舊交易設計.md。
  */
 
 // 每一套 App：連結碼的開頭、網址、用哪幾個分頁、收哪幾種資料。請求裡沒寫是哪一套就當成 POS。
@@ -466,7 +469,7 @@ function newArchiver(floor) {
         var p = rec.items[n].p;
         var q = rec.items[n].q;
         var st = Object.prototype.hasOwnProperty.call(stock, p) ? stock[p] : null;
-        if (!st || st.base === null || st.baseAt >= floor) continue;
+        if (!st || st.base === null) continue;
         var counted = false;
         if (rec.time > st.baseAt) { sold[p] = (sold[p] || 0) + q; counted = true; }
         if (rec.voided && rec.voidedAt > st.baseAt) {
