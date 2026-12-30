@@ -369,7 +369,8 @@ html:not([data-ready]) #app { visibility: hidden; }
   stroke-linecap: round;
 }
 
-.line-bottom { display: flex; align-items: center; }
+/* 一行排「單價｜加減鍵｜小計」。螢幕太窄排不下時，小計換到下一行靠右（見 .line-subtotal）。 */
+.line-bottom { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
 .line-price {
   min-height: 44px;
   padding: 0 12px 0 0;
@@ -405,9 +406,14 @@ html:not([data-ready]) #app { visibility: hidden; }
   border-right: 1px solid var(--rule);
   font-size: 25px;
 }
+/* 小計欄：有空間時是 96px，每一行的加減鍵才會對齊。
+   螢幕窄、排不下時先縮，最窄縮到金額本身的寬度（左邊留 6px，不貼著加減鍵）；
+   再排不下就換到下一行。金額不能被紙條的邊切掉。 */
 .line-subtotal {
-  flex: none;
-  width: 96px;
+  flex-grow: 1;             /* 有空間就長到 max-width；沒空間就是金額本身的寬度 */
+  min-width: min-content;   /* 金額比 96px 還長時（七位數），照金額的寬度，不能被 max-width 壓住 */
+  max-width: 96px;
+  padding-left: 6px;
   text-align: right;
   font-size: 25px;
 }

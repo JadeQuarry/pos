@@ -1170,3 +1170,164 @@ test('「剛好」鍵是黃色粗體，寬度大約是旁邊加值鍵的兩倍�
     assert.equal(await textFitsIn('#payQuick button')(page), true);
   }
 });
+
+// ---------- 清單每一行的金額：螢幕再窄也不能被切掉 ----------
+// 寬 320 的小手機（或把手機的顯示大小調大）時，一行排不下「單價＋加減鍵＋小計」。
+// 規則：先把小計那一欄縮窄；還是排不下，小計就換到下一行靠右。一般寬度的畫面不能因此改變。
+
+const priced = (n, price) => ({ id: 'n' + n, barcode: '47100000001' + n, name: '商品 ' + price, category: '', price: price, stock: null, createdAt: 100 + n, updatedAt: 100 + n });
+const PRICED = [150, 880, 1200, 12800, 128000].map((price, i) => priced(10 + i, price));
+const SUB_COLUMN = 96;    // 小計那一欄原本的寬度
+const STEPPER = 140;      // 加減鍵那一組的寬度
+
+async function openPriced(viewport, products) {
+  const list = products || PRICED;
+  const page = await h.open(viewport, list);
+  for (const p of list) await scan(page, p.barcode);
+  await waitCount(page, '#cartLines .line', list.length);
+  return page;
+}
+
+// 每一行：單價、加減鍵、小計（量的是字，不是外面的框）的左右緣，各在第幾列，整行多高。
+const cartLayout = (page) => page.evaluate(() => {
+  const paper = document.querySelector('.ticket-paper');
+  const pr = paper.getBoundingClientRect();
+  const textBox = (el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect(); };
+  const mid = (r) => r.top + r.height / 2;
+  return {
+    left: pr.left + 14, right: pr.right - 14,
+    sideways: paper.scrollWidth - paper.clientWidth,
+    lines: Array.from(document.querySelectorAll('#cartLines .line')).map((li) => {
+      const price = li.querySelector('.line-price').getBoundingClientRect();
+      const stepper = li.querySelector('.stepper').getBoundingClientRect();
+      const sub = textBox(li.querySelector('.line-subtotal'));
+      const keys = Array.from(li.querySelectorAll('.stepper button')).map((b) => b.getBoundingClientRect());
+      return {
+        price: li.querySelector('.line-price').textContent, subtotal: li.querySelector('.line-subtotal').textContent,
+        priceLeft: price.left, priceRight: price.right, priceRow: mid(price),
+        stepLeft: stepper.left, stepRight: stepper.right, stepRow: mid(stepper),
+        subLeft: sub.left, subRight: sub.right, subRow: mid(sub),
+        smallestKey: Math.min.apply(null, keys.map((k) => Math.min(k.width, k.height))),
+        height: li.getBoundingClientRect().height
+      };
+    })
+  };
+});
+
+const near = (a, b) => Math.abs(a - b) <= 0.6;
+const sameRow = (l) => Math.abs(l.priceRow - l.stepRow) < 3 && Math.abs(l.subRow - l.stepRow) < 3;
+
+test('窄螢幕（寬 320、340、360）：每一行的單價、加減鍵、小計都完整在紙條裡，紙條不會左右捲動', async () => {
+  for (const width of [320, 340, 360]) {
+    const page = await openPriced({ width: width, height: 900 });
+    const cart = await cartLayout(page);
+    assert.equal(cart.sideways, 0, width + ' 寬：紙條不該能左右捲動');
+    for (const l of cart.lines) {
+      const where = width + ' 寬、單價 ' + l.price + '：' + JSON.stringify(l);
+      assert.ok(l.subRight <= cart.right + 0.6, '小計超出紙條右邊的內緣（' + cart.right + '）。' + where);
+      assert.ok(l.subLeft >= cart.left - 0.6, '小計超出紙條左邊。' + where);
+      assert.ok(l.stepRight <= cart.right + 0.6 && l.priceLeft >= cart.left - 0.6, '單價或加減鍵超出紙條。' + where);
+      assert.ok(l.priceRight <= l.stepLeft + 0.6, '單價和加減鍵疊在一起。' + where);
+      if (Math.abs(l.subRow - l.stepRow) < 3) assert.ok(l.subLeft >= l.stepRight + 5, '同一行時，小計的字和加減鍵之間要留空隙。' + where);
+      assert.ok(l.smallestKey >= 44, '加減鍵不能縮小（要好按）。' + where);
+    }
+  }
+});
+
+test('一般寬度（360、375、412、平板橫式）、單價四位數以內：三樣在同一行，位置和原本一樣', async () => {
+  for (const viewport of [{ width: 360, height: 900 }, { width: 375, height: 900 }, PHONE, TABLET]) {
+    const page = await openPriced(viewport, PRICED.slice(0, 3));
+    const cart = await cartLayout(page);
+    for (const l of cart.lines) {
+      const where = viewport.width + ' 寬、單價 ' + l.price + '：' + JSON.stringify(l);
+      assert.ok(sameRow(l), '單價、加減鍵、小計要在同一行。' + where);
+      assert.ok(near(l.priceLeft, cart.left), '單價靠左。' + where);
+      assert.ok(near(l.subRight, cart.right), '小計的字靠右對齊紙條內緣。' + where);
+      assert.ok(near(l.stepRight, cart.right - SUB_COLUMN), '加減鍵的右緣要在小計欄（' + SUB_COLUMN + 'px）的左邊，每一行對齊。' + where);
+      assert.ok(near(l.stepRight - l.stepLeft, STEPPER), '加減鍵的寬度不變。' + where);
+    }
+    assert.deepEqual(cart.lines.slice(0, 2).map((l) => Math.round(l.height)), [105, 105], viewport.width + ' 寬：每一行的高度不變');
+  }
+});
+
+test('寬 320、單價三位數：小計那一欄縮窄，三樣仍然排在同一行', async () => {
+  const page = await openPriced({ width: 320, height: 640 }, PRICED.slice(0, 2));
+  const cart = await cartLayout(page);
+  for (const l of cart.lines) {
+    const where = '單價 ' + l.price + '：' + JSON.stringify(l);
+    assert.ok(sameRow(l), '單價、加減鍵、小計要在同一行。' + where);
+    assert.ok(near(l.subRight, cart.right), '小計的字靠右對齊紙條內緣。' + where);
+    assert.ok(near(l.stepRight - l.stepLeft, STEPPER), '加減鍵的寬度不變。' + where);
+  }
+  assert.ok(near(cart.lines[0].stepLeft, cart.lines[1].stepLeft), '兩行的加減鍵要對齊');
+  // 沒有換行，所以每一行和一般寬度時一樣高（最後一行少一條 1px 的分隔線）。
+  assert.deepEqual(cart.lines.map((l) => Math.round(l.height)), [105, 104]);
+});
+
+test('更窄的畫面（寬 300）、單價三位數：小計欄縮到只比金額寬一點，還是排在同一行', async () => {
+  const page = await openPriced({ width: 300, height: 640 }, PRICED.slice(0, 2));
+  const cart = await cartLayout(page);
+  for (const l of cart.lines) {
+    const where = '單價 ' + l.price + '：' + JSON.stringify(l);
+    assert.ok(sameRow(l), '單價、加減鍵、小計要在同一行。' + where);
+    assert.ok(near(l.subRight, cart.right), '小計的字靠右對齊紙條內緣。' + where);
+    assert.ok(l.subLeft >= l.stepRight + 5, '小計的字和加減鍵之間要留空隙。' + where);
+  }
+  assert.equal(cart.sideways, 0);
+});
+
+test('縮窄之後還是排不下（寬 320、單價五位數以上）：小計換到下一行靠右，單價靠左、加減鍵靠右', async () => {
+  const page = await openPriced({ width: 320, height: 900 }, PRICED.slice(3));
+  const cart = await cartLayout(page);
+  for (const l of cart.lines) {
+    const where = '單價 ' + l.price + '：' + JSON.stringify(l);
+    assert.ok(Math.abs(l.priceRow - l.stepRow) < 3, '單價和加減鍵在同一行。' + where);
+    assert.ok(l.subRow > l.stepRow + 20, '小計要換到下一行。' + where);
+    assert.ok(near(l.subRight, cart.right), '換行後的小計靠右。' + where);
+    assert.ok(near(l.stepRight, cart.right), '加減鍵靠右。' + where);
+    assert.ok(near(l.priceLeft, cart.left), '單價靠左。' + where);
+  }
+});
+
+test('寬 360：單價五位數時縮窄小計欄就排得下，不換行；六位數才換行', async () => {
+  const page = await openPriced({ width: 360, height: 900 }, PRICED.slice(3));
+  const cart = await cartLayout(page);
+  assert.ok(sameRow(cart.lines[0]), '單價 $12,800 那一行不該換行：' + JSON.stringify(cart.lines[0]));
+  assert.ok(near(cart.lines[0].subRight, cart.right));
+  assert.ok(cart.lines[1].subRow > cart.lines[1].stepRow + 20, '單價 $128,000 那一行排不下，小計要換行：' + JSON.stringify(cart.lines[1]));
+});
+
+test('寬 320：單價不長、數量多到小計變長時（880 × 20 = $17,600），小計一樣完整', async () => {
+  const page = await openPriced({ width: 320, height: 640 }, PRICED.slice(1, 2));
+  for (let i = 0; i < 19; i++) await page.locator('.line-plus').click();
+  await waitText(page, '.line-subtotal', '$17,600');
+  const cart = await cartLayout(page);
+  const l = cart.lines[0];
+  assert.equal(cart.sideways, 0);
+  assert.ok(l.subRight <= cart.right + 0.6 && l.subLeft >= cart.left - 0.6, JSON.stringify(l));
+  if (Math.abs(l.subRow - l.stepRow) < 3) assert.ok(l.subLeft >= l.stepRight + 5, '小計的字貼到加減鍵上：' + JSON.stringify(l));
+  assert.equal(await textOf(page, '#cartTotal'), '$17,600');
+});
+
+test('小計長到七位數、比小計欄還寬時（128,000 × 10 = $1,280,000）：欄位跟著變寬，金額完整、不貼著加減鍵', async () => {
+  const page = await openPriced(PHONE, PRICED.slice(4));
+  for (let i = 0; i < 9; i++) await page.locator('.line-plus').click();
+  await waitText(page, '.line-subtotal', '$1,280,000');
+  const cart = await cartLayout(page);
+  const l = cart.lines[0];
+  assert.equal(cart.sideways, 0, '紙條不該能左右捲動');
+  assert.ok(near(l.subRight, cart.right), '小計的字要靠右對齊紙條內緣：' + JSON.stringify(l));
+  assert.ok(l.subLeft >= cart.left, JSON.stringify(l));
+  if (Math.abs(l.subRow - l.stepRow) < 3) assert.ok(l.subLeft >= l.stepRight + 5, '小計的字貼到加減鍵上：' + JSON.stringify(l));
+});
+
+test('剛好擠得進一行、但小計會貼著加減鍵時（寬 310、150 × 10 = $1,500）：換到下一行，不硬擠', async () => {
+  const page = await openPriced({ width: 310, height: 640 }, PRICED.slice(0, 1));
+  for (let i = 0; i < 9; i++) await page.locator('.line-plus').click();
+  await waitText(page, '.line-subtotal', '$1,500');
+  const cart = await cartLayout(page);
+  const l = cart.lines[0];
+  assert.ok(l.subRow > l.stepRow + 20, '小計要換到下一行：' + JSON.stringify(l));
+  assert.ok(near(l.subRight, cart.right) && l.subLeft >= cart.left, JSON.stringify(l));
+  assert.equal(cart.sideways, 0);
+});
