@@ -2,29 +2,37 @@
  * @OnlyCurrentDoc
  *
  * 多台共用：綁在試算表上的小程式。同一支小程式服務兩套 App——POS 收銀與寄賣進銷存，
- * 各用自己的分頁（POS：log、devices；寄賣進銷存：stock-log、stock-devices），資料不會混在一起。
+ * 各用自己的分頁（POS：log、裝置-POS；寄賣進銷存：stock-log、裝置-寄賣），資料不會混在一起。
  *
- * 它只做三件事：核對鑰匙、把裝置傳來的資料加在資料分頁的最後、
- * 把某個流水號之後的列傳回去。它不判斷哪一份資料比較新，也不修改或刪除舊的列；
- * 誰比較新由各台裝置用同一條規則自己判斷，所以雲端不會把資料蓋掉。
+ * 誰可以連：連結碼只能用來「申請」。每台裝置自己產生一組裝置密碼（這裡只存它打亂後的樣子），
+ * 申請之後在裝置分頁多一列；要擁有人在那一列的「核准」打勾，這台才讀得到、寫得進資料。
+ * 每一次請求都重新看那個勾，所以把勾拿掉，那一台馬上就被擋下來。
  *
- * 這個檔案不含任何鑰匙。鑰匙在第一次執行 setup 時產生，存在這份試算表的指令碼屬性裡。
+ * 資料：把核准的裝置傳來的資料加在資料分頁的最後、把某個流水號之後的列傳回去。
+ * 它不判斷哪一份資料比較新，也不修改或刪除舊的列；誰比較新由各台裝置用同一條規則自己判斷，
+ * 所以雲端不會把資料蓋掉。
+ *
+ * 這個檔案不含任何連結碼。連結碼裡那一串字在第一次執行 setup 時產生，存在這份試算表的指令碼屬性裡。
  * 設定步驟見專案的 docs/Google設定步驟.md。
  */
 
-// 每一套 App：連結碼的開頭、網址、用哪兩個分頁、收哪幾種資料。請求裡沒寫是哪一套就當成 POS。
+// 每一套 App：連結碼的開頭、網址、用哪幾個分頁、收哪幾種資料。請求裡沒寫是哪一套就當成 POS。
+// devices 是 1.3 以前的裝置分頁（升級時把裡面的列抄到 devices2，然後隱藏）。
 var APPS = {
   pos: {
     name: 'POS 收銀', prefix: 'POS1', url: 'https://jadequarry.github.io/pos/',
-    log: 'log', devices: 'devices', kinds: ['product', 'stock', 'sale', 'promo', 'setting']
+    log: 'log', devices: 'devices', devices2: '裝置-POS', kinds: ['product', 'stock', 'sale', 'promo', 'setting']
   },
   stock: {
     name: '寄賣進銷存', prefix: 'STK1', url: 'https://jadequarry.github.io/stock/',
-    log: 'stock-log', devices: 'stock-devices', kinds: ['item', 'vendor', 'record', 'setting']
+    log: 'stock-log', devices: 'stock-devices', devices2: '裝置-寄賣', kinds: ['item', 'vendor', 'record', 'setting']
   }
 };
 var LOG_HEAD = ['rev', '時間', '裝置', '種類', '編號', '修改時間', '刪除', '摘要', '內容1', '內容2', '內容3', '內容4', '內容5'];
-var DEVICE_HEAD = ['編號', '代號', '裝置識別碼', '登記時間'];
+// 裝置分頁的欄位。最左邊三欄是擁有人會看、會動的；最右邊兩欄是給程式用的。
+var DEVICE_HEAD_2 = ['核准', '核對碼', '裝置名稱', '代號', '申請時間', '核准時間', '最後連線', '編號', '裝置識別碼', '驗證（請勿修改）', '申請毫秒（請勿修改）'];
+var COL = { ok: 1, check: 2, name: 3, code: 4, askedAt: 5, okAt: 6, seenOn: 7, no: 8, id: 9, hash: 10, askedMs: 11 };
+var FREE_COLS = 3;         // 最左邊幾欄不加「編輯前先提醒」（核准、核對碼、裝置名稱）
 var JSON_CELLS = 5;        // 內容最多分成幾格
 var CELL_CHARS = 45000;    // 一格最多放幾個字（試算表一格的上限是 50000）
 var MAX_PUSH = 100;        // 一次最多收幾份
@@ -314,13 +322,76 @@ function ensureRows_(sheet, lastRowNeeded) {
   if (lastRowNeeded > max) sheet.insertRowsAfter(max, Math.max(lastRowNeeded - max, 1000));
 }
 
-function sheetEnv_(app) {
+// 一列要寫進「核准」以外各欄的字（照 DEVICE_HEAD_2 的順序，從第 2 欄起）。
+function deviceCells_(row) {
+  return [row.check, row.name, row.code, row.askedAt, row.okAt, row.seenOn, row.no, row.id, row.hash, row.askedMs].map(function (v) {
+    return v === undefined || v === null ? '' : String(v);
+  });
+}
+
+// 這套 App 的裝置分頁。沒有就建立；有 1.3 以前的舊分頁就把裡面的列照抄過來（沒打勾，等各台自己來認領），
+// 然後把舊分頁隱藏起來（不刪）。重複呼叫不會重做。
+function deviceSheet_(book, app, name) {
+  var sheet = book.getSheetByName(app.devices2);
+  if (sheet) return sheet;
+  var width = DEVICE_HEAD_2.length;
+  sheet = book.insertSheet(app.devices2);
+  sheet.getRange(1, 1, 1, width).setValues([DEVICE_HEAD_2]);
+  sheet.setFrozenRows(1);
+  // 「核准」是核取方塊，其餘都當純文字（免得像數字或日期的字被自動轉掉）。
+  sheet.getRange(1, 2, sheet.getMaxRows(), width - 1).setNumberFormat('@');
+  // 擁有人會動的三欄不加提醒（打勾、改名稱時才不會每次跳視窗）；其餘的欄位改之前先提醒。
+  sheet.getRange(1, FREE_COLS + 1, sheet.getMaxRows(), width - FREE_COLS).protect()
+    .setDescription('POS 多台共用的裝置清單：這幾欄是程式在用的，請不要手動修改').setWarningOnly(true);
+  sheet.setColumnWidth(COL.ok, 60);
+  sheet.setColumnWidth(COL.check, 80);
+  sheet.setColumnWidth(COL.name, 170);
+  sheet.setColumnWidth(COL.code, 60);
+
+  var top = 0;
+  var old = book.getSheetByName(app.devices);
+  if (old) {
+    var count = old.getLastRow() - 1;
+    if (count > 0) {
+      var rows = old.getRange(2, 1, count, 4).getValues().map(function (r) {
+        var no = Number(r[0]);
+        if (no > top) top = no;
+        return deviceCells_({ check: '', name: '', code: String(r[1]), askedAt: String(r[3]), okAt: '', seenOn: '', no: String(r[0]), id: String(r[2]), hash: '', askedMs: '' });
+      });
+      ensureRows_(sheet, count + 1);
+      sheet.getRange(2, 2, count, width - 1).setNumberFormat('@').setValues(rows);
+      sheet.getRange(2, 1, count, 1).insertCheckboxes().setValue(false);
+    }
+    old.hideSheet();
+  }
+  var props = PropertiesService.getScriptProperties();
+  var known = Number(props.getProperty('TOP_' + name)) || 0;
+  if (top > known) props.setProperty('TOP_' + name, String(top));
+  return sheet;
+}
+
+function sheetEnv_(app, name) {
   var book = SpreadsheetApp.getActiveSpreadsheet();
   var log = book.getSheetByName(app.log);
-  var dev = book.getSheetByName(app.devices);
-  if (!log || !dev) throw new Error('還沒執行 setup');
+  if (!log) throw new Error('還沒執行 setup');
+  var dev = deviceSheet_(book, app, name);
+  var props = PropertiesService.getScriptProperties();
+  var zone = book.getSpreadsheetTimeZone();
+  var width = DEVICE_HEAD_2.length;
+
+  // 這一台在第幾列（標題是第 1 列）；找不到回 0。用識別碼找，不靠位置，所以擁有人可以排序、刪列。
+  function rowOf(id) {
+    var count = dev.getLastRow() - 1;
+    if (count < 1) return 0;
+    var ids = dev.getRange(2, COL.id, count, 1).getValues();
+    for (var n = 0; n < ids.length; n++) {
+      if (String(ids[n][0]) === id) return n + 2;
+    }
+    return 0;
+  }
+
   return {
-    key: PropertiesService.getScriptProperties().getProperty('KEY'),
+    invite: props.getProperty('KEY'),
     kinds: app.kinds,
     now: function () { return Date.now(); },
     lastRev: function () { return Math.max(0, log.getLastRow() - 1); },
@@ -335,19 +406,67 @@ function sheetEnv_(app) {
       if (last <= since) return [];
       return log.getRange(since + 2, 1, Math.min(limit, last - since), LOG_HEAD.length).getValues();
     },
+    // 裝置密碼打亂後的樣子（SHA-256，十六進位）。
+    hash: function (text) {
+      var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text);
+      var out = '';
+      for (var n = 0; n < bytes.length; n++) out += ('0' + ((bytes[n] + 256) % 256).toString(16)).slice(-2);
+      return out;
+    },
+    pick: function () { return Math.floor(Math.random() * 10000); },
+    // 給人看的時間，照這份試算表的時區寫。
+    stamp: function (ms) { return Utilities.formatDate(new Date(ms), zone, 'yyyy-MM-dd HH:mm'); },
+    day: function (ms) { return Utilities.formatDate(new Date(ms), zone, 'yyyy-MM-dd'); },
     devices: function () {
       var count = dev.getLastRow() - 1;
       if (count < 1) return [];
-      return dev.getRange(2, 1, count, 3).getValues().map(function (r) {
-        return { no: Number(r[0]), code: String(r[1]), id: String(r[2]) };
+      var out = [];
+      dev.getRange(2, 1, count, width).getValues().forEach(function (r) {
+        var id = String(r[COL.id - 1]);
+        if (id === '') return;   // 沒有識別碼的列不是裝置（例如手動多勾出來的空白列）
+        var no = String(r[COL.no - 1]);
+        var ms = String(r[COL.askedMs - 1]);
+        out.push({
+          ok: r[COL.ok - 1] === true || String(r[COL.ok - 1]).toUpperCase() === 'TRUE',
+          check: String(r[COL.check - 1]), name: String(r[COL.name - 1]), code: String(r[COL.code - 1]),
+          askedAt: String(r[COL.askedAt - 1]), okAt: String(r[COL.okAt - 1]), seenOn: String(r[COL.seenOn - 1]),
+          no: no === '' ? '' : Number(no), id: id, hash: String(r[COL.hash - 1]), askedMs: ms === '' ? '' : Number(ms)
+        });
       });
+      return out;
     },
-    addDevice: function (device) {
-      var row = dev.getLastRow() + 1;
-      ensureRows_(dev, row);
-      dev.getRange(row, 1, 1, DEVICE_HEAD.length).setNumberFormat('@')
-        .setValues([[device.no, device.code, device.id, new Date().toISOString()]]);
-    }
+    addDevice: function (row) {
+      var at = dev.getLastRow() + 1;
+      ensureRows_(dev, at);
+      dev.getRange(at, 2, 1, width - 1).setNumberFormat('@').setValues([deviceCells_(row)]);
+      dev.getRange(at, COL.ok).insertCheckboxes().setValue(row.ok === true);
+    },
+    setDevice: function (id, patch) {
+      var at = rowOf(id);
+      if (!at) throw new Error('裝置分頁沒有這一列');
+      for (var key in patch) {
+        if (!Object.prototype.hasOwnProperty.call(patch, key) || !COL[key]) continue;
+        if (key === 'ok') dev.getRange(at, COL.ok).setValue(patch.ok === true);
+        else dev.getRange(at, COL[key]).setNumberFormat('@').setValue(String(patch[key]));
+      }
+    },
+    dropDevice: function (id) {
+      var at = rowOf(id);
+      if (at) dev.deleteRow(at);
+    },
+    // 用過的最大編號：記在指令碼屬性裡，刪掉列也不會把同一個代號發給另一台。也看分頁裡現有的，取大的。
+    topNo: function () {
+      var top = Number(props.getProperty('TOP_' + name)) || 0;
+      var count = dev.getLastRow() - 1;
+      if (count > 0) {
+        dev.getRange(2, COL.no, count, 1).getValues().forEach(function (r) {
+          var n = Number(r[0]);
+          if (n > top) top = n;
+        });
+      }
+      return top;
+    },
+    setTopNo: function (n) { props.setProperty('TOP_' + name, String(n)); }
   };
 }
 
@@ -370,7 +489,7 @@ function doPost(e) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) return answer_(refuse('busy'));
   try {
-    return answer_(handleRequest(req, sheetEnv_(APPS[name])));
+    return answer_(handleRequest(req, sheetEnv_(APPS[name], name)));
   } catch (err) {
     return answer_(refuse('server'));
   } finally {
@@ -401,12 +520,13 @@ function prepareSheet_(book, name, head) {
   return sheet;
 }
 
-// 第一次使用時執行一次：建立分頁與鑰匙。重複執行不會動到已有的資料與鑰匙。
+// 第一次使用、或小程式換新版之後執行一次：建立分頁與連結碼用的那一串字；
+// 從 1.3 以前升級時，把舊的裝置清單搬到新的裝置分頁。重複執行不會動到已有的資料。
 function setup() {
   var book = SpreadsheetApp.getActiveSpreadsheet();
   Object.keys(APPS).forEach(function (name) {
     prepareSheet_(book, APPS[name].log, LOG_HEAD);
-    prepareSheet_(book, APPS[name].devices, DEVICE_HEAD);
+    deviceSheet_(book, APPS[name], name);
   });
   var props = PropertiesService.getScriptProperties();
   if (!props.getProperty('KEY')) props.setProperty('KEY', newKey_());
@@ -423,9 +543,21 @@ function setup() {
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('POS 共用')
     .addItem('顯示連結碼', 'showLink')
+    .addItem('裝置清單（核准新裝置）', 'showDevices')
     .addItem('更換部署網址', 'changeUrl')
-    .addItem('重設鑰匙（所有裝置要重新連結）', 'resetKey')
+    .addItem('換一組連結碼', 'resetKey')
     .addToUi();
+}
+
+// 跳到 POS 的裝置分頁。核准、取消都在那裡做：打勾＝核准，把勾拿掉＝取消那一台。
+function showDevices() {
+  var book = SpreadsheetApp.getActiveSpreadsheet();
+  book.setActiveSheet(deviceSheet_(book, APPS.pos, 'pos'));
+  try {
+    book.toast('新裝置畫面上的核對碼，和這裡某一列的核對碼相同，就在那一列的「核准」打勾。不認得的申請不要勾，可以把那一列刪掉。', 'POS 共用', 20);
+  } catch (err) {
+    // 沒有畫面可以顯示也沒關係。
+  }
 }
 
 function deploymentIdFrom_(url) {
@@ -433,7 +565,7 @@ function deploymentIdFrom_(url) {
   return m ? m[1] : '';
 }
 
-// 顯示連結碼。連結碼等於鑰匙，只給自己的裝置用。
+// 顯示連結碼。連結碼只能用來申請；申請之後要在裝置分頁打勾才連得上。
 function showLink() {
   var ui = SpreadsheetApp.getUi();
   var key = PropertiesService.getScriptProperties().getProperty('KEY');
@@ -444,9 +576,9 @@ function showLink() {
   // 部署網址第一次要自己貼上（小程式沒辦法可靠地知道自己被部署在哪個網址），之後會記住。
   var dep = PropertiesService.getScriptProperties().getProperty('DEP') || askUrl_();
   if (!dep) return;
-  // 每一套 App 各有自己的連結碼（開頭不同），鑰匙是同一把。內容只有英數與 . _ -，可以直接放進網頁。
+  // 每一套 App 各有自己的連結碼（開頭不同），後面那一串字相同。內容只有英數與 . _ -，可以直接放進網頁。
   var html = '<div style="font-family:sans-serif;font-size:14px;line-height:1.6">'
-    + '<p>連結碼等於鑰匙，只給自己的裝置用，不要傳給別人。</p>';
+    + '<p>連結碼只能用來申請：新裝置輸入之後，要你在裝置分頁把它打勾，才連得上。還是不要公開張貼，免得有人亂申請。</p>';
   Object.keys(APPS).forEach(function (name) {
     var app = APPS[name];
     var code = app.prefix + '.' + dep + '.' + key;
@@ -454,10 +586,11 @@ function showLink() {
       + '<p style="margin:0 0 4px"><a href="' + app.url + '#link=' + code + '" target="_blank" rel="noopener">在這台電腦開啟並連結</a></p>'
       + '<textarea readonly style="width:100%;height:64px;font-size:12px" onclick="this.select()">' + code + '</textarea>';
   });
-  html += '<p>其他裝置：先連好這台電腦，再到 App 的「更多 → 多台共用 → 連結新裝置」，用新裝置的相機掃 QR 碼；'
+  html += '<p>申請之後，裝置會顯示四位數的核對碼。回到這份試算表，從選單「POS 共用 → 裝置清單」找到同一個核對碼，在那一列的「核准」打勾。</p>'
+    + '<p>其他裝置：在已經核准的裝置上，到 App 的「更多 → 多台共用 → 連結新裝置」，用新裝置的相機掃 QR 碼；'
     + '或把上面的連結碼貼到新裝置的「更多 → 多台共用」。</p>'
     + '</div>';
-  ui.showModalDialog(HtmlService.createHtmlOutput(html).setWidth(480).setHeight(470), '連結碼');
+  ui.showModalDialog(HtmlService.createHtmlOutput(html).setWidth(480).setHeight(520), '連結碼');
 }
 
 // 問部署網址並記下來。回傳部署編號；取消或貼錯回傳空字串。
@@ -479,13 +612,14 @@ function changeUrl() {
   if (askUrl_()) SpreadsheetApp.getUi().alert('已更新。請從選單「顯示連結碼」取得新的連結碼。');
 }
 
-// 懷疑連結碼外流、或有裝置遺失時使用。舊的連結碼立刻失效。
+// 有人拿著連結碼亂申請時使用。舊的連結碼立刻不能再用來申請；已經核准的裝置不受影響。
+// （要擋掉某一台已經核准的裝置，是到裝置分頁把它的勾拿掉，不是用這個。）
 function resetKey() {
   var ui = SpreadsheetApp.getUi();
-  var sure = ui.alert('重設鑰匙？', '重設後，所有已連結的裝置都要用新的連結碼重新連結。資料不會不見。', ui.ButtonSet.OK_CANCEL);
+  var sure = ui.alert('換一組連結碼？', '換了之後，舊的連結碼不能再用來申請。已經核准的裝置不受影響，資料也不會不見。', ui.ButtonSet.OK_CANCEL);
   if (sure !== ui.Button.OK) return;
   PropertiesService.getScriptProperties().setProperty('KEY', newKey_());
-  ui.alert('已重設。請從選單「顯示連結碼」取得新的連結碼。');
+  ui.alert('已經換好。請從選單「顯示連結碼」取得新的連結碼。');
 }
 
 // 讓測試可以直接載入判斷邏輯；在 Apps Script 裡沒有 module，這一行不會執行。

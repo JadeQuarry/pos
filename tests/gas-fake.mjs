@@ -2,7 +2,7 @@
 // （doPost、setup、選單）。這是照文件寫的模型，不是真的 Google；真的要在使用者帳號裡部署後才試得到。
 
 import { readFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,7 +21,28 @@ function fakeSheet(name) {
     maxCols: 26,
     frozen: 0,
     protections: [],
+    rangeProtections: [],   // 範圍的「編輯前先提醒」：{ row, col, rows, cols, warningOnly, description }
+    checkboxes: {},         // 哪些格子是核取方塊：'列,欄' → true
+    hidden: false,
+    widths: {},
     getName: () => name,
+    hideSheet: () => { sheet.hidden = true; return sheet; },
+    isSheetHidden: () => sheet.hidden,
+    setColumnWidth: (col, px) => { sheet.widths[col] = px; return sheet; },
+    // 刪掉一列：下面的列往上遞補（核取方塊的記號也跟著移）。
+    deleteRow: (row) => {
+      if (row < 1 || row > sheet.maxRows) throw new Error(OUTSIDE);
+      cells.splice(row - 1, 1);
+      const moved = {};
+      Object.keys(sheet.checkboxes).forEach((key) => {
+        const at = key.split(',').map(Number);
+        if (at[0] === row) return;
+        moved[(at[0] > row ? at[0] - 1 : at[0]) + ',' + at[1]] = true;
+      });
+      sheet.checkboxes = moved;
+      sheet.maxRows -= 1;
+      return sheet;
+    },
     getLastRow: () => cells.length,
     getMaxRows: () => sheet.maxRows,
     insertRowsAfter: (after, count) => {
@@ -30,7 +51,7 @@ function fakeSheet(name) {
       return sheet;
     },
     setFrozenRows: (n) => { sheet.frozen = n; },
-    getProtections: () => sheet.protections,
+    getProtections: (type) => (type === 'RANGE' ? sheet.rangeProtections : sheet.protections),
     protect: () => {
       const p = { warningOnly: false, description: '', setWarningOnly(v) { p.warningOnly = v; return p; }, setDescription(d) { p.description = d; return p; } };
       sheet.protections.push(p);
@@ -40,15 +61,41 @@ function fakeSheet(name) {
       const rows = numRows === undefined ? 1 : numRows;
       const cols = numCols === undefined ? 1 : numCols;
       if (row < 1 || col < 1 || rows < 1 || cols < 1 || row + rows - 1 > sheet.maxRows || col + cols - 1 > sheet.maxCols) throw new Error(OUTSIDE);
+      // 寫進一格：核取方塊的格子存布林值，其他的和真的純文字儲存格一樣存成字串。
+      const put = (r, c, v) => {
+        while (cells.length < r) cells.push([]);
+        cells[r - 1][c - 1] = sheet.checkboxes[r + ',' + c] ? (v === true || String(v).toUpperCase() === 'TRUE') : String(v);
+      };
       const range = {
         setNumberFormat: () => range,
         setValues: (values) => {
           if (values.length !== rows || values.some((r) => r.length !== cols)) throw new Error('資料的列數或欄數和範圍不符');
-          values.forEach((r, i) => {
-            while (cells.length < row + i) cells.push([]);
-            r.forEach((v, j) => { cells[row - 1 + i][col - 1 + j] = String(v); });
-          });
+          values.forEach((r, i) => { r.forEach((v, j) => { put(row + i, col + j, v); }); });
           return range;
+        },
+        setValue: (v) => {
+          for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) put(row + i, col + j, v);
+          return range;
+        },
+        getValue: () => {
+          const v = cells[row - 1] ? cells[row - 1][col - 1] : undefined;
+          return v === undefined ? '' : v;
+        },
+        // 插入核取方塊：空的格子變成沒打勾（false）。
+        insertCheckboxes: () => {
+          for (let i = 0; i < rows; i++) {
+            for (let j = 0; j < cols; j++) {
+              sheet.checkboxes[(row + i) + ',' + (col + j)] = true;
+              const now = cells[row - 1 + i] ? cells[row - 1 + i][col - 1 + j] : undefined;
+              put(row + i, col + j, now === true || String(now).toUpperCase() === 'TRUE');
+            }
+          }
+          return range;
+        },
+        protect: () => {
+          const p = { row: row, col: col, rows: rows, cols: cols, warningOnly: false, description: '', setWarningOnly(v) { p.warningOnly = v; return p; }, setDescription(d) { p.description = d; return p; } };
+          sheet.rangeProtections.push(p);
+          return p;
         },
         getValues: () => {
           const out = [];
@@ -103,13 +150,27 @@ export function loadScript(options) {
   };
 
   const book = {
+    active: null,
     getSheetByName: (name) => sheets[name] || null,
     insertSheet: (name) => { sheets[name] = fakeSheet(name); return sheets[name]; },
+    setActiveSheet: (sheet) => { book.active = sheet; return sheet; },
+    getSpreadsheetTimeZone: () => opts.timeZone || 'Asia/Taipei',
     toast: (message, title) => { ui.toasts.push(String(title || '') + '｜' + String(message)); }
   };
 
+  // Utilities.formatDate：只做小程式用到的兩種寫法。
+  const formatDate = (date, zone, pattern) => {
+    const parts = {};
+    new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      .formatToParts(date).forEach((part) => { parts[part.type] = part.value; });
+    const day = parts.year + '-' + parts.month + '-' + parts.day;
+    if (pattern === 'yyyy-MM-dd') return day;
+    if (pattern === 'yyyy-MM-dd HH:mm') return day + ' ' + parts.hour + ':' + parts.minute;
+    throw new Error('測試模型不認得這個時間寫法：' + pattern);
+  };
+
   const globals = {
-    SpreadsheetApp: { getActiveSpreadsheet: () => book, getUi: () => uiApi, ProtectionType: { SHEET: 'SHEET' } },
+    SpreadsheetApp: { getActiveSpreadsheet: () => book, getUi: () => uiApi, ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' } },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (Object.prototype.hasOwnProperty.call(props, k) ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => { if (lock.busy) return false; lock.held += 1; return true; }, releaseLock: () => { lock.held -= 1; } }) },
     ContentService: {
@@ -117,16 +178,26 @@ export function loadScript(options) {
       createTextOutput: (text) => { const out = { text: text, mime: '', setMimeType(m) { out.mime = m; return out; } }; return out; }
     },
     HtmlService: { createHtmlOutput: (html) => { const out = { html: html, setWidth() { return out; }, setHeight() { return out; } }; return out; } },
-    Utilities: { getUuid: () => randomUUID() },
+    Utilities: {
+      getUuid: () => randomUUID(),
+      DigestAlgorithm: { SHA_256: 'SHA_256' },
+      // 和真的一樣回傳有正負號的位元組（-128 到 127）。
+      computeDigest: (algorithm, text) => {
+        if (algorithm !== 'SHA_256') throw new Error('測試模型只有 SHA_256');
+        return Array.from(new Int8Array(createHash('sha256').update(String(text), 'utf8').digest()));
+      },
+      formatDate: formatDate
+    },
     console: { log: (message) => { ui.logs.push(String(message)); } }
   };
 
   const names = Object.keys(globals);
-  const run = new Function(names.join(','), SOURCE + '\nreturn { doPost: doPost, doGet: doGet, setup: setup, onOpen: onOpen, showLink: showLink, resetKey: resetKey, changeUrl: typeof changeUrl === "function" ? changeUrl : null };');
+  const run = new Function(names.join(','), SOURCE + '\nreturn { doPost: doPost, doGet: doGet, setup: setup, onOpen: onOpen, showLink: showLink, resetKey: resetKey, changeUrl: typeof changeUrl === "function" ? changeUrl : null, showDevices: typeof showDevices === "function" ? showDevices : null };');
   const api = run.apply(null, names.map((n) => globals[n]));
 
   return {
     api: api,
+    book: book,
     sheets: sheets,
     props: props,
     ui: ui,
