@@ -4,20 +4,22 @@ import { createCloud, gs } from './mock-cloud.mjs';
 import { deviceCode, isDoc, productDoc, saleDoc, tombDoc, settingDoc, stockDoc } from '../js/sync-core.js';
 
 const KEY = 'testkeyTESTKEY0123456789';
-const A = { id: 'deviceaaaa0001' };
-const B = { id: 'devicebbbb0002' };
+const A = { id: 'deviceaaaa0001', secret: 'a'.repeat(43) };
+const B = { id: 'devicebbbb0002', secret: 'b'.repeat(43) };
 
+// 這個檔測的是「核准之後」的資料收發，所以雲端設成一申請就當作擁有人已經打勾。
+// 申請、等待、核准、取消的規則在 tests/approve.test.mjs。
 function cloud() {
   let t = 1000000;
-  return createCloud({ key: KEY, now: () => (t += 1000) });
+  return createCloud({ key: KEY, now: () => (t += 1000), approve: 'auto' });
 }
 
 function hello(c, device) {
-  return c.handle({ v: 1, key: KEY, op: 'hello', device: device });
+  return c.handle({ v: 2, invite: KEY, op: 'join', device: device });
 }
 
 function sync(c, device, docs, since, limit) {
-  const req = { v: 1, key: KEY, op: 'sync', device: device, since: since === undefined ? 0 : since };
+  const req = { v: 2, op: 'sync', device: device, since: since === undefined ? 0 : since };
   if (docs) req.docs = docs;
   if (limit !== undefined) req.limit = limit;
   return c.handle(req);
@@ -28,29 +30,29 @@ const SALE = { id: 's1', no: '20261229-A0001', time: 1000, day: '2026-12-29', to
 
 // ---------- 核對 ----------
 
-test('鑰匙不對：拒絕，而且什麼都不寫', () => {
+test('連結碼不對：不能申請；沒申請過的裝置帶著連結碼也不能直接同步，什麼都不寫', () => {
   const c = cloud();
-  assert.deepEqual(c.handle({ v: 1, key: 'wrong', op: 'hello', device: A }), { ok: false, error: 'key' });
-  assert.deepEqual(c.handle({ v: 1, op: 'hello', device: A }), { ok: false, error: 'key' });
-  assert.deepEqual(c.handle({ v: 1, key: KEY + 'x', op: 'sync', device: A, since: 0, docs: [productDoc(TOTE)] }), { ok: false, error: 'key' });
+  assert.deepEqual(c.handle({ v: 2, invite: 'wrong', op: 'join', device: A }), { ok: false, error: 'invite' });
+  assert.deepEqual(c.handle({ v: 2, op: 'join', device: A }), { ok: false, error: 'invite' });
+  assert.deepEqual(c.handle({ v: 2, invite: KEY, op: 'sync', device: A, since: 0, docs: [productDoc(TOTE)] }), { ok: false, error: 'device' });
   assert.equal(c.rows.length, 0);
   assert.equal(c.devices.length, 0);
 });
 
 test('格式不對的請求：版本、動作、裝置識別碼', () => {
   const c = cloud();
-  assert.deepEqual(c.handle({ v: 2, key: KEY, op: 'hello', device: A }), { ok: false, error: 'request' });
-  assert.deepEqual(c.handle({ v: 1, key: KEY, op: 'other', device: A }), { ok: false, error: 'request' });
-  assert.deepEqual(c.handle({ v: 1, key: KEY, op: 'hello' }), { ok: false, error: 'request' });
-  assert.deepEqual(c.handle({ v: 1, key: KEY, op: 'hello', device: { id: 'short' } }), { ok: false, error: 'request' });
-  assert.deepEqual(c.handle({ v: 1, key: KEY, op: 'hello', device: { id: 'has space 0001' } }), { ok: false, error: 'request' });
-  assert.deepEqual(gs.handleRequest(null, { key: KEY }), { ok: false, error: 'request' });
+  assert.deepEqual(c.handle({ v: 3, invite: KEY, op: 'join', device: A }), { ok: false, error: 'request' });
+  assert.deepEqual(c.handle({ v: 2, invite: KEY, op: 'other', device: A }), { ok: false, error: 'request' });
+  assert.deepEqual(c.handle({ v: 2, invite: KEY, op: 'join' }), { ok: false, error: 'request' });
+  assert.deepEqual(c.handle({ v: 2, invite: KEY, op: 'join', device: { id: 'short', secret: A.secret } }), { ok: false, error: 'request' });
+  assert.deepEqual(c.handle({ v: 2, invite: KEY, op: 'join', device: { id: 'has space 0001', secret: A.secret } }), { ok: false, error: 'request' });
+  assert.deepEqual(gs.handleRequest(null, { invite: KEY }), { ok: false, error: 'request' });
   assert.equal(c.devices.length, 0);
 });
 
 // ---------- 登記裝置 ----------
 
-test('hello：依序配裝置編號與代號；同一台再問一次不變', () => {
+test('申請並核准：依序配裝置編號與代號；同一台再問一次不變', () => {
   const c = cloud();
   const first = hello(c, A);
   assert.equal(first.ok, true);
@@ -62,7 +64,7 @@ test('hello：依序配裝置編號與代號；同一台再問一次不變', () 
   assert.equal(c.devices.length, 2);
 });
 
-test('沒登記過的裝置不能同步', () => {
+test('沒申請過的裝置不能同步', () => {
   const c = cloud();
   assert.deepEqual(sync(c, A, [productDoc(TOTE)]), { ok: false, error: 'device' });
   assert.equal(c.rows.length, 0);
@@ -152,7 +154,7 @@ test('sync：一次超過 100 份、since 不是非負整數，都拒絕', () =>
   assert.deepEqual(sync(c, A, many), { ok: false, error: 'request' });
   assert.deepEqual(sync(c, A, undefined, -1), { ok: false, error: 'request' });
   assert.deepEqual(sync(c, A, undefined, 1.5), { ok: false, error: 'request' });
-  assert.deepEqual(c.handle({ v: 1, key: KEY, op: 'sync', device: A }), { ok: false, error: 'request' });
+  assert.deepEqual(c.handle({ v: 2, op: 'sync', device: A }), { ok: false, error: 'request' });
   assert.equal(c.rows.length, 0);
 });
 
@@ -269,7 +271,7 @@ test('小程式認得兩套 App：POS 與寄賣進銷存，各有自己的連結
 test('資料種類照 App 檢查：寄賣進銷存收 item／vendor／record，不收 POS 的 product；POS 反過來', () => {
   const item = { k: 'item', i: 'i1', a: 5, v: { id: 'i1', name: '品項' } };
   const record = { k: 'record', i: 'r1', a: 6, v: { id: 'r1', type: 'in' } };
-  const stock = createCloud({ key: KEY, now: () => 1000, app: 'stock' });
+  const stock = createCloud({ key: KEY, now: () => 1000, app: 'stock', approve: 'auto' });
   hello(stock, A);
   assert.equal(sync(stock, A, [item, record]).ok, true);
   assert.deepEqual(sync(stock, A, [productDoc(TOTE)]), { ok: false, error: 'request' });

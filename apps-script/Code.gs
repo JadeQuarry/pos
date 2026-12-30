@@ -29,6 +29,9 @@ var JSON_CELLS = 5;        // 內容最多分成幾格
 var CELL_CHARS = 45000;    // 一格最多放幾個字（試算表一格的上限是 50000）
 var MAX_PUSH = 100;        // 一次最多收幾份
 var MAX_PULL = 500;        // 一次最多回傳幾列
+var MAX_WAITING = 5;       // 等待核准的新申請最多幾筆
+var WAIT_MS = 7 * 24 * 60 * 60 * 1000;   // 等待超過這麼久沒核准，下一筆申請進來時移除
+var NAME_MAX = 20;         // 裝置名稱最多幾個字
 
 // ---------- 判斷邏輯（不依賴 Google 的服務，測試時跑的是同一份）----------
 
@@ -116,67 +119,191 @@ function refuse(error) {
   return { ok: false, error: error };
 }
 
-// 處理一次請求。env 把某一套 App 的兩個分頁包起來：
-// { key, kinds, now(), lastRev(), append(rows), read(since, limit), devices(), addDevice(device) }
-function handleRequest(req, env) {
-  if (!req || typeof req !== 'object' || req.v !== 1) return refuse('request');
-  if (typeof req.key !== 'string' || !env.key || req.key !== env.key) return refuse('key');
-  var id = req.device && typeof req.device.id === 'string' ? req.device.id : '';
-  if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return refuse('request');
+// ---------- 誰可以連：連結碼只能申請，擁有人在試算表打勾才算數 ----------
 
-  var devices = env.devices();
-  var mine = null;
+function findDevice(devices, id) {
   for (var n = 0; n < devices.length; n++) {
-    if (devices[n].id === id) mine = devices[n];
+    if (devices[n].id === id) return devices[n];
+  }
+  return null;
+}
+
+function hasNo(row) {
+  return isWhole(row.no) && row.no >= 1;
+}
+
+// 裝置名稱是申請的人填的：去掉換行與頭尾空白、最多 NAME_MAX 個字，沒填就寫「裝置」。
+// 開頭是危險的字就補一個空白（和摘要欄同一個做法）。
+function deviceNameOf(name) {
+  var text = typeof name === 'string' ? name : '';
+  text = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '');
+  text = text.substring(0, NAME_MAX).replace(/\s+$/, '');
+  return safeSummary(text === '' ? '裝置' : text);
+}
+
+// 一列現在的狀態。打勾＝已核准；沒打勾但核准過＝已取消；其餘＝等待核准。
+function deviceStateOf(row) {
+  if (row.ok === true) return 'approved';
+  return row.okAt ? 'revoked' : 'pending';
+}
+
+// 四位數的核對碼，同一個分頁裡不重複。它不是密碼，只是讓擁有人對得上是哪一列。
+function newCheck(devices, env) {
+  var used = {};
+  for (var n = 0; n < devices.length; n++) {
+    if (devices[n].check) used[devices[n].check] = true;
+  }
+  for (var tries = 0; tries < 200; tries++) {
+    var picked = env.pick();
+    var text = ('0000' + (isWhole(picked) && picked >= 0 ? picked % 10000 : 0)).slice(-4);
+    if (!used[text]) return text;
+  }
+  // 抽了很多次都重複（幾乎不可能）：從 0000 起找第一個沒用過的。
+  for (var k = 0; k < 10000; k++) {
+    var next = ('0000' + k).slice(-4);
+    if (!used[next]) return next;
+  }
+  return '0000';
+}
+
+// 已核准的列：還沒有編號就給一個（接在用過的最大編號後面，刪掉列也不會重發），
+// 還沒寫核准時間就寫上；「最後連線」一天只寫一次。
+function admit(row, env) {
+  var now = env.now();
+  var patch = {};
+  var changed = false;
+  if (!hasNo(row)) {
+    var top = env.topNo();
+    patch.no = (isWhole(top) && top > 0 ? top : 0) + 1;
+    patch.code = deviceCodeOf(patch.no);
+    env.setTopNo(patch.no);
+    changed = true;
+  }
+  if (!row.okAt) {
+    patch.okAt = env.stamp(now);
+    changed = true;
+  }
+  var today = env.day(now);
+  if (row.seenOn !== today) {
+    patch.seenOn = today;
+    changed = true;
+  }
+  if (changed) {
+    env.setDevice(row.id, patch);
+    for (var key in patch) {
+      if (Object.prototype.hasOwnProperty.call(patch, key)) row[key] = patch[key];
+    }
+  }
+}
+
+// 告訴裝置它現在的狀態。等待與已取消的裝置只拿得到自己的核對碼，沒有任何資料。
+function answerState(row, env) {
+  var state = deviceStateOf(row);
+  if (state !== 'approved') return { ok: true, state: state, check: row.check, time: env.now() };
+  admit(row, env);
+  return { ok: true, state: 'approved', device: { no: row.no, code: row.code }, rev: env.lastRev(), time: env.now() };
+}
+
+// 申請（join）：新裝置加一列；從舊版搬過來的列由原本那台認領。兩種都要連結碼，而且一律先不打勾。
+// 回 null 表示可以繼續（mine 已經是它的列）；否則回拒絕的原因。
+function joinDevice(req, env, devices, mine, id, hash) {
+  if (typeof req.invite !== 'string' || !env.invite || req.invite !== env.invite) return refuse('invite');
+  var now = env.now();
+  if (mine) {
+    // 舊版搬過來的列。把勾拿掉：不讓「先被打勾、後來才有人來認領」的列直接通過。
+    var patch = { hash: hash, ok: false, askedAt: env.stamp(now), askedMs: now };
+    if (!mine.check) patch.check = newCheck(devices, env);
+    if (!mine.name) patch.name = deviceNameOf(req.device.name);
+    env.setDevice(id, patch);
+    return null;
+  }
+  // 新的申請。先清掉等太久的，再看等待中的是不是已經太多。
+  var waiting = 0;
+  for (var n = 0; n < devices.length; n++) {
+    var d = devices[n];
+    if (d.ok === true || d.okAt || hasNo(d)) continue;
+    if (isWhole(d.askedMs) && now - d.askedMs > WAIT_MS) env.dropDevice(d.id);
+    else waiting += 1;
+  }
+  if (waiting >= MAX_WAITING) return refuse('full');
+  env.addDevice({
+    id: id, no: '', code: '', check: newCheck(env.devices(), env), name: deviceNameOf(req.device.name),
+    hash: hash, ok: false, askedAt: env.stamp(now), askedMs: now, okAt: '', seenOn: ''
+  });
+  return null;
+}
+
+// 處理一次請求。env 把某一套 App 的兩個分頁包起來：
+// { invite, kinds, now(), lastRev(), append(rows), read(since, limit),
+//   hash(text), pick(), stamp(ms), day(ms),
+//   devices(), addDevice(row), setDevice(id, patch), dropDevice(id), topNo(), setTopNo(n) }
+// 裝置分頁的一列：{ id, no, code, check, name, hash, ok, askedAt, askedMs, okAt, seenOn }
+function handleRequest(req, env) {
+  if (!req || typeof req !== 'object') return refuse('request');
+  // 舊版 App 送來的：請它先更新。1.4.0 起的 App 看到 need 就改用第 2 版。
+  if (req.v === 1) return { ok: false, error: 'request', need: 2 };
+  if (req.v !== 2) return refuse('request');
+  var op = req.op;
+  if (op !== 'join' && op !== 'hello' && op !== 'sync' && op !== 'invite') return refuse('request');
+  var id = req.device && typeof req.device.id === 'string' ? req.device.id : '';
+  var secret = req.device && typeof req.device.secret === 'string' ? req.device.secret : '';
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(id) || !/^[A-Za-z0-9_-]{40,64}$/.test(secret)) return refuse('request');
+
+  var hash = env.hash(secret);
+  var devices = env.devices();
+  var mine = findDevice(devices, id);
+
+  if (op === 'join' && (!mine || !mine.hash)) {
+    var refused = joinDevice(req, env, devices, mine, id, hash);
+    if (refused) return refused;
+    mine = findDevice(env.devices(), id);
+    if (!mine) return refuse('server');
   }
 
-  if (req.op === 'hello') {
-    if (!mine) {
-      mine = { no: devices.length + 1, id: id };
-      mine.code = deviceCodeOf(mine.no);
-      env.addDevice(mine);
-    }
-    return { ok: true, device: { no: mine.no, code: mine.code }, rev: env.lastRev(), time: env.now() };
+  // 從這裡開始，憑的是裝置密碼，不看連結碼。
+  if (!mine || !mine.hash) return refuse('device');
+  if (mine.hash !== hash) return refuse('secret');
+  if (op === 'join' || op === 'hello') return answerState(mine, env);
+
+  var state = deviceStateOf(mine);
+  if (state !== 'approved') return refuse(state);   // pending 或 revoked
+  admit(mine, env);
+
+  if (op === 'invite') return { ok: true, invite: env.invite };
+
+  var docs = req.docs === undefined ? [] : req.docs;
+  if (!Array.isArray(docs) || docs.length > MAX_PUSH) return refuse('request');
+  if (!isWhole(req.since) || req.since < 0) return refuse('request');
+  for (var d = 0; d < docs.length; d++) {
+    if (!isDocShape(docs[d], env.kinds)) return refuse('request');
+    if (!splitJson(jsonOf(docs[d]))) return refuse('request');   // 內容太長，五格放不下
+  }
+  var limit = isWhole(req.limit) && req.limit > 0 ? Math.min(req.limit, MAX_PULL) : MAX_PULL;
+
+  if (docs.length > 0) {
+    var rev = env.lastRev();
+    var time = new Date(env.now()).toISOString();
+    var rows = [];
+    for (var k = 0; k < docs.length; k++) rows.push(docToRow(rev + k + 1, time, mine.code, docs[k]));
+    env.append(rows);
   }
 
-  if (req.op === 'sync') {
-    if (!mine) return refuse('device');
-    var docs = req.docs === undefined ? [] : req.docs;
-    if (!Array.isArray(docs) || docs.length > MAX_PUSH) return refuse('request');
-    if (!isWhole(req.since) || req.since < 0) return refuse('request');
-    for (var d = 0; d < docs.length; d++) {
-      if (!isDocShape(docs[d], env.kinds)) return refuse('request');
-      if (!splitJson(jsonOf(docs[d]))) return refuse('request');   // 內容太長，五格放不下
+  var last = env.lastRev();
+  var got = env.read(req.since, limit);
+  var out = [];
+  for (var g = 0; g < got.length; g++) {
+    var one;
+    try {
+      one = rowToDoc(got[g]);
+    } catch (err) {
+      // 這一列讀不懂（多半是被手動改過）：標成壞掉讓裝置略過，免得所有裝置都卡在這一列。
+      one = { bad: 1 };
     }
-    var limit = isWhole(req.limit) && req.limit > 0 ? Math.min(req.limit, MAX_PULL) : MAX_PULL;
-
-    if (docs.length > 0) {
-      var rev = env.lastRev();
-      var time = new Date(env.now()).toISOString();
-      var rows = [];
-      for (var k = 0; k < docs.length; k++) rows.push(docToRow(rev + k + 1, time, mine.code, docs[k]));
-      env.append(rows);
-    }
-
-    var last = env.lastRev();
-    var got = env.read(req.since, limit);
-    var out = [];
-    for (var g = 0; g < got.length; g++) {
-      var one;
-      try {
-        one = rowToDoc(got[g]);
-      } catch (err) {
-        // 這一列讀不懂（多半是被手動改過）：標成壞掉讓裝置略過，免得所有裝置都卡在這一列。
-        one = { bad: 1 };
-      }
-      one.r = req.since + g + 1;   // 流水號照位置算，不依賴儲存格裡的數字
-      out.push(one);
-    }
-    var reached = out.length > 0 ? out[out.length - 1].r : req.since;
-    return { ok: true, docs: out, rev: last, more: reached < last, time: env.now() };
+    one.r = req.since + g + 1;   // 流水號照位置算，不依賴儲存格裡的數字
+    out.push(one);
   }
-
-  return refuse('request');
+  var reached = out.length > 0 ? out[out.length - 1].r : req.since;
+  return { ok: true, docs: out, rev: last, more: reached < last, time: env.now() };
 }
 
 // ---------- 以下只在 Google Apps Script 裡執行 ----------
@@ -363,5 +490,5 @@ function resetKey() {
 
 // 讓測試可以直接載入判斷邏輯；在 Apps Script 裡沒有 module，這一行不會執行。
 if (typeof module !== 'undefined') {
-  module.exports = { APPS: APPS, handleRequest: handleRequest, docToRow: docToRow, rowToDoc: rowToDoc, deviceCodeOf: deviceCodeOf, isDocShape: isDocShape };
+  module.exports = { APPS: APPS, handleRequest: handleRequest, docToRow: docToRow, rowToDoc: rowToDoc, deviceCodeOf: deviceCodeOf, isDocShape: isDocShape, deviceNameOf: deviceNameOf, deviceStateOf: deviceStateOf };
 }
