@@ -157,3 +157,53 @@ export function stockAfter(stock, sales, voided, productId) {
   });
   return n;
 }
+
+// ---------- 裝置的身分與名稱 ----------
+// 連結要擁有人核准：每台裝置有自己的裝置密碼，申請時附上一個給擁有人認的名稱。
+
+const SECRET_BYTES = 32;
+const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+export const NAME_MAX = 20;   // 裝置名稱最多幾個字（小程式也是這個數字）
+
+// 產生一組裝置密碼：32 個亂數位元組，寫成 43 個字（英數、- 和 _）。
+// fill(bytes) 負責把亂數填進去（正式環境是 crypto.getRandomValues）。
+export function newSecret(fill) {
+  const bytes = new Uint8Array(SECRET_BYTES);
+  fill(bytes);
+  let out = '';
+  for (let n = 0; n < bytes.length; n += 3) {
+    const a = bytes[n];
+    const b = n + 1 < bytes.length ? bytes[n + 1] : 0;
+    const c = n + 2 < bytes.length ? bytes[n + 2] : 0;
+    out += B64URL.charAt(a >> 2) + B64URL.charAt(((a & 3) << 4) | (b >> 4));
+    if (n + 1 < bytes.length) out += B64URL.charAt(((b & 15) << 2) | (c >> 6));
+    if (n + 2 < bytes.length) out += B64URL.charAt(c & 63);
+  }
+  return out;
+}
+
+// 從瀏覽器自己報的名稱猜這是哪一種裝置，當成名稱的預設值。猜不出來就寫「裝置」。
+// touchPoints：螢幕同時認得幾根手指。新的 iPad 會自稱是 Mac，靠這個分辨。
+export function guessDeviceName(userAgent, touchPoints) {
+  const ua = typeof userAgent === 'string' ? userAgent : '';
+  if (/iPhone|iPod/.test(ua)) return 'iPhone';
+  if (/iPad/.test(ua)) return 'iPad';
+  if (/Android/.test(ua)) return /Mobile/.test(ua) ? 'Android 手機' : 'Android 平板';
+  if (/Macintosh/.test(ua)) return touchPoints > 1 ? 'iPad' : 'Mac';
+  if (/Windows/.test(ua)) return 'Windows 電腦';
+  if (/CrOS/.test(ua)) return 'Chromebook';
+  if (/Linux/.test(ua)) return 'Linux 電腦';
+  return '裝置';
+}
+
+// 使用者填的裝置名稱：換行變空白、去掉頭尾空白、最多 NAME_MAX 個字。不是文字或沒填回空字串。
+export function cleanName(text) {
+  if (typeof text !== 'string') return '';
+  return text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX).trim();
+}
+
+// 等待核准時多久問一次：已經等了 elapsedMs 毫秒。
+export function waitDelay(elapsedMs) {
+  if (!(elapsedMs >= 120000)) return 5000;
+  return elapsedMs < 600000 ? 15000 : 60000;
+}

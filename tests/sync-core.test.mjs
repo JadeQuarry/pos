@@ -186,3 +186,77 @@ test('上限的數值', () => {
   assert.equal(PUSH_LIMIT, 100);
   assert.equal(PULL_LIMIT, 500);
 });
+
+// ---------- 裝置的身分與名稱（1.4.0：連結要擁有人核准）----------
+
+import { newSecret, guessDeviceName, cleanName, waitDelay } from '../js/sync-core.js';
+
+test('newSecret：向亂數來源要 32 個位元組，轉成 43 個字，只有英數、- 和 _', () => {
+  let asked = null;
+  const counting = (bytes) => { asked = bytes; for (let n = 0; n < bytes.length; n++) bytes[n] = n * 7 + 1; };
+  const one = newSecret(counting);
+  assert.ok(asked instanceof Uint8Array);
+  assert.equal(asked.length, 32);
+  assert.match(one, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(newSecret(counting), one, '同樣的位元組得到同樣的字');
+  const other = newSecret((bytes) => { for (let n = 0; n < bytes.length; n++) bytes[n] = 255 - n; });
+  assert.match(other, /^[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(other, one);
+  // 和標準的 base64url 寫法一致（對得起來，之後要換做法也不會認不得）。
+  const bytes = new Uint8Array(32);
+  counting(bytes);
+  assert.equal(one, Buffer.from(bytes).toString('base64url'));
+  assert.equal(newSecret((b) => { b.fill(255); }), '_'.repeat(42) + '8');
+});
+
+test('guessDeviceName：從瀏覽器自己報的名稱猜是哪一種裝置，猜不出來就寫「裝置」', () => {
+  const ua = {
+    iphone: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+    ipadOld: 'Mozilla/5.0 (iPad; CPU OS 12_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/12.1 Mobile/15E148 Safari/604.1',
+    mac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15',
+    phone: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+    tablet: 'Mozilla/5.0 (Linux; Android 13; SM-X200) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+    windows: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+    chromebook: 'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+    linux: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+  };
+  assert.equal(guessDeviceName(ua.iphone, 5), 'iPhone');
+  assert.equal(guessDeviceName(ua.ipadOld, 5), 'iPad');
+  // 新的 iPad 會自稱是 Mac；有觸控螢幕的「Mac」其實是 iPad。
+  assert.equal(guessDeviceName(ua.mac, 5), 'iPad');
+  assert.equal(guessDeviceName(ua.mac, 0), 'Mac');
+  assert.equal(guessDeviceName(ua.mac), 'Mac');
+  assert.equal(guessDeviceName(ua.phone, 5), 'Android 手機');
+  assert.equal(guessDeviceName(ua.tablet, 5), 'Android 平板');
+  assert.equal(guessDeviceName(ua.windows, 0), 'Windows 電腦');
+  assert.equal(guessDeviceName(ua.windows, 10), 'Windows 電腦');
+  assert.equal(guessDeviceName(ua.chromebook, 0), 'Chromebook');
+  assert.equal(guessDeviceName(ua.linux, 0), 'Linux 電腦');
+  assert.equal(guessDeviceName('', 0), '裝置');
+  assert.equal(guessDeviceName(undefined), '裝置');
+  assert.equal(guessDeviceName('SomethingElse/1.0', 0), '裝置');
+});
+
+test('cleanName：去掉頭尾空白與換行、最多 20 個字；不是文字就當成沒填', () => {
+  assert.equal(cleanName('  櫃台平板 '), '櫃台平板');
+  assert.equal(cleanName('櫃台\n平板\t二號'), '櫃台 平板 二號');
+  assert.equal(cleanName('一二三四五六七八九十一二三四五六七八九十多出來的'), '一二三四五六七八九十一二三四五六七八九十');
+  assert.equal(cleanName('一二三四五六七八九十一二三四五六七八九 尾巴'), '一二三四五六七八九十一二三四五六七八九', '截斷後結尾的空白也拿掉');
+  assert.equal(cleanName('   '), '');
+  assert.equal(cleanName(''), '');
+  assert.equal(cleanName(undefined), '');
+  assert.equal(cleanName(123), '');
+});
+
+test('waitDelay：等待核准時，前 2 分鐘每 5 秒問一次，之後到第 10 分鐘每 15 秒，再之後每分鐘', () => {
+  assert.equal(waitDelay(0), 5000);
+  assert.equal(waitDelay(119999), 5000);
+  assert.equal(waitDelay(120000), 15000);
+  assert.equal(waitDelay(599999), 15000);
+  assert.equal(waitDelay(600000), 60000);
+  assert.equal(waitDelay(24 * 3600 * 1000), 60000);
+  // 時間被往回調、或沒有記下開始的時間：當成剛開始等。
+  assert.equal(waitDelay(-5000), 5000);
+  assert.equal(waitDelay(NaN), 5000);
+  assert.equal(waitDelay(undefined), 5000);
+});
