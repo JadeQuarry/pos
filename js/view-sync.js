@@ -722,6 +722,10 @@ export function initSync(ctx) {
     if (!dlgShare.open || !code) return;
     shareCode = code;
     $('#syncShareCode').textContent = code;
+    // 雲端的小程式還是舊版時，連結碼仍然等於鑰匙：照實寫，不要讓人以為外流也沒關係。
+    $('#syncShareNote').textContent = sync.linkCode() !== ''
+      ? '雲端的小程式還是舊版：這組連結碼等於鑰匙，拿到的人可以讀寫整份資料。不要傳給別人，也不要把這個畫面截圖貼到公開的地方。更新小程式之後，連結碼就只能用來申請，要擁有人打勾才連得上。'
+      : '新裝置申請之後會顯示核對碼，要擁有人在試算表的「裝置-POS」分頁把它打勾才連得上。連結碼本身只能用來申請；還是不要公開張貼，免得有人亂申請。';
     try {
       drawQr($('#syncQr'), location.origin + location.pathname + '#link=' + code);
       $('#syncQr').hidden = false;

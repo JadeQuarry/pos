@@ -485,6 +485,13 @@ test('小程式還是舊版：連結失效（鑰匙被重設）時標示「同�
   const cloud = oldCloud();
   const a = await h.open(PHONE, [TOTE, POUCH], { cloud });
   await linkByPaste(a);
+  // 舊版小程式的連結碼等於鑰匙：「連結新裝置」要照實警告。
+  await a.locator('#btnSyncShare').click();
+  await waitVisible(a, '#dlgSyncShare');
+  await waitText(a, '#syncShareCode', CODE);
+  assert.match(await textOf(a, '#syncShareNote'), /還是舊版[\s\S]*等於鑰匙[\s\S]*可以讀寫整份資料/);
+  await a.locator('#btnSyncShareClose').click();
+  await waitHidden(a, '#dlgSyncShare');
   cloud.setKey('anotherkeyANOTHERKEY0000');
   await sell(a, TOTE);
   await waitChip(a, '同步失敗');
@@ -506,6 +513,8 @@ test('「連結新裝置」：顯示 QR 碼與連結碼，可以複製', async (
   await a.locator('#btnSyncShare').click();
   await waitVisible(a, '#dlgSyncShare');
   await waitText(a, '#syncShareCode', CODE);
+  assert.match(await textOf(a, '#syncShareNote'), /只能用來申請/);
+  assert.equal((await textOf(a, '#syncShareNote')).indexOf('等於鑰匙'), -1);
   const qr = await a.evaluate(() => {
     const canvas = document.querySelector('#syncQr');
     const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
