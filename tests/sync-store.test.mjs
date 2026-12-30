@@ -593,7 +593,7 @@ test('applyRemote：商品排列順序以比較晚排的為準；格式不對的
   // 壞掉的內容：整份不收
   const many = [];
   for (let n = 0; n < 5001; n++) many.push('p' + n);
-  for (const bad of ['a,b', null, { 0: 'a', length: 1 }, ['a', 7], ['a', ''], ['x'.repeat(101)], many]) {
+  for (const bad of ['a,b', null, { 0: 'a', length: 1 }, ['a', 7], ['a', ['b']], ['a', ''], ['x'.repeat(101)], many]) {
     assert.deepEqual(await store.applyRemote([settingDoc('productOrder', bad, 999)]), NONE, JSON.stringify(bad).slice(0, 40));
   }
   assert.deepEqual(await store.getMeta('productOrder'), []);

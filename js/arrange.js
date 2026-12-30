@@ -6,8 +6,8 @@
 //   .tile-slot    虛線框：放開之後它會落在這裡
 //   .tile-ghost   跟著手指走的那一個（放在清單外面，不佔清單的位置，也不擋住下面的商品牌）
 
-const PICK_MS = 250;     // 手指、觸控筆：按住這麼久才拿起來；還沒拿起來就滑動，是在捲動清單
-const MOUSE_PX = 4;      // 滑鼠：按住移動這麼多就拿起來
+const PICK_MS = 250;     // 按住這麼久才拿起來；手指還沒拿起來就滑動，是在捲動清單
+const MOUSE_PX = 4;      // 滑鼠不用等：按住移動這麼多就拿起來
 const SWIPE_PX = 8;      // 手指還沒拿起來就移動這麼多：當成捲動，這一下不拿了
 const EDGE_PX = 48;      // 拖到離清單上緣或下緣這麼近，清單開始自動捲
 const SCROLL_PX = 14;    // 自動捲：每畫一格畫面最多捲這麼多
@@ -39,8 +39,9 @@ export function initArrange(list, opts) {
     drag.ghost.style.left = (drag.x - drag.offX) + 'px';
     drag.ghost.style.top = (drag.y - drag.offY) + 'px';
     const under = document.elementFromPoint(drag.x, drag.y);
+    // 浮著的那一個不會被點到（pointer-events: none），被拿起來的那一個藏著，所以點到的 .tile 一定是清單裡別的商品牌。
     const over = under && under.closest ? under.closest('.tile') : null;
-    if (!over || over.parentNode !== list) return;
+    if (!over) return;
     const slotFirst = drag.slot.compareDocumentPosition(over) & Node.DOCUMENT_POSITION_FOLLOWING;
     list.insertBefore(drag.slot, slotFirst ? over.nextSibling : over);
   }
@@ -96,7 +97,6 @@ export function initArrange(list, opts) {
     const d = drag;
     if (!d) return;
     drag = null;
-    if (frame) { cancelAnimationFrame(frame); frame = 0; }
     if (commit) list.insertBefore(d.tile, d.slot);
     if (d.slot.parentNode) d.slot.parentNode.removeChild(d.slot);
     if (d.ghost.parentNode) d.ghost.parentNode.removeChild(d.ghost);
@@ -108,13 +108,13 @@ export function initArrange(list, opts) {
   }
 
   list.addEventListener('pointerdown', function (e) {
-    if (!on || drag || e.isPrimary === false) return;
+    if (!on || drag) return;
     clearPend();
     const tile = e.target.closest('.tile');
     const mouse = e.pointerType === 'mouse';
-    if (!tile || tile.parentNode !== list || (mouse && e.button !== 0)) return;
+    if (!tile || (mouse && e.button !== 0)) return;
     pend = { tile: tile, x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, id: e.pointerId, mouse: mouse, timer: 0 };
-    if (!mouse) pend.timer = setTimeout(pickup, PICK_MS);
+    pend.timer = setTimeout(pickup, PICK_MS);
   });
 
   // 手指可能移到清單外面，所以移動、放開都聽整個視窗。

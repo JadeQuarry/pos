@@ -395,7 +395,7 @@ export function searchProducts(products, query, category) {
 export function orderProducts(products, order) {
   const rank = Object.create(null);
   (Array.isArray(order) ? order : []).forEach(function (id, n) {
-    if (typeof id === 'string' && !(id in rank)) rank[id] = n;
+    if (!(id in rank)) rank[id] = n;   // 重複的編號以第一次出現的位置為準
   });
   const listed = [];
   const rest = [];

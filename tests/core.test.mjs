@@ -559,6 +559,8 @@ test('orderProducts：清單裡的照清單順序排前面，其餘照品名排�
 test('orderProducts：清單裡有已刪除的、重複的、不是字串的編號都略過', () => {
   const list = [P('a', '甲'), P('b', '乙')];
   assert.deepEqual(orderProducts(list, ['x', 'b', 7, 'b', 'a', null]).map(p => p.id), ['b', 'a']);
+  // 重複的編號以第一次出現的位置為準
+  assert.deepEqual(orderProducts(list, ['b', 'a', 'b']).map(p => p.id), ['b', 'a']);
   // 編號剛好和物件內建的名字一樣也不會出錯
   const odd = [P('constructor', '甲'), P('toString', '乙'), P('a', '丙')];
   assert.deepEqual(orderProducts(odd, ['a']).map(p => p.id)[0], 'a');

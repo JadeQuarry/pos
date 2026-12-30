@@ -15,11 +15,11 @@ const ALL = [TOTE, POUCH, COASTER];
 const PICK = 250;      // 和 js/arrange.js 的 PICK_MS 一致：手指按住這麼久才拿起來
 const HOLD = 700;      // 一般模式「按住取消」的時間（js/view-checkout.js 的 HOLD_MS）
 
-// 很多商品：名稱是「品 01」「品 02」…，清單一定要捲動才看得完。
+// 很多商品：名稱是「品 001」「品 002」…（照品名排就是照號碼排），清單一定要捲動才看得完。
 function manyProducts(count) {
   const list = [];
   for (let n = 1; n <= count; n++) {
-    list.push({ id: 'm' + n, barcode: '', name: '品 ' + String(n).padStart(2, '0'), category: '', price: 10 * n, stock: null, createdAt: n, updatedAt: n });
+    list.push({ id: 'm' + n, barcode: '', name: '品 ' + String(n).padStart(3, '0'), category: '', price: 10 * n, stock: null, createdAt: n, updatedAt: n });
   }
   return list;
 }
@@ -141,6 +141,22 @@ test('進入調整模式時，搜尋和分類會清掉，顯示全部商品', as
   await waitCount(page, '#pickerList .tile', 1);
   await page.locator('#btnArrange').click();
   await waitCount(page, '#pickerList .tile', 3);
+  await page.locator('#btnArrangeDone').click();
+  await waitCount(page, '#pickerList .tile', 3);
+  assert.equal(await page.locator('#pickerCats [data-cat=""]').getAttribute('aria-pressed'), 'true', '回到「全部」');
+});
+
+test('調整位置時在條碼框輸入品名搜尋：清單還是列出全部商品（搬的是整份清單的位置）', async () => {
+  const page = await h.open(TABLET, ALL);
+  await page.locator('#btnArrange').click();
+  await page.locator('#scanBox').fill('袋');
+  await page.locator('#scanBox').press('Enter');
+  await page.waitForTimeout(200);
+  await waitCount(page, '#pickerList .tile', 3);
+  const first = await ids(page);
+  await mouseDrag(page, first[2], first[0]);
+  assert.deepEqual(await dbMeta(page, 'productOrder'), [first[2], first[0], first[1]]);
+  noErrors(page);
 });
 
 test('手機：調整模式開著時按視窗右上角的「完成」，視窗關掉；再打開是一般模式', async () => {
@@ -209,6 +225,7 @@ test('拖曳的時候：被拖的商品浮在游標下面、原位是一個虛�
   await page.locator('#btnArrange').click();
   const a = await centerOf(page, first[0]);
   const b = await centerOf(page, first[1]);
+  const size = await tile(page, first[0]).boundingBox();
   await page.mouse.move(a.x, a.y);
   await page.mouse.down();
   assert.equal(await leftovers(page), 0, '還沒動，還沒拿起來');
@@ -224,6 +241,11 @@ test('拖曳的時候：被拖的商品浮在游標下面、原位是一個虛�
   assert.equal(await page.locator('#pickerList .tile.lifted').count(), 1);
   assert.equal(await tile(page, first[0]).isVisible(), false, '原本那一個先藏起來');
   assert.equal(await page.locator('#pickerList').evaluate((el) => el.classList.contains('dragging')), true);
+  // 虛線框和浮著的那一個，大小都和原本的商品牌一樣（浮著的略大一點點）
+  const slot = await page.locator('#pickerList .tile-slot').boundingBox();
+  assert.ok(Math.abs(slot.height - size.height) <= 1 && Math.abs(slot.width - size.width) <= 1, JSON.stringify([slot, size]));
+  const lifted = await page.locator('.tile-ghost').boundingBox();
+  assert.ok(lifted.width >= size.width && lifted.width <= size.width * 1.1 && lifted.height >= size.height && lifted.height <= size.height * 1.1, JSON.stringify([lifted, size]));
   // 浮著的那一個跟著游標走，而且不擋住下面的商品
   await page.mouse.move(b.x, b.y, { steps: 5 });
   const ghost = await page.locator('.tile-ghost').boundingBox();
@@ -249,6 +271,23 @@ test('拿起來又放回原位：順序不變，也不會存檔', async () => {
   assert.deepEqual(await ids(page), first);
   assert.equal(await leftovers(page), 0);
   assert.equal(await dbMeta(page, 'productOrder'), null);
+});
+
+test('不在調整模式時，拖商品不會搬動它（那是點選用的）', async () => {
+  const page = await h.open(TABLET, ALL);
+  const first = await ids(page);
+  await mouseDrag(page, first[2], first[0]);
+  await page.waitForTimeout(PICK + 100);
+  assert.equal(await leftovers(page), 0);
+  assert.deepEqual(await ids(page), first);
+  assert.equal(await dbMeta(page, 'productOrder'), null);
+  // 進去又出來之後也一樣
+  await page.locator('#btnArrange').click();
+  await page.locator('#btnArrangeDone').click();
+  await mouseDrag(page, first[2], first[0]);
+  assert.equal(await leftovers(page), 0);
+  assert.deepEqual(await ids(page), first);
+  noErrors(page);
 });
 
 // ---------- 調整模式裡不會誤加、誤取消 ----------
@@ -344,6 +383,111 @@ test('手指拖曳中清單不會跟著捲動（否則商品會從手指下面�
   noErrors(page);
 });
 
+// 從頁面裡送出一個手指的訊號（不經過瀏覽器的手勢判斷，用來單獨檢查這邊自己的規則）。
+function finger(page, type, id, x, y) {
+  return page.evaluate((a) => {
+    const target = a.type === 'pointerdown' ? document.elementFromPoint(a.x, a.y) : window;
+    target.dispatchEvent(new PointerEvent(a.type, { bubbles: true, cancelable: true, pointerId: a.id, pointerType: 'touch', isPrimary: true, clientX: a.x, clientY: a.y }));
+  }, { type: type, id: id, x: x, y: y });
+}
+
+test('手指還沒浮起來就移動了：這一下不拿（就算瀏覽器沒有把它當成捲動收走）；沒移動的才會浮起來', async () => {
+  const page = await h.open(TABLET, ALL);
+  const first = await ids(page);
+  await page.locator('#btnArrange').click();
+  const a = await centerOf(page, first[0]);
+  await finger(page, 'pointerdown', 71, a.x, a.y);
+  await finger(page, 'pointermove', 71, a.x + 30, a.y);
+  await page.waitForTimeout(PICK + 120);
+  assert.equal(await leftovers(page), 0, '移動過的那一下沒有拿起來');
+  await finger(page, 'pointerup', 71, a.x + 30, a.y);
+  // 對照：按著不動（只抖了一點點），時間到就浮起來；這段時間別的手指在別處移動也不影響
+  await finger(page, 'pointerdown', 72, a.x, a.y);
+  await finger(page, 'pointermove', 72, a.x + 3, a.y + 3);
+  await finger(page, 'pointermove', 99, a.x + 200, a.y + 200);
+  await page.waitForTimeout(PICK + 120);
+  assert.equal(await page.locator('.tile-ghost').count(), 1);
+  await finger(page, 'pointerup', 72, a.x + 3, a.y + 3);
+  assert.equal(await leftovers(page), 0);
+  assert.deepEqual(await ids(page), first);
+  noErrors(page);
+});
+
+test('拖曳中別的手指碰到、移動、放開：都不影響正在拖的那一個', async () => {
+  const page = await h.open(TABLET, ALL);
+  const first = await ids(page);
+  await page.locator('#btnArrange').click();
+  const a = await centerOf(page, first[0]);
+  const b = await centerOf(page, first[1]);
+  const c = await centerOf(page, first[2]);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(a.x + 6, a.y + 6);
+  await page.mouse.move(b.x, b.y, { steps: 5 });
+  const before = await page.locator('.tile-ghost').boundingBox();
+  await finger(page, 'pointerdown', 81, c.x, c.y);
+  await page.waitForTimeout(PICK + 120);
+  assert.equal(await page.locator('.tile-ghost').count(), 1, '沒有多拿起一個');
+  assert.equal(await page.locator('#pickerList .tile-slot').count(), 1);
+  await finger(page, 'pointermove', 81, 5, 5);
+  assert.deepEqual(await page.locator('.tile-ghost').boundingBox(), before, '浮著的那一個沒有被別的手指帶走');
+  await finger(page, 'pointerup', 81, 5, 5);
+  assert.equal(await page.locator('.tile-ghost').count(), 1, '別的手指放開，不會把正在拖的放下');
+  await page.mouse.up();
+  assert.equal(await leftovers(page), 0);
+  assert.deepEqual(await ids(page), [first[1], first[0], first[2]]);
+  noErrors(page);
+});
+
+test('滑鼠右鍵拖不動商品', async () => {
+  const page = await h.open(TABLET, ALL);
+  const first = await ids(page);
+  await page.locator('#btnArrange').click();
+  const a = await centerOf(page, first[0]);
+  const b = await centerOf(page, first[2]);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(b.x, b.y, { steps: 5 });
+  assert.equal(await leftovers(page), 0);
+  await page.mouse.up({ button: 'right' });
+  assert.deepEqual(await ids(page), first);
+});
+
+test('拿起來的時候手機輕震一下；不支援震動的裝置照樣能拖', async () => {
+  const page = await h.open(TABLET, ALL, {
+    initScript: function () {
+      window.__vib = [];
+      Object.defineProperty(Navigator.prototype, 'vibrate', {
+        configurable: true, writable: true,
+        value: function (ms) { window.__vib.push(ms); return true; }
+      });
+    }
+  });
+  const first = await ids(page);
+  await page.locator('#btnArrange').click();
+  await mouseDrag(page, first[2], first[0]);
+  assert.deepEqual(await page.evaluate(() => window.__vib), [15]);
+  await page.evaluate(() => { Navigator.prototype.vibrate = undefined; });
+  // 現在是 3、1、2；再把最前面的（原本的第 3 個）拖到最後面，回到 1、2、3
+  await mouseDrag(page, first[2], first[1]);
+  assert.deepEqual(await ids(page), first);
+  noErrors(page);
+});
+
+test('商品超過 240 個：畫面上只列前 240 個；搬動之後，沒列出來的商品還在順序裡，彼此先後不變', async () => {
+  const page = await h.open(TABLET, manyProducts(245));
+  await page.locator('#btnArrange').click();
+  await waitCount(page, '#pickerList .tile', 240);
+  const first = await ids(page);
+  assert.deepEqual(first.slice(0, 3), ['m1', 'm2', 'm3']);
+  await mouseDrag(page, 'm2', 'm1');
+  const saved = await dbMeta(page, 'productOrder');
+  assert.equal(saved.length, 245);
+  assert.deepEqual(saved.slice(0, 3), ['m2', 'm1', 'm3']);
+  assert.deepEqual(saved.slice(240), ['m241', 'm242', 'm243', 'm244', 'm245']);
+  noErrors(page);
+});
+
 // ---------- 自動捲動 ----------
 
 test('商品很多：拖到清單下緣會自動往下捲，可以放到原本看不到的位置', async () => {
@@ -352,6 +496,12 @@ test('商品很多：拖到清單下緣會自動往下捲，可以放到原本�
   const first = await ids(page);
   const a = await centerOf(page, first[0]);
   const list = await page.locator('#pickerList').boundingBox();
+  // 一開始不用捲就看得到幾個
+  const visible = await page.evaluate(() => {
+    const box = document.querySelector('#pickerList').getBoundingClientRect();
+    return Array.from(document.querySelectorAll('#pickerList .tile')).filter((t) => t.getBoundingClientRect().top < box.bottom).length;
+  });
+  assert.ok(visible >= 6 && visible < 30, '一開始看得到 ' + visible + ' 個');
   await page.mouse.move(a.x, a.y);
   await page.mouse.down();
   await page.mouse.move(a.x + 6, a.y + 6);
@@ -361,7 +511,7 @@ test('商品很多：拖到清單下緣會自動往下捲，可以放到原本�
   assert.ok(top > 150, '自動捲了（scrollTop=' + top + '）');
   await page.mouse.up();
   const after = await ids(page);
-  assert.ok(after.indexOf(first[0]) > 8, '放到後面去了（現在是第 ' + (after.indexOf(first[0]) + 1) + ' 個）');
+  assert.ok(after.indexOf(first[0]) >= visible, '放到原本看不到的位置（現在是第 ' + (after.indexOf(first[0]) + 1) + ' 個，一開始只看得到 ' + visible + ' 個）');
   assert.equal(after.length, 40);
   assert.deepEqual(after.slice().sort(), first.slice().sort(), '一個都沒少');
   // 放開後不再捲
@@ -397,7 +547,9 @@ test('「照品名排」：先確認；按取消不變，按確定就排回品�
   assert.match(await page.locator('#dlgConfirm').textContent(), /照品名/);
   await page.locator('#btnConfirmCancel').click();
   await waitHidden(page, '#dlgConfirm');
+  await page.waitForTimeout(250);
   assert.deepEqual(await ids(page), mine);
+  assert.deepEqual(await dbMeta(page, 'productOrder'), mine);
   await page.locator('#btnArrangeReset').click();
   await waitVisible(page, '#dlgConfirm');
   await page.locator('#btnConfirmOk').click();
