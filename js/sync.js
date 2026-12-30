@@ -25,6 +25,7 @@ const MESSAGES = {
   full: '等待核准的申請太多，請擁有人先到試算表處理',
   secret: '這台的身分和雲端記的不一樣',
   pending: '要等擁有人核准',
+  epoch: '雲端的資料整理過（封存舊交易），這台還沒對上，等一下會再試',
   revoked: '擁有人已經取消這台的連結'
 };
 
@@ -118,7 +119,9 @@ export function createSync(deps) {
       state: accessState(),
       check: cfg && cfg.check ? cfg.check : '',
       name: cfg && cfg.name ? cfg.name : '',
-      rows: cfg && cfg.ok ? cfg.ok.rows : 0
+      rows: cfg && cfg.ok ? cfg.ok.rows : 0,
+      // 雲端封存到哪個時間（毫秒；沒封存過是 0）：那之前的交易不會從這台補傳上去。
+      floor: cfg && cfg.ok && cfg.ok.floor ? cfg.ok.floor : 0
     };
   }
 
@@ -158,7 +161,8 @@ export function createSync(deps) {
       device: linked() ? { no: cfg.no, code: cfg.code } : null,
       skipped: skipped.map(function (s) { return { kind: s.kind, id: s.id }; }),
       progress: progress ? Object.assign({}, progress) : null,
-      cloudRows: linked() ? cloudRows : 0
+      cloudRows: linked() ? cloudRows : 0,
+      floor: linked() && cfg.floor ? cfg.floor : 0
     };
   }
 
@@ -201,6 +205,11 @@ export function createSync(deps) {
     if (!res || res.ok !== true) {
       const e = syncError(res && typeof res.error === 'string' && MESSAGES[res.error] ? res.error : 'server');
       if (res && res.need !== undefined) e.need = res.need;
+      // 雲端封存過、世代不合：新的世代與界線帶在錯誤上，由 syncOnce 處理。
+      if (res && res.error === 'epoch') {
+        e.epoch = res.epoch;
+        e.floor = res.floor;
+      }
       throw e;
     }
     return res;
@@ -211,7 +220,8 @@ export function createSync(deps) {
   }
 
   async function callSync(extra) {
-    if (cfg.v === 2) return send(cfg.dep, Object.assign({ v: 2, op: 'sync', device: me() }, extra || {}));
+    // epoch：這台記的雲端世代（封存過幾次）。舊的小程式不認得這一項，會直接略過。
+    if (cfg.v === 2) return send(cfg.dep, Object.assign({ v: 2, op: 'sync', device: me(), epoch: cfg.epoch || 0 }, extra || {}));
     // 舊版小程式。雲端不認得這台（例如裝置名單被清掉）就重新登記一次再試。
     try {
       return await call('sync', extra);
@@ -243,7 +253,7 @@ export function createSync(deps) {
         adopt(res.device);
         return;
       }
-      cfg.ok = { no: res.device.no, code: res.device.code, rows: res.rev };
+      cfg.ok = { no: res.device.no, code: res.device.code, rows: res.rev, floor: Number.isInteger(res.floor) && res.floor > 0 ? res.floor : 0 };
     } else if (res.state === 'revoked') {
       delete cfg.wait;
       cfg.revoked = true;
@@ -390,7 +400,7 @@ export function createSync(deps) {
       emit();
       if (!res.more) break;
     }
-    await store.prepareForSync(now(), known);
+    await store.prepareForSync(now(), known, cfg.floor || 0);
     // 剛才是用這一版從頭收的，之後更新到同一版不必再重收。
     await store.setMeta('sync:schema', PULL_SCHEMA);
     cfg.fresh = false;
@@ -456,9 +466,25 @@ export function createSync(deps) {
     return running;
   }
 
+  // 雲端封存過舊交易之後，log 整個換過（世代加 1）：這台記的「讀到第幾列」不能再用。
+  // 雲端會擋下來並告訴我們新的世代與界線：記下來、把位置歸零，從頭再收一次。
+  // 手上的資料不動，收到的照平常的規則（比較新才採用），沒傳上去的照樣補傳。
+  // 正常只會遇到一次；連續好幾次都不合就當成出錯，等下次再試。
+  const EPOCH_TRIES = 2;
   async function syncOnce(changes) {
-    if (cfg.fresh) await firstPull(changes);
-    await exchange(changes);
+    for (let tries = 0; ; tries++) {
+      try {
+        if (cfg.fresh) await firstPull(changes);
+        await exchange(changes);
+        return;
+      } catch (e) {
+        if (!e || e.code !== 'epoch' || tries >= EPOCH_TRIES || !Number.isInteger(e.epoch) || e.epoch < 0) throw e;
+        cfg.epoch = e.epoch;
+        cfg.floor = Number.isInteger(e.floor) && e.floor > 0 ? e.floor : 0;
+        config.set(cfg);
+        await store.setCursor(0);
+      }
+    }
   }
 
   function runSync() {

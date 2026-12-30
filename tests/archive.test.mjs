@@ -184,13 +184,18 @@ test('不用補的情況：沒有被移出的交易碰到它、基準本來就�
   assert.equal(out.stats.rebased, 0);
 });
 
-test('同一筆交易有兩個作廢的版本：以 log 裡先出現的那個作廢時間為準（和裝置一樣）', () => {
+test('同一筆交易有兩個作廢的版本（兩台各自作廢）：以比較早的作廢時間為準，不管哪一個先傳上來（和裝置一樣）', () => {
   const s = sale(T0 + DAY, [['a', 1]]);
-  const first = voidOf(s, T0 + 2 * DAY);
-  const second = voidOf(s, T0 + 3 * DAY);
-  const rows = rowsOf([stockDoc('a', { base: 10, baseAt: T0 }), saleDoc(s), saleDoc(first), saleDoc(second)]);
-  const out = archive(rows, F);
-  assert.deepEqual(out.extra.map((d) => d.v), [{ base: 10, baseAt: F }]);   // 賣 1、作廢放回 1
+  const early = voidOf(s, T0 + 2 * DAY);       // 界線以前
+  const late = voidOf(s, F + 3 * DAY);         // 界線以後
+  for (const order of [[early, late], [late, early]]) {
+    const rows = rowsOf([stockDoc('a', { base: 10, baseAt: T0 }), saleDoc(s), saleDoc(order[0]), saleDoc(order[1]), saleDoc(sale(T0 + 5 * DAY, [['a', 4]]))]);
+    const out = archive(rows, F);
+    // 賣 1、界線以前就作廢放回 1；另一筆賣 4 → 6。
+    assert.deepEqual(out.extra.map((d) => d.v), [{ base: 6, baseAt: F }]);
+    // 這筆交易有一列的時間在界線之後，所以三列都留著：各台重收時才對得齊作廢時間。
+    assert.equal(out.kept.filter((r) => r[4] === s.id).length, 3);
+  }
 });
 
 test('自訂品項（沒有商品編號）不影響任何商品的庫存', () => {

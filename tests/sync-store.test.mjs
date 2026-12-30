@@ -192,6 +192,58 @@ test('已連結時在清單切換星號：只把這個商品標成待上傳（�
   assert.equal(Object.prototype.hasOwnProperty.call((await store.buildDocs(await dirty(store))).docs[0].v, 'star'), false);
 });
 
+// ---------- 兩台各自作廢了同一筆交易 ----------
+
+test('兩台各自作廢同一筆交易：以比較早的作廢時間為準——別台的比較早就改用它的，比較晚就不理', async () => {
+  const store = await linked();                      // 帆布提袋庫存 5，盤點時間 100
+  const sale = remoteSale('x1', T, [['a', 2]]);
+  await store.applyRemote([saleDoc(sale)]);
+  assert.equal(await stockOf(store, 'a'), 3);
+  await store.voidSale('x1', T + 500);               // 這台在 T+500 作廢
+  assert.equal(await stockOf(store, 'a'), 5);
+  await flush(store);
+
+  // 別台的作廢比較晚：不理它。
+  let changed = await store.applyRemote([saleDoc(remoteSale('x1', T, [['a', 2]], T + 900))]);
+  assert.deepEqual(changed, NONE);
+  assert.equal((await store.getAllSales())[0].voidedAt, T + 500);
+
+  // 別台的作廢比較早：改用比較早的那個時間。庫存不變（兩個時間都在盤點之後）。
+  changed = await store.applyRemote([saleDoc(remoteSale('x1', T, [['a', 2]], T + 200))]);
+  assert.equal(changed.sales, true);
+  assert.equal((await store.getAllSales())[0].voidedAt, T + 200);
+  assert.equal(await stockOf(store, 'a'), 5);
+  assert.deepEqual(await dirty(store), [], '只是對齊時間，不用再上傳');
+});
+
+test('兩個作廢時間中間剛好盤點過：改用比較早的時間之後，庫存和「一開始就只知道比較早的那個」的裝置算出來一樣', async () => {
+  // 交易在 T 賣 2；甲在 T+200 作廢，乙在 T+900 作廢；有人在 T+600 盤點成 10。
+  const sale = remoteSale('x1', T, [['a', 2]]);
+  const early = remoteSale('x1', T, [['a', 2]], T + 200);
+  const late = remoteSale('x1', T, [['a', 2]], T + 900);
+  const count = stockDoc('a', { base: 10, baseAt: T + 600 });
+
+  // 這一台先知道比較晚的那個作廢，後來才收到比較早的。
+  const one = await linked();
+  await one.applyRemote([saleDoc(sale), saleDoc(late), count]);
+  assert.equal(await stockOf(one, 'a'), 12, '作廢（T+900）在盤點之後，放回 2');
+  await one.applyRemote([saleDoc(early)]);
+  assert.equal(await stockOf(one, 'a'), 10, '改成 T+200 作廢：在盤點之前，不再另外放回');
+
+  // 另一台一開始就只收到比較早的。
+  const two = await linked(DEV_B);
+  await two.applyRemote([saleDoc(sale), saleDoc(early), count, saleDoc(late)]);
+  assert.equal(await stockOf(two, 'a'), 10);
+  assert.equal((await one.getAllSales())[0].voidedAt, T + 200);
+  assert.equal((await two.getAllSales())[0].voidedAt, T + 200);
+
+  // 重新開啟（重算作廢清單）之後再盤點一次，兩台還是一樣。
+  const again = stockDoc('a', { base: 7, baseAt: T + 100 });
+  await one.applyRemote([Object.assign({}, again, { a: T + 1000, v: { base: 7, baseAt: T + 1000 } })]);
+  await two.applyRemote([Object.assign({}, again, { a: T + 1000, v: { base: 7, baseAt: T + 1000 } })]);
+  assert.equal(await stockOf(one, 'a'), await stockOf(two, 'a'));
+});
+
 test('常用款的星號：別台傳來的商品帶著星號，這台收下後也有；別台拿掉星號，這台跟著沒有', async () => {
   const b = await fresh();
   await b.applyRemote([productDoc(Object.assign({}, TOTE, { star: true, updatedAt: 200 }))]);

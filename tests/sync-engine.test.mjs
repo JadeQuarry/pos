@@ -100,7 +100,7 @@ test('還沒連結：狀態是關閉，結帳不會連到雲端', async () => {
   const w = world();
   const a = await device(w);
   await a.sync.start();
-  assert.deepEqual(a.sync.status(), { state: 'off', pending: 0, lastSyncAt: null, error: '', errorCode: '', clockOff: false, device: null, skipped: [], progress: null, cloudRows: 0 });
+  assert.deepEqual(a.sync.status(), { state: 'off', pending: 0, lastSyncAt: null, error: '', errorCode: '', clockOff: false, device: null, skipped: [], progress: null, cloudRows: 0, floor: 0 });
   assert.equal(a.sync.linked(), false);
   assert.equal(a.sync.linkCode(), '');
   await a.store.putProduct(TOTE);
@@ -719,4 +719,138 @@ test('解除連結後改連另一份（空的）雲端：連線的過程中不�
   assert.ok(next.rows.length > 0 && next.rows.length < old, '新雲端 ' + next.rows.length + ' 列，舊雲端 ' + old + ' 列');
   assert.deepEqual(seen.filter((n) => n === old), [], '沒有任何一刻還是舊雲端的 ' + old + ' 列');
   assert.equal(a.sync.status().cloudRows, next.rows.length);
+});
+
+// ---------- 雲端封存舊交易之後 ----------
+
+const DAYMS = 24 * 60 * 60 * 1000;
+const NOT_LEGACY = LEGACY ? { skip: '1.3.2 的小程式沒有封存' } : {};
+const saleIds = async (d) => (await d.store.getAllSales()).map((s) => s.id).sort();
+const cloudSaleIds = (w) => w.cloud.rows.filter((r) => r[3] === 'sale').map((r) => r[4]);
+
+// 兩台已連結，庫存 20 是 500 天前盤的；400 天前賣 3、10 天前賣 2，都同步好了。回傳 { w, a, b, old, recent }。
+async function agedPair() {
+  const w = world();
+  w.clock.now = T - 500 * DAYMS;
+  const { a, b } = await linkedPair(w);
+  const old = await a.sale([[TOTE, 3]], T - 400 * DAYMS);
+  const recent = await b.sale([[TOTE, 2]], T - 10 * DAYMS);
+  w.clock.now = T;
+  await a.sync.syncNow();
+  await b.sync.syncNow();
+  await a.sync.syncNow();
+  assert.equal(await a.stock('a'), 15);
+  assert.equal(await b.stock('a'), 15);
+  return { w, a, b, old, recent };
+}
+const FLOOR = T - 365 * DAYMS;
+
+test('雲端封存之後：各台下一次同步自動跟上，商品與庫存不變，舊交易還留在各台，之後照常互通', NOT_LEGACY, async () => {
+  const { w, a, b, old, recent } = await agedPair();
+  const result = w.cloud.archive(FLOOR);
+  assert.equal(result.salesMoved, 1);
+  assert.deepEqual(cloudSaleIds(w), [recent.id]);
+
+  for (const d of [a, b]) {
+    await d.sync.syncNow();
+    const st = d.sync.status();
+    assert.equal(st.state, 'idle', st.error);
+    assert.equal(st.error, '');
+    assert.equal(st.pending, 0);
+    assert.equal(st.cloudRows, w.cloud.rows.length);
+    assert.equal(st.floor, FLOOR);
+    assert.equal(await d.store.getCursor(), w.cloud.rows.length);
+    assert.equal(await d.stock('a'), 15);
+    assert.deepEqual(await saleIds(d), [old.id, recent.id].sort(), '舊交易還在這台');
+    assert.equal(d.config().epoch, 1);
+  }
+  // 舊交易沒有被傳回雲端。
+  assert.deepEqual(cloudSaleIds(w), [recent.id]);
+
+  // 之後照常：一台賣出，另一台收到，庫存一樣。
+  const next = await a.sale([[TOTE, 1]], T + 1000);
+  await a.sync.syncNow();
+  await b.sync.syncNow();
+  assert.equal(await a.stock('a'), 14);
+  assert.equal(await b.stock('a'), 14);
+  assert.ok((await saleIds(b)).indexOf(next.id) >= 0);
+});
+
+test('封存之後才加入的新裝置：商品、庫存和舊裝置一樣，交易只有界線之後的', NOT_LEGACY, async () => {
+  const { w, a, recent } = await agedPair();
+  w.cloud.archive(FLOOR);
+  const c = await device(w);
+  await c.sync.link(CODE, { mode: 'merge' });
+  assert.equal(c.sync.status().state, 'idle', c.sync.status().error);
+  assert.equal(await c.stock('a'), 15);
+  assert.deepEqual(await saleIds(c), [recent.id]);
+  assert.equal(c.sync.status().floor, FLOOR);
+  await a.sync.syncNow();
+  assert.deepEqual((await c.store.getAllProducts()).map((p) => [p.id, p.price, p.stock]).sort(), (await a.store.getAllProducts()).map((p) => [p.id, p.price, p.stock]).sort());
+});
+
+test('封存之後解除連結再連回來：已經封存的舊交易不會補傳回雲端，還是留在這台；庫存不變', NOT_LEGACY, async () => {
+  const { w, a, old, recent } = await agedPair();
+  w.cloud.archive(FLOOR);
+  await a.sync.syncNow();
+  await a.sync.unlink();
+  await a.sync.link(CODE, { mode: 'merge' });
+  assert.equal(a.sync.status().state, 'idle', a.sync.status().error);
+  assert.deepEqual(cloudSaleIds(w), [recent.id]);
+  assert.deepEqual(await saleIds(a), [old.id, recent.id].sort());
+  assert.equal(await a.stock('a'), 15);
+  assert.equal(a.sync.status().pending, 0);
+});
+
+test('封存的時候有一台離線、手上有還沒上傳的交易：連上後補傳得上去，兩台庫存一樣', NOT_LEGACY, async () => {
+  const { w, a, b } = await agedPair();
+  b.online = false;
+  const offline = await b.sale([[TOTE, 4]], T - 1000);
+  await b.sync.syncNow();
+  assert.equal(b.sync.status().pending > 0, true);
+  w.cloud.archive(FLOOR);
+  await a.sync.syncNow();
+  b.online = true;
+  await b.sync.syncNow();
+  assert.equal(b.sync.status().state, 'idle', b.sync.status().error);
+  assert.equal(b.sync.status().pending, 0);
+  assert.ok(cloudSaleIds(w).indexOf(offline.id) >= 0);
+  await a.sync.syncNow();
+  assert.equal(await a.stock('a'), 11);
+  assert.equal(await b.stock('a'), 11);
+});
+
+test('連結之前就知道雲端封存到哪裡：核准的回應帶著界線，access() 看得到；這台有幾筆那之前的交易也數得出來', NOT_LEGACY, async () => {
+  const { w } = await agedPair();
+  w.cloud.archive(FLOOR);
+  const c = await device(w);
+  await c.store.putProduct(TOTE);
+  await c.sale([[TOTE, 1]], T - 390 * DAYMS);
+  await c.sale([[TOTE, 1]], T - 380 * DAYMS);
+  await c.sale([[TOTE, 1]], T - 5 * DAYMS);
+  const got = await c.sync.request(CODE, { name: '新平板' });
+  assert.equal(got.state, 'approved');
+  assert.equal(c.sync.access().floor, FLOOR);
+  assert.equal(await c.store.countSalesUpTo(FLOOR), 2);
+  assert.equal(await c.store.countSalesUpTo(0), 0);
+  // 連結後：界線以前的兩筆只留在這台，之後的那一筆傳上去。
+  const before = cloudSaleIds(w).length;
+  await c.sync.link(CODE, { mode: 'merge' });
+  assert.equal(cloudSaleIds(w).length, before + 1);
+  assert.equal((await c.store.getAllSales()).length, 4);
+});
+
+test('雲端一直說世代不合（不該發生）：試幾次就停，當成出錯等下次，不會沒完沒了地重送', NOT_LEGACY, async () => {
+  const { w, a } = await agedPair();
+  const real = w.cloud.handle;
+  let n = 100;
+  w.cloud.handle = function (body) {
+    if (body && body.op === 'sync') return { ok: false, error: 'epoch', epoch: (n += 1), floor: 0 };
+    return real.call(w.cloud, body);
+  };
+  const before = a.posts;
+  await a.sync.syncNow();
+  assert.ok(a.posts - before <= 4, '送了 ' + (a.posts - before) + ' 次');
+  assert.equal(a.sync.status().state, 'error');
+  assert.equal(a.sync.status().errorCode, 'epoch');
 });

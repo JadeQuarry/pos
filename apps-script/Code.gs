@@ -440,8 +440,8 @@ function newArchiver(floor) {
         }
       }
       entry.rec = { time: v.time, voided: !!v.voided, voidedAt: v.voided ? v.voidedAt : 0, items: items };
-    } else if (v.voided && !entry.rec.voided) {
-      // 後來才作廢：以先出現的那個作廢版本為準。
+    } else if (v.voided && (!entry.rec.voided || v.voidedAt < entry.rec.voidedAt)) {
+      // 後來才作廢；兩台各自作廢了同一筆的話，以比較早的作廢時間為準（裝置也是這樣）。
       entry.rec.voided = true;
       entry.rec.voidedAt = v.voidedAt;
     }

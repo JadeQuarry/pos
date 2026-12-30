@@ -301,6 +301,14 @@ function makeStore(db) {
     },
 
     // 交易筆數（含作廢）。
+    // 這台有幾筆「最後時間（作廢時間，沒作廢就是交易時間）在 floor 以前（含）」的交易。floor 是 0 就是 0 筆。
+    countSalesUpTo: function (floor) {
+      if (!Number.isInteger(floor) || floor <= 0) return Promise.resolve(0);
+      return readAll('sales').then(function (rows) {
+        return rows.filter(function (s) { return (s.voided && s.voidedAt ? s.voidedAt : s.time) <= floor; }).length;
+      });
+    },
+
     countSales: function () {
       return request(db.transaction('sales', 'readonly').objectStore('sales').count());
     },
@@ -553,8 +561,11 @@ function makeStore(db) {
     // 連結時（已下載完雲端的資料之後）執行：
     // 替還沒有庫存基準的商品，以目前的數量當基準；把雲端還沒有、或這台比較新的資料標成待上傳。
     // known：{ '種類:編號': 雲端已有的修改時間 }，省略表示雲端什麼都沒有。
-    prepareForSync: function (now, known) {
+    // floor：雲端封存到哪個時間（毫秒；沒封存過是 0）。最後時間在那之前（含）的交易已經移出雲端，
+    // 不再補傳上去，只留在這台。
+    prepareForSync: function (now, known, floor) {
       const cloud = known || {};
+      const line = Number.isInteger(floor) && floor > 0 ? floor : 0;
       const has = function (kind, id, at) {
         const key = kind + ':' + id;
         return Object.prototype.hasOwnProperty.call(cloud, key) && cloud[key] >= at;
@@ -577,7 +588,9 @@ function makeStore(db) {
         }
         const sales = await rebuildVoided(tx);
         sales.forEach(function (s) {
-          want(tx, 'sale', s.id, s.voided && s.voidedAt ? s.voidedAt : s.time);
+          const at = s.voided && s.voidedAt ? s.voidedAt : s.time;
+          if (at <= line) return;
+          want(tx, 'sale', s.id, at);
         });
         promosFrom(await request(meta.get('promos'))).forEach(function (p) {
           want(tx, 'promo', p.id, stamp(p));
@@ -723,6 +736,41 @@ function makeStore(db) {
             changed.sales = true;
             await shiftStock(local, false, true);
             await rememberVoid(local);
+          } else if (remote.voided && local.voided && remote.voidedAt < local.voidedAt) {
+            // 兩台各自作廢了同一筆交易：以比較早的作廢時間為準，每一台才會記成同一個時間。
+            // 庫存是照作廢時間算的；各台記的不一樣的話，盤點（或封存的界線）剛好落在兩個時間中間時，
+            // 算出來會差這一筆的數量。
+            await moveVoid(local, remote.voidedAt);
+            sales.put(local);
+            changed.sales = true;
+          }
+        }
+
+        // 把一筆已作廢交易的作廢時間改早：作廢清單跟著改；原本算在盤點之後（放回過）、
+        // 現在變成盤點之前的，把放回的數量扣回去。
+        async function moveVoid(sale, earlier) {
+          const was = sale.voidedAt;
+          sale.voidedAt = earlier;
+          const entry = voidedEntry(sale);
+          const list = await voidedList();
+          let found = false;
+          for (let n = 0; n < list.length; n++) {
+            if (list[n].id === sale.id) { list[n] = entry; found = true; }
+          }
+          if (!found) list.push(entry);
+          voidedTouched = true;
+          for (let n = 0; n < entry.items.length; n++) {
+            const pid = entry.items[n].p;
+            if (recompute[pid]) continue;
+            const stock = await metaValue(tx, 'stock:' + pid);
+            if (!stock || stock.base === null || stock.base === undefined) continue;
+            if (!(was > stock.baseAt) || earlier > stock.baseAt) continue;
+            const p = await request(products.get(pid));
+            if (!p) continue;
+            if (!tracksStock(p)) { recompute[pid] = true; continue; }
+            p.stock -= entry.items[n].q;
+            products.put(p);
+            changed.products = true;
           }
         }
 
