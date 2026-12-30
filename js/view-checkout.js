@@ -247,7 +247,7 @@ export function initCheckout(ctx) {
 
   // ---------- 選商品 ----------
 
-  // 已選的標示：清單裡有的商品，商品牌變成黃色、右上角標出數量。點一下加 1 件，按住 1 秒取消。
+  // 已選的標示：清單裡有的商品，商品牌變成黃色、右上角標出數量。點一下加 1 件，按住不放就取消。
   // 清單每次有變（刷條碼、加減數量、移除、清空、結完帳）都會重新標一次。
   function markPicked() {
     const qtyById = {};
@@ -264,7 +264,7 @@ export function initCheckout(ctx) {
       const count = $('.tile-count', tile);
       if (qty > 0) {
         tile.classList.add('picked');
-        tile.setAttribute('aria-label', $('.tile-name', tile).textContent + '，' + $('.tile-price', tile).textContent + '，已選 ' + qty + ' 件，點一下加 1 件，按住 1 秒取消');
+        tile.setAttribute('aria-label', $('.tile-name', tile).textContent + '，' + $('.tile-price', tile).textContent + '，已選 ' + qty + ' 件，點一下加 1 件，按住 ' + (HOLD_MS / 1000) + ' 秒取消');
         count.textContent = String(qty);
         count.hidden = false;
       } else {
@@ -330,12 +330,15 @@ export function initCheckout(ctx) {
   });
 
   // 商品牌的點按：點一下（短按）加 1 件，連點就一直加；已選的商品按住滿 HOLD_MS 就取消，整項拿掉、數量歸 0。
-  // 按超過 TAP_MS 就不算「點一下」，放開不會加 1；已選的商品從這時候開始顯示倒數（CSS 的動畫長度是 HOLD_MS − TAP_MS）。
+  // 按超過 TAP_MS 就不算「點一下」，放開不會加 1；已選的商品從這時候開始顯示倒數，倒數跑 HOLD_MS − TAP_MS。
   // TAP_MS 用 Android 預設的「長按」時間：超過這個時間，手機本來就不會再把它當成點一下。
+  // 要調「按住多久取消」只改 HOLD_MS（要比 TAP_MS 大）；倒數的長度和報讀文字會跟著變，tests/e2e/checkout.e2e.mjs 的 HOLD 也要跟著改。
   const TAP_MS = 400;
-  const HOLD_MS = 1000;
+  const HOLD_MS = 700;
   const MOVE_PX = 10;
   const pickerList = $('#pickerList');
+  // 倒數動畫的長度交給 CSS（.tile.holding::before）用。
+  pickerList.style.setProperty('--hold-sweep', (HOLD_MS - TAP_MS) + 'ms');
   let press = null;         // 按著、還有可能變成「取消」的那一下：{ tile, x, y, timer }
   let downId = -1;          // 這一下是哪一根手指（或滑鼠）按的；別的手指的移動、放開都不管
   let tapTimer = 0;

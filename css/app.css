@@ -495,10 +495,10 @@ html:not([data-ready]) #app { visibility: hidden; }
   clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
 }
 .tile:active { background: var(--paper-shade); }
-/* 已選的商品牌：變成價格貼紙的黃色，右上角標出清單裡的數量。點一下加 1 件，按住 1 秒取消。 */
+/* 已選的商品牌：變成價格貼紙的黃色，右上角標出清單裡的數量。點一下加 1 件，按住不放就取消。 */
 /* 長按時不要選到字，也不要跳出系統的選單。 */
 .tile { position: relative; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-/* 按住已選的商品：一層深色從左邊長到右邊，長滿就取消（長度 = 取消要按的時間 − 開始算「按住」的時間）。 */
+/* 按住已選的商品：一層深色從左邊長到右邊，長滿就取消。長度 --hold-sweep 由 js/view-checkout.js 依按住的時間設定。 */
 .tile.holding::before {
   content: '';
   position: absolute;
@@ -506,7 +506,7 @@ html:not([data-ready]) #app { visibility: hidden; }
   background: var(--ink);
   opacity: .3;
   transform-origin: 0 50%;
-  animation: tile-hold .6s linear both;
+  animation: tile-hold var(--hold-sweep) linear both;
   pointer-events: none;
 }
 @keyframes tile-hold {

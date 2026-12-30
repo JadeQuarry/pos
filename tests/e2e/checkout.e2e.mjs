@@ -196,11 +196,43 @@ test('沒有條碼的商品可從「選商品」點選加入', async () => {
   await waitText(page, '#cartTotal', '$150');
 });
 
-// ---------- 選商品：點一下加 1 件，按住 1 秒取消 ----------
+// ---------- 選商品：點一下加 1 件，按住不放就取消 ----------
+
+// 和 App 裡的時間一致：按超過 TAP 毫秒不算「點一下」，按住滿 HOLD 毫秒取消。App 改時間時，這裡跟著改這兩個數字就好。
+const TAP = 400;
+const HOLD = 700;
+const SEC = String(HOLD / 1000);    // 寫在測試名稱與畫面文字裡的秒數
+const LONG = HOLD + 150;            // 按這麼久，一定超過 HOLD
 
 const tileOf = (page, name) => page.locator('#pickerList .tile', { hasText: name });
 const pickedCount = (page, name) => tileOf(page, name).locator('.tile-count');
 const isHolding = (tile) => tile.evaluate((el) => el.classList.contains('holding'));
+
+// 等到有商品牌出現倒數（按超過 TAP 之後），回傳倒數那一層的樣子：[有沒有那一層, 動畫名稱, 動畫長度, 從哪一邊長出來]。
+const waitHolding = (page) => page.waitForFunction(() => {
+  const el = document.querySelector('#pickerList .tile.holding');
+  if (!el) return null;
+  const cs = getComputedStyle(el, '::before');
+  return [cs.content !== 'none', cs.animationName, cs.animationDuration, cs.transformOrigin.split(' ')[0]];
+}).then((handle) => handle.jsonValue());
+
+// 在頁面裡記下：倒數是按下去之後第幾毫秒出現、第幾毫秒消失。（在頁面裡量，比在測試這一頭用等待去量準。）
+async function watchPress(page) {
+  await page.evaluate(() => {
+    const t = window.__press = { down: 0, holdOn: null, holdOff: null };
+    window.addEventListener('pointerdown', (e) => {
+      if (e.isPrimary === false) return;
+      t.down = performance.now(); t.holdOn = null; t.holdOff = null;
+    }, true);
+    new MutationObserver(() => {
+      const on = !!document.querySelector('#pickerList .tile.holding');
+      const at = Math.round(performance.now() - t.down);
+      if (on && t.holdOn === null) t.holdOn = at;
+      if (!on && t.holdOn !== null && t.holdOff === null) t.holdOff = at;
+    }).observe(document.querySelector('#pickerList'), { attributes: true, subtree: true, attributeFilter: ['class'] });
+  });
+}
+const pressLog = (page) => page.evaluate(() => window.__press);
 
 // 用滑鼠按住商品牌 ms 毫秒再放開。
 async function pressFor(page, tile, ms) {
@@ -232,7 +264,9 @@ test('「選商品」：點一下加 1 件並標成已選，右上角是數量�
   assert.equal(await pickedCount(page, '木質杯墊').textContent(), '2');
   await waitCount(page, '#pickerList .tile.picked', 1);
   // 給報讀軟體的說明：數量與怎麼取消。這顆鍵不是開關，所以不標「已按下」。
-  assert.match(await tile.getAttribute('aria-label'), /木質杯墊.*已選 2 件.*點一下加 1 件.*按住 1 秒取消/);
+  const label = await tile.getAttribute('aria-label');
+  assert.match(label, /木質杯墊.*已選 2 件.*點一下加 1 件/);
+  assert.ok(label.indexOf('按住 ' + SEC + ' 秒取消') >= 0, label);
   assert.equal(await tile.getAttribute('aria-pressed'), null);
   await page.locator('#btnPickerDone').click();
   await waitHidden(page, '#dlgPicker');
@@ -253,14 +287,14 @@ test('連點五下就是 5 件；手機上只有第一下跳「已加入」的�
   assert.deepEqual((await toastTexts(page)).filter(t => t.indexOf('已加入') >= 0), ['已加入「帆布提袋」']);
 });
 
-test('按住 1 秒：取消這個商品、數量歸 0，放開時不會又加回 1 件；手機上跳出「已取消」', async () => {
+test(`按住 ${SEC} 秒：取消這個商品、數量歸 0，放開時不會又加回 1 件；手機上跳出「已取消」`, async () => {
   const page = await h.open(PHONE, ALL);
   await page.locator('#btnPick').click();
   await waitVisible(page, '#dlgPicker');
   const tile = tileOf(page, '木質杯墊');
   for (let n = 0; n < 3; n++) await tile.click();
   await waitText(page, '#cartQty', '3 件');
-  await pressFor(page, tile, 1150);
+  await pressFor(page, tile, LONG);
   await waitCount(page, '#pickerList .tile.picked', 0);
   assert.equal(await pickedCount(page, '木質杯墊').isVisible(), false);
   assert.equal(await tile.getAttribute('aria-label'), null);
@@ -275,17 +309,19 @@ test('按住 1 秒：取消這個商品、數量歸 0，放開時不會又加回
   noErrors(page);
 });
 
-test('還按著、滿 1 秒的當下就取消，不用等放開；不到 1 秒不會提早取消', async () => {
+test(`還按著、滿 ${SEC} 秒的當下就取消，不用等放開；不會提早取消；按超過 ${TAP / 1000} 秒才開始倒數`, async () => {
   const page = await h.open(TABLET, ALL);
   const tile = tileOf(page, '帆布提袋');
   await tile.click();
   await waitCount(page, '#cartLines .line', 1);
+  await watchPress(page);
   const box = await tile.boundingBox();
   await page.mouse.move(box.x + 20, box.y + 20);
   await page.mouse.down();
-  await page.waitForTimeout(800);
-  assert.equal(await page.locator('#cartLines .line').count(), 1, '0.8 秒還不能取消');
   await waitCount(page, '#cartLines .line', 0);          // 還沒放開就取消了
+  const log = await pressLog(page);
+  assert.ok(log.holdOn >= TAP - 20 && log.holdOn <= TAP + 200, '倒數在按下去 ' + log.holdOn + ' 毫秒時出現，應該在 ' + TAP + ' 左右');
+  assert.ok(log.holdOff >= HOLD - 20 && log.holdOff <= HOLD + 200, '在按下去 ' + log.holdOff + ' 毫秒時取消，應該在 ' + HOLD + ' 左右');
   assert.equal(await isHolding(tile), false);
   await page.mouse.up();
   await page.waitForTimeout(300);
@@ -295,7 +331,7 @@ test('還按著、滿 1 秒的當下就取消，不用等放開；不到 1 秒�
   noErrors(page);
 });
 
-test('按住不到 1 秒就放開：不取消，也不會多加 1 件；按住時商品牌上有倒數的提示，放開就消失', async () => {
+test('還沒按滿就放開：不取消，也不會多加 1 件；按住時商品牌上有倒數的提示，放開就消失', async () => {
   const page = await h.open(PHONE, ALL);
   await page.locator('#btnPick').click();
   await waitVisible(page, '#dlgPicker');
@@ -303,24 +339,20 @@ test('按住不到 1 秒就放開：不取消，也不會多加 1 件；按住�
   await tile.click();
   await tile.click();
   await waitText(page, '#cartQty', '2 件');
+  await watchPress(page);
   const box = await tile.boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  await page.waitForTimeout(150);
-  assert.equal(await isHolding(tile), false, '剛按下去還不算按住');
-  await page.waitForTimeout(450);
-  assert.equal(await isHolding(tile), true, '按住一下子之後出現倒數');
-  // 倒數是蓋在商品牌上的一層
-  assert.equal(await tile.evaluate((el) => getComputedStyle(el, '::before').content !== 'none'), true);
-  // 倒數的長度 = 取消要按的 1 秒 − 開始算「按住」的 0.4 秒
-  assert.deepEqual(await tile.evaluate((el) => {
-    const cs = getComputedStyle(el, '::before');
-    // 從左邊長到右邊：縮放的基準點在最左邊
-    return [cs.animationName, cs.animationDuration, cs.transformOrigin.split(' ')[0]];
-  }), ['tile-hold', '0.6s', '0px']);
+  // 倒數一出現就放開（這時還沒按滿）
+  const look = await waitHolding(page);
   await page.mouse.up();
+  // 倒數是蓋在商品牌上的一層，從左邊長到右邊；長度 = 取消要按的時間 − 開始算「按住」的時間
+  assert.deepEqual(look, [true, 'tile-hold', ((HOLD - TAP) / 1000) + 's', '0px']);
   assert.equal(await isHolding(tile), false);
-  await page.waitForTimeout(700);     // 放開之後就算過了 1 秒也不會取消
+  const log = await pressLog(page);
+  assert.ok(log.holdOn >= TAP - 20, '剛按下去還不算按住（倒數在 ' + log.holdOn + ' 毫秒時出現）');
+  assert.ok(log.holdOff < HOLD - 50, '測試要在按滿之前放開（實際在 ' + log.holdOff + ' 毫秒放開）');
+  await page.waitForTimeout(HOLD);     // 放開之後就算過了該取消的時間也不會取消
   await waitText(page, '#cartQty', '2 件');
   assert.equal(await pickedCount(page, '木質杯墊').textContent(), '2');
   noErrors(page);
@@ -329,12 +361,12 @@ test('按住不到 1 秒就放開：不取消，也不會多加 1 件；按住�
 test('還沒選的商品按住再放開：不會加入（短短點一下才是加入），也沒有倒數', async () => {
   const page = await h.open(TABLET, ALL);
   const tile = tileOf(page, '帆布提袋');
+  await watchPress(page);
   const box = await tile.boundingBox();
   await page.mouse.move(box.x + 20, box.y + 20);
   await page.mouse.down();
-  await page.waitForTimeout(700);
-  assert.equal(await isHolding(tile), false);
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(LONG + 150);
+  assert.equal((await pressLog(page)).holdOn, null, '從頭到尾都沒有出現倒數');
   await page.mouse.up();
   await page.waitForTimeout(200);
   await waitCount(page, '#cartLines .line', 0);
@@ -347,18 +379,19 @@ test('按住時滑開（像在捲動清單）：不取消，也不加', async ()
   const tile = tileOf(page, '帆布提袋');
   await tile.click();
   await waitText(page, '#cartLines .line .line-qty', '1');
+  await watchPress(page);
   const box = await tile.boundingBox();
   await page.mouse.move(box.x + 20, box.y + 20);
   await page.mouse.down();
   await page.mouse.move(box.x + 50, box.y + 50, { steps: 3 });
-  await page.waitForTimeout(1150);
-  assert.equal(await isHolding(tile), false);
+  await page.waitForTimeout(LONG + 150);
+  assert.equal((await pressLog(page)).holdOn, null, '滑開之後不會出現倒數');
   await page.mouse.up();
   await page.waitForTimeout(200);
   await waitText(page, '#cartLines .line .line-qty', '1');
 });
 
-test('手指觸控也一樣：快點兩下是 2 件，按住 1 秒取消；長按不會跳出系統選單、不會選到字', async () => {
+test(`手指觸控也一樣：快點兩下是 2 件，按住 ${SEC} 秒取消；長按不會跳出系統選單、不會選到字`, async () => {
   const page = await h.open(PHONE, ALL, { hasTouch: true });
   await page.locator('#btnPick').click();
   await waitVisible(page, '#dlgPicker');
@@ -371,7 +404,7 @@ test('手指觸控也一樣：快點兩下是 2 件，按住 1 秒取消；長�
   await waitText(page, '#cartQty', '2 件');
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x, y: y }] });
-  await page.waitForTimeout(1150);
+  await page.waitForTimeout(LONG);
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await waitText(page, '#cartQty', '0 件');
   await page.waitForTimeout(300);
@@ -418,7 +451,7 @@ test('按住時商品牌重畫了（例如另一台剛同步商品資料進來�
   await page.evaluate(() => {
     document.querySelector('#pickerSearch').dispatchEvent(new Event('input', { bubbles: true }));
   });
-  await page.waitForTimeout(1000);
+  await page.waitForTimeout(HOLD + 200);
   await waitText(page, '#cartLines .line .line-qty', '1');
   assert.equal(await isHolding(tileOf(page, '帆布提袋')), false);
   await page.mouse.up();
@@ -428,16 +461,16 @@ test('按住時商品牌重畫了（例如另一台剛同步商品資料進來�
   noErrors(page);
 });
 
-test('點了一個商品之後馬上按住另一個：另一個照樣在 1 秒取消，先前點的不受影響', async () => {
+test('點了一個商品之後馬上按住另一個：另一個照樣取消，先前點的不受影響', async () => {
   const page = await h.open(TABLET, ALL);
   const a = tileOf(page, '帆布提袋');
   const b = tileOf(page, '木質杯墊');
   await a.click();
   await b.click();
   await waitCount(page, '#cartLines .line', 2);
-  await page.waitForTimeout(1100);      // 讓前面那兩下完全過去
+  await page.waitForTimeout(HOLD + 300);      // 讓前面那兩下完全過去
   await a.click();
-  await pressFor(page, b, 1150);
+  await pressFor(page, b, LONG);
   await waitCount(page, '#cartLines .line', 1);
   await waitText(page, '#cartLines .line .line-qty', '2');
   assert.equal(await pickedCount(page, '木質杯墊').isVisible(), false);
@@ -450,12 +483,12 @@ test('滑鼠右鍵按住不會取消，也不會加', async () => {
   const tile = tileOf(page, '帆布提袋');
   await tile.click();
   await waitText(page, '#cartLines .line .line-qty', '1');
+  await watchPress(page);
   const box = await tile.boundingBox();
   await page.mouse.move(box.x + 20, box.y + 20);
   await page.mouse.down({ button: 'right' });
-  await page.waitForTimeout(600);
-  assert.equal(await isHolding(tile), false);
-  await page.waitForTimeout(550);
+  await page.waitForTimeout(LONG + 150);
+  assert.equal((await pressLog(page)).holdOn, null, '右鍵按住不會出現倒數');
   await page.mouse.up({ button: 'right' });
   await page.waitForTimeout(200);
   await waitText(page, '#cartLines .line .line-qty', '1');
@@ -476,7 +509,7 @@ test('按住取消時手機會震一下；不支援震動的裝置（iPhone、iP
   await tile.click();
   await waitText(page, '#cartLines .line .line-qty', '2');
   assert.deepEqual(await page.evaluate(() => window.__vib), [], '加入時不震');
-  await pressFor(page, tile, 1150);
+  await pressFor(page, tile, LONG);
   await waitCount(page, '#cartLines .line', 0);
   assert.deepEqual(await page.evaluate(() => window.__vib), [30]);
 
@@ -484,12 +517,12 @@ test('按住取消時手機會震一下；不支援震動的裝置（iPhone、iP
   await page.evaluate(() => { Navigator.prototype.vibrate = undefined; });
   await tile.click();
   await waitCount(page, '#cartLines .line', 1);
-  await pressFor(page, tile, 1150);
+  await pressFor(page, tile, LONG);
   await waitCount(page, '#cartLines .line', 0);
   noErrors(page);
 });
 
-test('手指按在已選的商品上往上滑（捲動清單）：停著超過 1 秒也不會取消', async () => {
+test('手指按在已選的商品上往上滑（捲動清單）：停著再久也不會取消', async () => {
   const page = await h.open(PHONE, ALL, { hasTouch: true });
   await page.locator('#btnPick').click();
   await waitVisible(page, '#dlgPicker');
@@ -503,7 +536,7 @@ test('手指按在已選的商品上往上滑（捲動清單）：停著超過 1
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x, y: y }] });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x, y: y - 30 }] });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x, y: y - 60 }] });
-  await page.waitForTimeout(1150);
+  await page.waitForTimeout(LONG + 150);
   assert.equal(await isHolding(tile), false);
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await page.waitForTimeout(300);
@@ -530,24 +563,24 @@ async function twoPicked(page) {
   return { pa: pa, pb: pb, cdp: await page.context().newCDPSession(page) };
 }
 
-test('按住時第二根手指碰了一下別的商品又放開：照第一根手指的，按住的那個照樣在 1 秒取消，另一個不動', async () => {
+test('按住時第二根手指碰了一下別的商品又放開：照第一根手指的，按住的那個照樣取消，另一個不動', async () => {
   const page = await h.open(PHONE, ALL, { hasTouch: true });
   const t = await twoPicked(page);
   await t.cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [t.pa] });
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(100);
   await t.cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [t.pa, t.pb] });
   // 第二根手指難免會動一下
   await t.cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [t.pa, { x: t.pb.x + 3, y: t.pb.y + 2, id: 1 }] });
-  await page.waitForTimeout(200);
+  await page.waitForTimeout(80);
   // 第二根手指放開。（瀏覽器的觸控模擬沒辦法只放開其中一根，所以直接送出「那一根放開了」的訊號。）
   assert.equal(await page.evaluate(() => {
     const id = window.__downIds[window.__downIds.length - 1];
     document.querySelector('#pickerList').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: id, isPrimary: false }));
     return window.__downIds.length >= 2 && id !== window.__downIds[window.__downIds.length - 2];
   }), true, '第二根手指有自己的編號');
-  await page.waitForTimeout(250);
-  assert.equal(await isHolding(tileOf(page, '木質杯墊')), true, '第一根手指還在倒數');
-  await page.waitForTimeout(400);
+  // 第一根手指那一下沒有被打斷：照樣出現倒數，時間到照樣取消
+  await waitHolding(page);
+  assert.equal(await isHolding(tileOf(page, '木質杯墊')), true, '倒數是在第一根手指按的那個商品上');
   await waitText(page, '#cartQty', '1 件');
   assert.equal(await pickedCount(page, '木質杯墊').isVisible(), false);
   assert.equal(await pickedCount(page, '帆布提袋').textContent(), '1');
@@ -557,16 +590,15 @@ test('按住時第二根手指碰了一下別的商品又放開：照第一根�
   noErrors(page);
 });
 
-test('第二根手指也按超過 1 秒：它按的那個商品不會被取消', async () => {
+test('第二根手指也按很久：它按的那個商品不會被取消', async () => {
   const page = await h.open(PHONE, ALL, { hasTouch: true });
   const t = await twoPicked(page);
   await t.cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [t.pa] });
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(250);
   await t.cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [t.pa, t.pb] });
-  await page.waitForTimeout(650);
-  await waitText(page, '#cartQty', '1 件');
+  await waitText(page, '#cartQty', '1 件');           // 第一根手指按的那個，時間到就取消
   assert.equal(await pickedCount(page, '木質杯墊').isVisible(), false);
-  await page.waitForTimeout(1000);       // 第二根手指也按超過 1 秒了
+  await page.waitForTimeout(LONG + 150);              // 第二根手指也按超過該取消的時間了
   assert.equal(await isHolding(tileOf(page, '帆布提袋')), false);
   await t.cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await page.waitForTimeout(300);
@@ -575,7 +607,7 @@ test('第二根手指也按超過 1 秒：它按的那個商品不會被取消',
   noErrors(page);
 });
 
-test('上一下的「放開」沒被收到（例如放開時手指已經滑到畫面外）：下一下照常，按住別的商品 1 秒一樣取消', async () => {
+test('上一下的「放開」沒被收到（例如放開時手指已經滑到畫面外）：下一下照常，按住別的商品一樣取消', async () => {
   const page = await h.open(PHONE, ALL, {
     hasTouch: true,
     // 比 App 先收到 pointerup；__dropUp 是 true 時把那一次吃掉，App 就收不到
@@ -586,15 +618,15 @@ test('上一下的「放開」沒被收到（例如放開時手指已經滑到�
     }
   });
   const t = await twoPicked(page);
-  await page.waitForTimeout(1100);      // 讓前面那兩下完全過去
+  await page.waitForTimeout(HOLD + 300);      // 讓前面那兩下完全過去
   await page.evaluate(() => { window.__dropUp = true; });
   await t.cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [t.pa] });
   await page.waitForTimeout(150);
   await t.cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   assert.equal(await page.evaluate(() => window.__dropUp), false, '那一次放開確實被吃掉了');
-  // 馬上按住另一個商品 1 秒
+  // 馬上按住另一個商品
   await t.cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [t.pb] });
-  await page.waitForTimeout(1150);
+  await page.waitForTimeout(LONG + 150);
   await t.cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await page.waitForFunction(() => document.querySelectorAll('#pickerList .tile.picked').length === 1);
   assert.equal(await pickedCount(page, '帆布提袋').isVisible(), false);
@@ -610,14 +642,13 @@ test('瀏覽器把這一下收走時（開始捲動清單，移動還很小）�
   const box = await tile.boundingBox();
   await page.mouse.move(box.x + 20, box.y + 20);
   await page.mouse.down();
-  await page.waitForTimeout(550);
-  assert.equal(await isHolding(tile), true);
+  await waitHolding(page);
   // 瀏覽器開始捲動時送出的訊號
   await tile.evaluate((el) => {
     el.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 1, isPrimary: true }));
   });
   assert.equal(await isHolding(tile), false);
-  await page.waitForTimeout(600);     // 超過 1 秒了
+  await page.waitForTimeout(HOLD);     // 早就超過該取消的時間了
   await waitText(page, '#cartLines .line .line-qty', '1');
   assert.equal(await pickedCount(page, '帆布提袋').textContent(), '1');
   // （真的被瀏覽器收走的那一下，之後不會再有放開或點擊，所以這裡不放開滑鼠。）
@@ -629,10 +660,10 @@ test('按住還沒選的商品、按到一半它被刷條碼加進來：不會�
   const box = await tile.boundingBox();
   await page.mouse.move(box.x + 20, box.y + 20);
   await page.mouse.down();
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(TAP + 30);       // 已經過了「開始倒數」的時間點（當時還沒選，所以沒有倒數）
   await scan(page, TOTE.barcode);
   await waitText(page, '#cartLines .line .line-qty', '1');
-  await page.waitForTimeout(700);
+  await page.waitForTimeout(HOLD);
   await waitText(page, '#cartLines .line .line-qty', '1');
   await page.mouse.up();
   await page.waitForTimeout(200);
@@ -648,18 +679,13 @@ test('系統設定成「減少動態效果」時，按住的提示不跑動畫�
   const box = await tile.boundingBox();
   await page.mouse.move(box.x + 20, box.y + 20);
   await page.mouse.down();
-  await page.waitForTimeout(550);
-  assert.equal(await isHolding(tile), true);
-  assert.deepEqual(await tile.evaluate((el) => {
-    const cs = getComputedStyle(el, '::before');
-    return [cs.content !== 'none', cs.animationName];
-  }), [true, 'none']);
-  await page.waitForTimeout(600);
-  await waitCount(page, '#cartLines .line', 0);
+  const look = await waitHolding(page);
+  assert.deepEqual([look[0], look[1]], [true, 'none']);
+  await waitCount(page, '#cartLines .line', 0);          // 時間到一樣取消
   await page.mouse.up();
 });
 
-test('已選的數量跟著清單的加減鍵變；數量是 3 的時候按住 1 秒，整項取消', async () => {
+test('已選的數量跟著清單的加減鍵變；數量是 3 的時候按住，整項取消', async () => {
   const page = await h.open(TABLET, ALL);
   const tile = tileOf(page, '帆布提袋');
   await tile.click();
@@ -671,7 +697,7 @@ test('已選的數量跟著清單的加減鍵變；數量是 3 的時候按住 1
   await page.locator('.line-minus').click();
   assert.equal(await pickedCount(page, '帆布提袋').textContent(), '2');
   await page.locator('.line-plus').click();
-  await pressFor(page, tile, 1150);
+  await pressFor(page, tile, LONG);
   await waitCount(page, '#cartLines .line', 0);
   await waitCount(page, '#pickerList .tile.picked', 0);
   await waitText(page, '#cartTotal', '$0');
@@ -748,7 +774,7 @@ test('庫存不夠的商品點選時照樣提醒；按住取消後再選，一�
   await tile.click();
   await page.waitForFunction(() => Array.from(document.querySelectorAll('#toasts .toast')).some(t => t.textContent.indexOf('已經沒有庫存') >= 0));
   await waitCount(page, '#pickerList .tile.picked', 1);
-  await pressFor(page, tile, 1150);
+  await pressFor(page, tile, LONG);
   await waitCount(page, '#pickerList .tile.picked', 0);
   await waitCount(page, '#cartLines .line', 0);
   const before = await warnings();
@@ -1013,9 +1039,9 @@ test('手機的「選商品」視窗，標題旁顯示目前選了幾項、共�
   await tileOf(page, '帆布提袋').click();
   await waitText(page, '#pickerPicked', '已選 2 項・3 件');
   // 按住取消，跟著減
-  await pressFor(page, tileOf(page, '木質杯墊'), 1150);
+  await pressFor(page, tileOf(page, '木質杯墊'), LONG);
   await waitText(page, '#pickerPicked', '已選 1 項・2 件');
-  await pressFor(page, tileOf(page, '帆布提袋'), 1150);
+  await pressFor(page, tileOf(page, '帆布提袋'), LONG);
   await waitCount(page, '#pickerList .tile.picked', 0);
   assert.equal(await page.locator('#pickerPicked').textContent(), '');
   assert.equal(await doneAtRight(), true);
