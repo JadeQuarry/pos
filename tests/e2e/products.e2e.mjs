@@ -20,6 +20,8 @@ async function openProducts(products) {
 }
 
 const row = (name) => '#prodList .row:has(.row-name:text-is("' + name + '"))';
+const fav = (name) => row(name) + ' .row-fav';
+const pressed = (page, name) => page.locator(fav(name)).getAttribute('aria-pressed');
 
 // ---------- 建檔 ----------
 
@@ -84,9 +86,9 @@ test('點商品可修改售價，清單跟著更新', async () => {
   assert.ok(saved.updatedAt > 1);
 });
 
-test('商品表單的「常用款」：新增時預設沒勾；打勾儲存後清單那一列有星星；再打開是勾著的；取消後星星消失', async () => {
+test('商品表單的「常用款」：新增時預設沒勾；打勾儲存後清單那一列的星號變成 ★；再打開是勾著的；取消後變回 ☆', async () => {
   const page = await openProducts(ALL);
-  assert.equal(await page.locator('#prodList .row-star').count(), 0);
+  await waitCount(page, '#prodList .row-fav[aria-pressed="true"]', 0);
   // 新增商品：預設沒勾
   await page.locator('#btnProdAdd').click();
   await waitVisible(page, '#dlgProduct');
@@ -101,8 +103,8 @@ test('商品表單的「常用款」：新增時預設沒勾；打勾儲存後�
   await page.locator('#pfStar').check();
   await page.locator('#pfSave').click();
   await waitHidden(page, '#dlgProduct');
-  await waitCount(page, '#prodList .row-star', 1);
-  assert.equal(await page.locator(row('帆布提袋') + ' .row-star').count(), 1);
+  await waitCount(page, '#prodList .row-fav[aria-pressed="true"]', 1);
+  assert.equal(await pressed(page, '帆布提袋'), 'true');
   let saved = (await dbProducts(page)).find(p => p.id === 'a');
   assert.equal(saved.star, true);
   assert.equal(saved.price, 350, '其他欄位不變');
@@ -129,6 +131,188 @@ test('商品表單的「常用款」：新增時預設沒勾；打勾儲存後�
   await waitCount(page, '#prodList .row-star', 0);
   saved = (await dbProducts(page)).find(p => p.id === 'a');
   assert.equal(saved.star === true, false);
+  noErrors(page);
+});
+
+// ---------- 在清單直接點星號（☆ 一般／★ 常用款） ----------
+
+test('商品清單每一列最左邊有一顆星號鍵：一開始都是 ☆（沒按下），報讀軟體聽得到是哪個商品的', async () => {
+  const page = await openProducts(ALL);
+  await waitCount(page, '#prodList .row-fav', 3);
+  for (const p of ALL) assert.equal(await pressed(page, p.name), 'false');
+  assert.equal(await page.getByRole('button', { name: '常用款：帆布提袋', exact: true }).count(), 1);
+  // 星號鍵貼著那一列的左邊，在品名的左邊。
+  const star = await page.locator(fav('帆布提袋')).boundingBox();
+  const name = await page.locator(row('帆布提袋') + ' .row-name').boundingBox();
+  const li = await page.locator(row('帆布提袋')).boundingBox();
+  assert.ok(star.x - li.x < 2, '貼著列的左邊');
+  assert.ok(star.x + star.width <= name.x + 0.5, '在品名左邊');
+  // 品名前面不再另外放一顆星（星號鍵就是了），那一列的名稱也不會多唸一次「常用款」。
+  assert.equal(await page.locator('#prodList .row-star').count(), 0);
+  noErrors(page);
+});
+
+test('點 ☆ 變成 ★：不會打開編輯畫面，資料存進去了，其他欄位與庫存不變，那一列留在原位；再點一次變回 ☆', async () => {
+  const page = await openProducts(ALL);
+  const namesBefore = await page.locator('#prodList .row-name').allTextContents();
+  await page.locator(fav('木質杯墊')).click();
+  await waitCount(page, fav('木質杯墊') + '[aria-pressed="true"]', 1);
+  assert.equal(await page.locator('#dlgProduct').evaluate((d) => d.open), false, '沒有打開編輯畫面');
+  let saved = (await dbProducts(page)).find((p) => p.id === 'c');
+  assert.equal(saved.star, true);
+  assert.ok(saved.updatedAt > COASTER.updatedAt, '修改時間有更新');
+  assert.deepEqual(Object.assign({}, saved, { star: undefined, updatedAt: 0 }), Object.assign({}, COASTER, { star: undefined, updatedAt: 0 }));
+  assert.equal(await pressed(page, '帆布提袋'), 'false');
+  assert.equal(await pressed(page, '束口收納袋'), 'false');
+  assert.deepEqual(await page.locator('#prodList .row-name').allTextContents(), namesBefore);
+  assert.equal(await page.getByRole('button', { name: '常用款：木質杯墊', exact: true }).getAttribute('aria-pressed'), 'true');
+  // 變成常用款之後，品名前面沒有另外再放一顆星：星號鍵就是了。
+  assert.equal(await page.locator('#prodList .row-star').count(), 0);
+  assert.equal(await page.locator(row('木質杯墊') + ' .row-name').evaluate((el) => el.childElementCount), 0);
+
+  await page.locator(fav('木質杯墊')).click();
+  await waitCount(page, fav('木質杯墊') + '[aria-pressed="false"]', 1);
+  saved = (await dbProducts(page)).find((p) => p.id === 'c');
+  assert.equal(Object.prototype.hasOwnProperty.call(saved, 'star'), false);
+  assert.equal(saved.stock, 12);
+  noErrors(page);
+});
+
+test('在清單點成 ★ 之後：收銀的「選商品」把它排到最前面、商品牌上有星星；重新整理後清單上還是 ★', async () => {
+  const page = await openProducts(ALL);
+  const tiles = () => page.evaluate(() => Array.from(document.querySelectorAll('#pickerList .tile')).map((t) => ({ id: t.getAttribute('data-id'), star: !!t.querySelector('.tile-star') })));
+  const openPicker = async () => {
+    await page.locator('#tabs [data-tab="checkout"]').click();
+    await page.locator('#btnPick').click();
+    await waitVisible(page, '#dlgPicker');
+    await waitCount(page, '#pickerList .tile', 3);
+  };
+  await openPicker();
+  const base = (await tiles()).map((t) => t.id);
+  await page.locator('#btnPickerDone').click();
+  await waitHidden(page, '#dlgPicker');
+
+  const last = ALL.find((p) => p.id === base[2]);
+  await page.locator('#tabs [data-tab="products"]').click();
+  await page.locator(fav(last.name)).click();
+  await waitCount(page, fav(last.name) + '[aria-pressed="true"]', 1);
+  await openPicker();
+  assert.deepEqual(await tiles(), [{ id: base[2], star: true }, { id: base[0], star: false }, { id: base[1], star: false }]);
+
+  await page.reload();
+  await page.locator('#tabs [data-tab="products"]').click();
+  await waitCount(page, fav(last.name) + '[aria-pressed="true"]', 1);
+  await waitCount(page, '#prodList .row-fav[aria-pressed="true"]', 1);
+  noErrors(page);
+});
+
+test('點那一列的其他地方照舊打開編輯畫面；編輯畫面的「常用款」和清單的星號是同一件事', async () => {
+  const page = await openProducts(ALL);
+  await page.locator(fav('帆布提袋')).click();
+  await waitCount(page, fav('帆布提袋') + '[aria-pressed="true"]', 1);
+  // 點品名：打開編輯畫面，「常用款」是勾著的。取消打勾儲存，清單變回 ☆。
+  await page.locator(row('帆布提袋') + ' .row-name').click();
+  await waitVisible(page, '#dlgProduct');
+  await waitText(page, '#pfTitle', '修改商品');
+  assert.equal(await page.locator('#pfStar').isChecked(), true);
+  await page.locator('#pfStar').uncheck();
+  await page.locator('#pfSave').click();
+  await waitHidden(page, '#dlgProduct');
+  await waitCount(page, fav('帆布提袋') + '[aria-pressed="false"]', 1);
+  // 點價格也是打開編輯畫面。
+  await page.locator(row('束口收納袋') + ' .row-price').click();
+  await waitVisible(page, '#dlgProduct');
+  assert.equal(await page.locator('#pfName').inputValue(), '束口收納袋');
+  await page.locator('#pfCancel').click();
+  await waitHidden(page, '#dlgProduct');
+  noErrors(page);
+});
+
+test('用鍵盤也能切換星號：按 Enter 或空白鍵；切換後焦點還在同一個商品的星號鍵上', async () => {
+  const page = await openProducts(ALL);
+  const focused = () => page.evaluate(() => {
+    const el = document.activeElement;
+    return el && el.classList.contains('row-fav') ? el.closest('.row').getAttribute('data-id') : '';
+  });
+  await page.locator(fav('束口收納袋')).focus();
+  await page.keyboard.press('Enter');
+  await waitCount(page, fav('束口收納袋') + '[aria-pressed="true"]', 1);
+  await page.waitForFunction(() => document.activeElement && document.activeElement.classList.contains('row-fav'));
+  assert.equal(await focused(), 'b');
+  await page.keyboard.press('Space');
+  await waitCount(page, fav('束口收納袋') + '[aria-pressed="false"]', 1);
+  await page.waitForFunction(() => document.activeElement && document.activeElement.classList.contains('row-fav'));
+  assert.equal(await focused(), 'b');
+  noErrors(page);
+});
+
+test('很快連點兩下星號：兩下都算，最後回到原來的樣子，不會出錯', async () => {
+  const page = await openProducts(ALL);
+  await page.locator(fav('帆布提袋')).dblclick();
+  // 第一下存完是「有星號」，第二下存完才會是「改過、而且沒有星號」：等到這個樣子（等不到就是第二下沒算）。
+  let saved;
+  for (let n = 0; n < 50; n++) {
+    saved = (await dbProducts(page)).find((p) => p.id === 'a');
+    if (saved.updatedAt > TOTE.updatedAt && !Object.prototype.hasOwnProperty.call(saved, 'star')) break;
+    await page.waitForTimeout(100);
+  }
+  assert.ok(saved.updatedAt > TOTE.updatedAt, '有存');
+  assert.equal(Object.prototype.hasOwnProperty.call(saved, 'star'), false, '兩下都算，回到沒有星號');
+  await waitCount(page, fav('帆布提袋') + '[aria-pressed="false"]', 1);
+  await page.waitForTimeout(200);
+  assert.equal(await pressed(page, '帆布提袋'), 'false');
+  noErrors(page);
+});
+
+test('搜尋、選分類之後的清單一樣可以點星號；清掉搜尋後還在', async () => {
+  const page = await openProducts(ALL);
+  await page.locator('#prodSearch').fill('杯墊');
+  await waitCount(page, '#prodList .row', 1);
+  await page.locator(fav('木質杯墊')).click();
+  await waitCount(page, fav('木質杯墊') + '[aria-pressed="true"]', 1);
+  assert.equal(await page.locator('#prodSearch').inputValue(), '杯墊', '搜尋的字還在');
+  await waitCount(page, '#prodList .row', 1);
+  await page.locator('#prodSearch').fill('');
+  await waitCount(page, '#prodList .row', 3);
+  assert.equal(await pressed(page, '木質杯墊'), 'true');
+  await page.locator('#prodCats [data-cat="提袋"]').click();
+  await waitCount(page, '#prodList .row', 1);
+  await page.locator(fav('帆布提袋')).click();
+  await waitCount(page, fav('帆布提袋') + '[aria-pressed="true"]', 1);
+  assert.equal(await page.locator('#prodCats [data-cat="提袋"]').getAttribute('aria-pressed'), 'true', '選的分類還在');
+  noErrors(page);
+});
+
+test('寬 360 的手機：星號鍵夠大好按（至少 44×44），和品名、價格互不重疊；品名很長時價格沒有被擠出畫面', async () => {
+  const long = { id: 'L', barcode: '4710000000099', name: '手工皮革多功能旅行收納包（深咖啡色特大款附背帶與防塵套）', category: '很長的分類名稱測試', price: 12345, stock: 3, createdAt: 9, updatedAt: 9 };
+  const page = await h.open({ width: 360, height: 640 }, [long, Object.assign({}, COASTER, { star: true })]);
+  await page.locator('#tabs [data-tab="products"]').click();
+  await waitVisible(page, '#view-products');
+  await waitCount(page, '#prodList .row-fav', 2);
+  for (const name of [long.name, COASTER.name]) {
+    const li = await page.locator(row(name)).boundingBox();
+    const star = await page.locator(fav(name)).boundingBox();
+    const text = await page.locator(row(name) + ' .row-text').boundingBox();
+    const figures = await page.locator(row(name) + ' .row-figures').boundingBox();
+    assert.ok(star.width >= 44 && star.height >= 44, name + ' 星號鍵 ' + star.width + '×' + star.height);
+    assert.ok(star.x >= li.x - 0.5 && star.x + star.width <= text.x + 0.5, name + ' 星號鍵在文字左邊，不重疊');
+    assert.ok(text.x + text.width <= figures.x + 0.5, name + ' 品名和價格不重疊');
+    assert.ok(figures.x + figures.width <= 360 + 0.5, name + ' 價格在畫面裡');
+    assert.ok(li.x >= 0 && li.x + li.width <= 360 + 0.5, name + ' 整列在畫面裡');
+  }
+  // 整頁沒有左右捲動。
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
+  // 兩種狀態畫出來的樣子不一樣（★ 是實心、☆ 是空心），不是只靠報讀軟體分辨。
+  const looks = await page.evaluate(() => Array.from(document.querySelectorAll('#prodList .row-fav')).map((b) => {
+    const st = getComputedStyle(b, '::before');
+    return { pressed: b.getAttribute('aria-pressed'), clip: st.clipPath || st.webkitClipPath, size: st.width + '×' + st.height };
+  }));
+  const on = looks.find((l) => l.pressed === 'true');
+  const off = looks.find((l) => l.pressed === 'false');
+  assert.ok(on && off);
+  assert.match(on.clip, /^polygon\(/);
+  assert.match(off.clip, /^polygon\(evenodd/);
+  assert.notEqual(on.clip, off.clip);
   noErrors(page);
 });
 

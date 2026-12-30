@@ -178,6 +178,20 @@ test('連結到一半（還沒有庫存基準）時結帳：照常直接扣庫�
   assert.equal(await stockOf(store, 'a'), 3);
 });
 
+test('已連結時在清單切換星號：只把這個商品標成待上傳（修改時間是切換的時間），不會多傳一份庫存', async () => {
+  const store = await linked();
+  await store.setProductStar('a', true, T + 30);
+  assert.deepEqual(await dirty(store), [{ kind: 'product', id: 'a', at: T + 30 }]);
+  const built = await store.buildDocs(await dirty(store));
+  assert.equal(built.docs.length, 1);
+  assert.equal(built.docs[0].v.star, true);
+  assert.equal(built.docs[0].a, T + 30);
+  await flush(store);
+  await store.setProductStar('a', false, T + 40);
+  assert.deepEqual(await dirty(store), [{ kind: 'product', id: 'a', at: T + 40 }]);
+  assert.equal(Object.prototype.hasOwnProperty.call((await store.buildDocs(await dirty(store))).docs[0].v, 'star'), false);
+});
+
 test('常用款的星號：別台傳來的商品帶著星號，這台收下後也有；別台拿掉星號，這台跟著沒有', async () => {
   const b = await fresh();
   await b.applyRemote([productDoc(Object.assign({}, TOTE, { star: true, updatedAt: 200 }))]);

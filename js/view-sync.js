@@ -1,8 +1,8 @@
 // 多台共用的畫面：頁首的同步標示、「更多」的多台共用（含這台的名稱）、申請連結與等待核准、連結新裝置。
 // 連結碼只在使用者自己要看的時候（連結新裝置）才放到畫面上，視窗關掉就清掉。
 
-import { dayKey, dateTimeText } from './core.js';
-import { parseLinkCode, formatLinkCode, cleanName } from './sync-core.js';
+import { dayKey, dateTimeText, formatMoney } from './core.js';
+import { parseLinkCode, formatLinkCode, cleanName, CLOUD_ROWS_WARN, cloudNearlyFull } from './sync-core.js';
 import qrcode from './vendor/qrcode.js';
 import { $, $all, toast, openDialog, closeDialog, confirmBox, topDialog, isSubmitEnter } from './ui.js';
 
@@ -76,6 +76,19 @@ export function describeGate(acc, pending, isLinked) {
       : '連結碼不對，或已經換過。請按「取消申請」，再用新的連結碼申請。';
   }
   return '';
+}
+
+// 雲端紀錄的列數，寫成「1,234 列」。
+export function rowsText(rows) {
+  return formatMoney(rows) + ' 列';
+}
+
+// 雲端的紀錄累積太多（試算表快滿）時的提醒；還沒到門檻回空字串。
+export function describeCloudFull(rows) {
+  if (!cloudNearlyFull(rows)) return '';
+  return '雲端紀錄已經累積 ' + rowsText(rows) + '，超過 ' + rowsText(CLOUD_ROWS_WARN) + '了。' +
+    '再累積下去，存資料的試算表會滿，到時各台之間不能互通（各台的資料不會不見）。' +
+    '請通知擁有人安排封存舊交易。';
 }
 
 // 頁首標示上的字。kind：'ok' 正常、'bad' 需要處理、'' 其他。
@@ -242,6 +255,7 @@ export function initSync(ctx) {
       $('#syncDevice').textContent = st.device ? st.device.code : '';
       $('#syncLast').textContent = st.lastSyncAt ? timeOf(st.lastSyncAt) : '還沒有';
       $('#syncPending').textContent = st.pending + ' 筆';
+      $('#syncRows').textContent = rowsText(st.cloudRows);
       // 這台的名稱：連結時取的，之後固定，這裡只顯示（用以前的版本連結的沒有名稱，就不顯示這一行）。
       // 新版小程式：擁有人可以在試算表改，下一次同步會跟著變。舊版小程式的試算表沒有名稱這一欄。
       $('#syncNameRow').hidden = !acc.name;
@@ -257,6 +271,10 @@ export function initSync(ctx) {
       $('#btnSyncShare').hidden = gated;
       $('#btnSyncCheck').hidden = !(acc.state === 'waiting' || acc.state === 'revoked');
     }
+    // 雲端紀錄累積太多：「更多」最上面出現一行提醒（分頁上的提醒點由 app.js 管）。沒連結就沒有。
+    const full = on ? describeCloudFull(st.cloudRows) : '';
+    $('#cloudFullNote').hidden = full === '';
+    $('#cloudFullNote').textContent = full;
     if (busy && step === 'ready') showProgress(progressText(st) || '連結中…', false);
     followGate(acc);
   }

@@ -3,7 +3,7 @@
 import { openStore } from './store.js';
 import { dayKey, indexByBarcode } from './core.js';
 import { createSync } from './sync.js';
-import { guessDeviceName } from './sync-core.js';
+import { guessDeviceName, cloudNearlyFull } from './sync-core.js';
 import { dailySummary, backupDue } from './csv.js';
 import { priceCart, markedIdsFor } from './promo.js';
 import { createScanDetector, classifyKey, keyCharFromEvent } from './scanner.js';
@@ -215,7 +215,7 @@ async function main() {
     afterSale: async function () {
       await ctx.reloadProducts();
       await refreshToday();
-      await refreshBackupDot();
+      await refreshMoreDot();
       ctx.emit('sales');
     },
 
@@ -237,7 +237,7 @@ async function main() {
       await ctx.reloadPromos();
       applySettings();
       await refreshToday();
-      await refreshBackupDot();
+      await refreshMoreDot();
       ctx.emit('sales');
     },
 
@@ -322,17 +322,21 @@ async function main() {
     try { box.focus({ preventScroll: true }); } catch (e) { box.focus(); }
   }
 
-  // 超過 7 天沒備份、期間又有新交易，就在「更多」分頁標一個提醒點。
-  // 已連結多台共用時不提醒：資料在雲端也有一份，還沒傳上去的由頁首的同步標示提醒。
-  async function refreshBackupDot() {
+  // 「更多」分頁上的提醒點。
+  // 沒連結：超過 7 天沒備份、期間又有新交易。
+  // 已連結多台共用：不提醒備份（資料在雲端也有一份，還沒傳上去的由頁首的同步標示提醒）；
+  // 改成雲端的紀錄累積太多、試算表快滿的時候提醒，說明寫在「更多」最上面。
+  async function refreshMoreDot() {
+    const tab = $('#tabs [data-tab="more"]');
     if (sync.linked()) {
-      $('#tabs [data-tab="more"]').classList.remove('has-dot');
+      if (cloudNearlyFull(sync.status().cloudRows)) tab.classList.add('has-dot');
+      else tab.classList.remove('has-dot');
       return;
     }
     const last = await store.getMeta('lastBackupAt', null);
     const sales = last ? await store.getSalesInRange(dayKey(last), '9999-12-31') : await store.getAllSales();
     const due = backupDue(last, sales.map(function (s) { return s.time; }), Date.now());
-    const tab = $('#tabs [data-tab="more"]');
+    if (sync.linked()) return;   // 查資料的這段時間剛好連結了：交給上面那一段
     if (due) tab.classList.add('has-dot');
     else tab.classList.remove('has-dot');
   }
@@ -366,10 +370,12 @@ async function main() {
   views.more = initMore(ctx);
   ctx.promos = initPromos(ctx);
   views.sync = initSync(ctx);
-  ctx.on('backup', refreshBackupDot);
-  ctx.on('linked', refreshBackupDot);
+  ctx.on('backup', refreshMoreDot);
+  ctx.on('linked', refreshMoreDot);
   // 申請、核准、解除連結、擁有人改了名稱：同步的狀態一有變動，左上角的裝置名稱就跟著更新。
   sync.onStatus(renderTitle);
+  // 每次同步都會知道雲端的紀錄有幾列：太多了就在「更多」分頁標提醒點，降回來就拿掉。
+  sync.onStatus(refreshMoreDot);
 
   // 別台的資料套用進來之後，把受影響的畫面重新讀一次。
   sync.onRemote(async function (changes) {
@@ -485,7 +491,7 @@ async function main() {
 
   applySettings();
   await refreshToday();
-  await refreshBackupDot();
+  await refreshMoreDot();
   switchTab('checkout');
   if (navigator.storage && navigator.storage.persist) {
     navigator.storage.persist().catch(function () { /* 沒拿到持久化也能用，只是要記得備份 */ });

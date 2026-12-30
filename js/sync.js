@@ -85,6 +85,7 @@ export function createSync(deps) {
   let error = '';
   let errorCode = '';
   let clockOff = false;
+  let cloudRows = 0;       // 雲端的紀錄目前有幾列（快滿的提醒用）
   let skipped = [];
   let progress = null;
   let timer = null;
@@ -156,7 +157,8 @@ export function createSync(deps) {
       clockOff: clockOff,
       device: linked() ? { no: cfg.no, code: cfg.code } : null,
       skipped: skipped.map(function (s) { return { kind: s.kind, id: s.id }; }),
-      progress: progress ? Object.assign({}, progress) : null
+      progress: progress ? Object.assign({}, progress) : null,
+      cloudRows: linked() ? cloudRows : 0
     };
   }
 
@@ -334,6 +336,8 @@ export function createSync(deps) {
   // 每一次同步的回應都看一下：和雲端的時間差，以及這台現在的名稱。
   function noteTime(res) {
     if (typeof res.time === 'number') clockOff = Math.abs(res.time - now()) > CLOCK_LIMIT_MS;
+    // 每次同步的回應都帶著雲端的紀錄目前有幾列。
+    if (Number.isInteger(res.rev) && res.rev >= 0) cloudRows = res.rev;
     if (noteName(res.name)) config.set(cfg);
   }
 
@@ -624,6 +628,8 @@ export function createSync(deps) {
       const saveSkipped = await store.getMeta('sync:skipped', []);
       skipped = Array.isArray(saveSkipped) ? saveSkipped : [];
       pending = await store.countDirty();
+      // 還沒連上雲端之前，先用這台上次讀到第幾列（讀完的時候就等於雲端的列數）。
+      cloudRows = await store.getCursor();
       state = 'idle';
       emit();
       schedule(0);
@@ -756,6 +762,7 @@ export function createSync(deps) {
       error = '';
       errorCode = '';
       clockOff = false;
+      cloudRows = 0;
       skipped = [];
       progress = null;
       failures = 0;

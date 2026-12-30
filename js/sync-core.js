@@ -7,6 +7,14 @@ export const MAX_DOC_CHARS = 200000;   // 一份資料轉成文字後的上限
 export const PUSH_LIMIT = 100;         // 一次最多上傳幾份
 export const PULL_LIMIT = 500;         // 一次最多下載幾列
 
+// 雲端的紀錄（試算表的 log 分頁）累積超過這麼多列，就提醒擁有人安排封存舊交易。
+// 試算表有容量上限，滿了各台就不能互通。一筆交易大約佔 1 KB；3 萬列離上限還很遠，留時間處理。
+export const CLOUD_ROWS_WARN = 30000;
+
+export function cloudNearlyFull(rows) {
+  return Number.isInteger(rows) && rows > CLOUD_ROWS_WARN;
+}
+
 const KINDS = ['product', 'stock', 'sale', 'promo', 'setting'];
 const LINK_PREFIX = 'POS1';
 const SAFE = /^[A-Za-z0-9_-]+$/;

@@ -217,6 +217,19 @@ function makeStore(db) {
       });
     },
 
+    // 只改「常用款」這一項（在商品清單點星號時用）：讀出資料庫裡現在的商品，改完存回去。
+    // 其他欄位、庫存都照現在的，不會把畫面上比較舊的內容存回去。商品已經不在了（剛被刪掉）回 null。
+    setProductStar: function (id, starred, time) {
+      return write(async function (tx) {
+        const old = await request(tx.objectStore('products').get(id));
+        if (!old) return null;
+        const next = Object.assign({}, old, { updatedAt: time });
+        if (starred) next.star = true;
+        else delete next.star;
+        return saveProduct(tx, next);
+      });
+    },
+
     deleteProduct: function (id, time) {
       return write(function (tx) {
         tx.objectStore('products').delete(id);

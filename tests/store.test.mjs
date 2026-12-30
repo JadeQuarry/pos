@@ -38,6 +38,36 @@ test('商品可新增、修改、刪除', async () => {
   assert.deepEqual(await store.getAllProducts(), []);
 });
 
+// ---------- 常用款的星號：在商品清單直接切換 ----------
+
+test('setProductStar：設成常用款只多出 star 與新的修改時間，其他欄位不變；再取消就沒有 star 這一項', async () => {
+  const store = await seeded();
+  const on = await store.setProductStar('a', true, 5000);
+  assert.deepEqual(on, Object.assign({}, TOTE, { star: true, updatedAt: 5000 }));
+  assert.deepEqual((await store.getAllProducts()).find(p => p.id === 'a'), Object.assign({}, TOTE, { star: true, updatedAt: 5000 }));
+  // 別的商品不受影響
+  assert.deepEqual((await store.getAllProducts()).find(p => p.id === 'b'), POUCH);
+
+  const off = await store.setProductStar('a', false, 6000);
+  assert.equal(Object.prototype.hasOwnProperty.call(off, 'star'), false);
+  assert.deepEqual((await store.getAllProducts()).find(p => p.id === 'a'), Object.assign({}, TOTE, { updatedAt: 6000 }));
+});
+
+test('setProductStar：庫存照資料庫裡現在的數量（剛賣掉的不會被加回去）', async () => {
+  const store = await seeded();
+  await store.createSale({ cart: cartOf([[TOTE, 2]]), payMethod: '現金', paid: 1000, time: at(2026, 12, 30, 9, 0) });
+  assert.equal(await stockOf(store, 'a'), 3);
+  await store.setProductStar('a', true, at(2026, 12, 30, 9, 1));
+  assert.equal(await stockOf(store, 'a'), 3);
+});
+
+test('setProductStar：商品已經不在了就回 null，不會憑空多出一個商品', async () => {
+  const store = await seeded();
+  await store.deleteProduct('a');
+  assert.equal(await store.setProductStar('a', true, 5000), null);
+  assert.deepEqual((await store.getAllProducts()).map(p => p.id), ['b']);
+});
+
 test('putProducts 一次寫入多筆', async () => {
   const store = await seeded();
   assert.deepEqual((await store.getAllProducts()).map(p => p.id).sort(), ['a', 'b']);

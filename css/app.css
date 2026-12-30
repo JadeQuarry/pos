@@ -584,18 +584,19 @@ html:not([data-ready]) #app { visibility: hidden; }
   overflow: hidden;
   word-break: break-word;
 }
-/* 常用款的星星：商品牌上放在左上角、品名第一行的開頭（品名第一行往右讓出位置）；商品清單則接在品名前面。
-   用形狀畫，不靠字型裡有沒有 ★。 */
-.tile-star, .row-star {
+/* 常用款的星星：商品牌上放在左上角、品名第一行的開頭（品名第一行往右讓出位置）。
+   用形狀畫，不靠字型裡有沒有 ★。商品清單的星號鍵（.row-fav）用的是同一個形狀。 */
+.tile-star {
+  position: absolute;
+  top: 14px;
+  left: 12px;
   width: 15px;
   height: 15px;
   background: var(--ink);
   -webkit-clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
   clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
 }
-.tile-star { position: absolute; top: 14px; left: 12px; }
 .tile.starred .tile-name { text-indent: 20px; }
-.row-star { display: inline-block; margin-right: 5px; vertical-align: -1px; }
 .tile-foot { margin-top: auto; padding-top: 4px; display: flex; align-items: baseline; }
 .tile-price { font-size: 25px; }
 .tile-stock { margin-left: auto; font-size: 13px; color: var(--ink-soft); }
@@ -843,6 +844,39 @@ html:not([data-ready]) #app { visibility: hidden; }
   align-items: center;
 }
 .row-main:active { background: var(--paper-shade); }
+/* 商品清單每一列最左邊的星號鍵：☆ 一般、★ 常用款，點一下切換。整顆鍵和那一列一樣高，手指好按。
+   空心的星是「外面一顆星、中間挖掉一顆小的」；不認得這種寫法的舊瀏覽器會用上一行的實心星，
+   顏色比較淡，還是分得出來。 */
+#prodList .row { display: flex; align-items: stretch; }
+/* 左邊留 8px：用鍵盤移到星號鍵時，外框的光暈不會蓋到品名的第一個字。 */
+#prodList .row-main { flex: 1; min-width: 0; width: auto; padding-left: 8px; }
+.row-fav {
+  flex: none;
+  width: 48px;
+  min-height: 64px;
+  padding: 0;
+  border: 0;
+  background: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.row-fav:active { background: var(--paper-shade); }
+.row-fav::before {
+  content: "";
+  width: 22px;
+  height: 22px;
+  background: var(--ink-soft);
+  -webkit-clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+  clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+  -webkit-clip-path: polygon(evenodd, 50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%, 50% 0, 50% 23.8%, 55.8% 42.4%, 75.5% 42.4%, 59.5% 54%, 65.4% 72.1%, 50% 60.9%, 34.6% 72.1%, 40.5% 54%, 24.5% 42.4%, 44.2% 42.4%, 50% 23.8%);
+  clip-path: polygon(evenodd, 50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%, 50% 0, 50% 23.8%, 55.8% 42.4%, 75.5% 42.4%, 59.5% 54%, 65.4% 72.1%, 50% 60.9%, 34.6% 72.1%, 40.5% 54%, 24.5% 42.4%, 44.2% 42.4%, 50% 23.8%);
+}
+.row-fav[aria-pressed="true"]::before {
+  background: var(--ink);
+  -webkit-clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+  clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+}
 .row-text { flex: 1; min-width: 0; }
 .row-name { display: block; font-weight: 500; line-height: 1.35; word-break: break-word; }
 .row-meta { display: flex; flex-wrap: wrap; align-items: center; margin-top: 2px; color: var(--ink-soft); }

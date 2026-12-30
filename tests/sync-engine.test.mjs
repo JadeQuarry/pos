@@ -100,7 +100,7 @@ test('還沒連結：狀態是關閉，結帳不會連到雲端', async () => {
   const w = world();
   const a = await device(w);
   await a.sync.start();
-  assert.deepEqual(a.sync.status(), { state: 'off', pending: 0, lastSyncAt: null, error: '', errorCode: '', clockOff: false, device: null, skipped: [], progress: null });
+  assert.deepEqual(a.sync.status(), { state: 'off', pending: 0, lastSyncAt: null, error: '', errorCode: '', clockOff: false, device: null, skipped: [], progress: null, cloudRows: 0 });
   assert.equal(a.sync.linked(), false);
   assert.equal(a.sync.linkCode(), '');
   await a.store.putProduct(TOTE);
@@ -649,3 +649,74 @@ test('更新到認得新資料的版本：已連結的裝置把雲端的資料�
   assert.equal(await again.store.getCursor(), 3);
 });
 
+// ---------- 雲端紀錄目前有幾列（快滿的提醒用） ----------
+
+test('status().cloudRows：還沒連結是 0；連結、同步之後是雲端回報的列數；別台上傳後，下一次同步跟著變多', async () => {
+  const w = world();
+  const a = await device(w);
+  await a.sync.start();
+  assert.equal(a.sync.status().cloudRows, 0);
+  await a.store.putProducts([TOTE, POUCH]);
+  await a.sync.link(CODE, { mode: 'merge' });
+  assert.ok(w.cloud.rows.length > 0);
+  assert.equal(a.sync.status().cloudRows, w.cloud.rows.length);
+
+  const b = await device(w);
+  await b.sync.link(CODE, { mode: 'merge' });
+  assert.equal(b.sync.status().cloudRows, w.cloud.rows.length);
+  const before = w.cloud.rows.length;
+  await b.sale([[TOTE, 1]], T + 1000);
+  await b.sync.syncNow();
+  assert.ok(w.cloud.rows.length > before);
+  assert.equal(b.sync.status().cloudRows, w.cloud.rows.length);
+  assert.equal(a.sync.status().cloudRows, before, '第一台還沒同步，還是舊的數字');
+  await a.sync.syncNow();
+  assert.equal(a.sync.status().cloudRows, w.cloud.rows.length);
+});
+
+test('重新開啟 App、還沒連上雲端之前：cloudRows 先用這台上次讀到第幾列', async () => {
+  const w = world();
+  const { a } = await linkedPair(w);
+  await a.sync.syncNow();
+  const rows = w.cloud.rows.length;
+  assert.ok(rows > 0);
+  const again = await device(w, a);
+  again.online = false;
+  await again.sync.start();
+  assert.equal(again.sync.status().cloudRows, rows);
+});
+
+test('解除連結後 cloudRows 歸 0', async () => {
+  const w = world();
+  const { a } = await linkedPair(w);
+  assert.ok(a.sync.status().cloudRows > 0);
+  await a.sync.unlink();
+  assert.equal(a.sync.status().cloudRows, 0);
+});
+
+test('解除連結後改連另一份（空的）雲端：連線的過程中不會還帶著舊雲端的列數', async () => {
+  const w = world();
+  const { a } = await linkedPair(w);
+  // 同一個商品改兩次：舊雲端多兩列，換到新雲端時只會傳最後的樣子，所以舊的列數一定比新的多，不會剛好一樣。
+  await a.store.putProduct(Object.assign({}, TOTE, { price: 400, updatedAt: T + 10 }));
+  await a.sync.syncNow();
+  await a.store.putProduct(Object.assign({}, TOTE, { price: 450, updatedAt: T + 20 }));
+  await a.sync.syncNow();
+  const old = a.sync.status().cloudRows;
+  assert.equal(old, w.cloud.rows.length);
+  await a.sync.unlink();
+  // 換一份全新的雲端；每次收到請求時，記下這台當下自己以為雲端有幾列。
+  const next = world().cloud;
+  const seen = [];
+  const real = next.handle;
+  next.handle = function (body) {
+    seen.push(a.sync.status().cloudRows);
+    return real.call(next, body);
+  };
+  w.cloud = next;
+  await a.sync.link(CODE, { mode: 'merge' });
+  assert.ok(seen.length > 0);
+  assert.ok(next.rows.length > 0 && next.rows.length < old, '新雲端 ' + next.rows.length + ' 列，舊雲端 ' + old + ' 列');
+  assert.deepEqual(seen.filter((n) => n === old), [], '沒有任何一刻還是舊雲端的 ' + old + ' 列');
+  assert.equal(a.sync.status().cloudRows, next.rows.length);
+});

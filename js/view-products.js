@@ -83,10 +83,15 @@ export function initProducts(ctx) {
         figures.push(h('span', { class: 'row-stock' + (p.stock <= 0 ? ' out' : ''), text: '庫存 ' + p.stock }));
       }
       list.appendChild(h('li', { class: 'row', dataset: { id: p.id } }, [
+        // 星號鍵：☆ 一般、★ 常用款（在「選商品」會排最前面）。點一下就切換，不用進編輯畫面。
+        h('button', {
+          type: 'button', class: 'row-fav',
+          'aria-pressed': isStarred(p) ? 'true' : 'false',
+          'aria-label': '常用款：' + p.name
+        }),
         h('button', { type: 'button', class: 'row-main' }, [
           h('span', { class: 'row-text' }, [
-            // 常用款：品名前面一顆星星（在「選商品」會排最前面）。
-            h('span', { class: 'row-name' }, [isStarred(p) ? h('span', { class: 'row-star', role: 'img', 'aria-label': '常用款' }) : null, p.name]),
+            h('span', { class: 'row-name', text: p.name }),
             meta.length ? h('span', { class: 'row-meta' }, meta) : null
           ]),
           h('span', { class: 'row-figures' }, figures)
@@ -116,11 +121,45 @@ export function initProducts(ctx) {
     render();
   });
 
+  function productOf(id) {
+    return ctx.state.products.filter(function (p) { return p.id === id; })[0];
+  }
+
+  // 點星號鍵：切換常用款。連點幾下就照順序一下一下存，每一下都算；存完清單會重畫。
+  let starWork = Promise.resolve();
+  function toggleStar(id) {
+    starWork = starWork.then(async function () {
+      const product = productOf(id);
+      if (!product) return;
+      try {
+        await ctx.store.setProductStar(id, !isStarred(product), Date.now());
+        await ctx.reloadProducts();
+      } catch (e) {
+        toast('儲存失敗：' + e.message, 'error');
+        return;
+      }
+      // 清單重畫之後原本那顆鍵不在了：焦點放回同一個商品的星號鍵（用鍵盤操作才接得下去）。
+      // 這段時間使用者已經去點別的地方就不搶。
+      if (document.activeElement && document.activeElement !== document.body) return;
+      const rows = $('#prodList').children;
+      for (let n = 0; n < rows.length; n++) {
+        if (rows[n].getAttribute('data-id') !== id) continue;
+        const again = rows[n].querySelector('.row-fav');
+        if (again) again.focus();
+        break;
+      }
+    });
+  }
+
   $('#prodList').addEventListener('click', function (e) {
     const rowEl = e.target.closest('.row');
     if (!rowEl) return;
     const id = rowEl.getAttribute('data-id');
-    const product = ctx.state.products.filter(function (p) { return p.id === id; })[0];
+    if (e.target.closest('.row-fav')) {
+      toggleStar(id);
+      return;
+    }
+    const product = productOf(id);
     if (product) ctx.productForm.open({ product: product });
   });
 

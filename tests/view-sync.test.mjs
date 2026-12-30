@@ -2,7 +2,7 @@ process.env.TZ = 'Asia/Taipei';
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chipOf, describeSync } from '../js/view-sync.js';
+import { chipOf, describeSync, rowsText, describeCloudFull } from '../js/view-sync.js';
 
 const base = { state: 'idle', pending: 0, lastSyncAt: null, error: '', errorCode: '', clockOff: false, device: { no: 1, code: 'A' }, skipped: [], progress: null };
 const st = (over) => Object.assign({}, base, over);
@@ -143,4 +143,28 @@ test('說明：被取消、被移除、申請被移除、身分對不上、連�
       assert.equal(text.indexOf('惟'), -1, s);
     });
   });
+});
+
+// ---------- 雲端紀錄的列數與快滿的提醒 ----------
+
+test('雲端紀錄的列數：加千分位，後面接「列」', () => {
+  assert.equal(rowsText(0), '0 列');
+  assert.equal(rowsText(987), '987 列');
+  assert.equal(rowsText(1234), '1,234 列');
+  assert.equal(rowsText(30001), '30,001 列');
+  assert.equal(rowsText(1234567), '1,234,567 列');
+});
+
+test('快滿的提醒：超過 3 萬列才有字；寫出目前幾列、門檻、會怎樣、資料不會不見、要找擁有人封存', () => {
+  assert.equal(describeCloudFull(0), '');
+  assert.equal(describeCloudFull(30000), '');
+  const text = describeCloudFull(30412);
+  assert.match(text, /30,412 列/);
+  assert.match(text, /30,000 列/);
+  assert.match(text, /試算表會滿/);
+  assert.match(text, /不能互通/);
+  assert.match(text, /資料不會不見/);
+  assert.match(text, /擁有人/);
+  assert.match(text, /封存/);
+  assert.doesNotMatch(text, /惟/);
 });

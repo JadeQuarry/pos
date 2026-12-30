@@ -1210,6 +1210,171 @@ test('一台在商品的編輯畫面勾了「常用款」：另一台同步後�
   noErrors(b);
 });
 
+test('一台在商品清單點了星號：另一台同步後清單上也是 ★、「選商品」排最前面；另一台再點掉，第一台也變回 ☆', async () => {
+  const cloud = newCloud();
+  const a = await h.open(PHONE, [TOTE, POUCH, COASTER], { cloud });
+  await linkByPaste(a);
+  const b = await h.open(PHONE, [], { cloud });
+  await linkByPaste(b);
+  const fav = (name) => '#prodList .row:has(.row-name:text-is("' + name + '")) .row-fav';
+  const tiles = (page) => page.evaluate(() => Array.from(document.querySelectorAll('#pickerList .tile')).map((t) => ({ id: t.getAttribute('data-id'), star: !!t.querySelector('.tile-star') })));
+
+  await openTab(a, 'products');
+  await a.locator(fav('木質杯墊')).click();
+  await waitCount(a, fav('木質杯墊') + '[aria-pressed="true"]', 1);
+  await syncNow(a);
+
+  await syncNow(b);
+  await openTab(b, 'products');
+  await waitCount(b, fav('木質杯墊') + '[aria-pressed="true"]', 1);
+  await waitCount(b, '#prodList .row-fav[aria-pressed="true"]', 1);
+  await openTab(b, 'checkout');
+  await b.locator('#btnPick').click();
+  await waitVisible(b, '#dlgPicker');
+  await waitCount(b, '#pickerList .tile', 3);
+  assert.deepEqual((await tiles(b))[0], { id: 'c', star: true });
+  await b.locator('#btnPickerDone').click();
+  await waitHidden(b, '#dlgPicker');
+  // 庫存沒有因為點星號被動到（雲端多的只有商品這一份，沒有多一份庫存）。
+  assert.equal((await dbProducts(b)).find((p) => p.id === 'c').stock, 12);
+
+  // 第二台點掉。
+  await openTab(b, 'products');
+  await b.locator(fav('木質杯墊')).click();
+  await waitCount(b, fav('木質杯墊') + '[aria-pressed="false"]', 1);
+  await syncNow(b);
+  await syncNow(a);
+  await waitCount(a, fav('木質杯墊') + '[aria-pressed="false"]', 1);
+  assert.equal(Object.prototype.hasOwnProperty.call((await dbProducts(a)).find((p) => p.id === 'c'), 'star'), false);
+  noErrors(a);
+  noErrors(b);
+});
+
+// ---------- 雲端紀錄快滿的提醒（超過 3 萬列） ----------
+
+// 假裝雲端已經累積了很多列：資料照舊，只有每個回應裡回報的列數多加 box.extra。
+function grown(cloud, extra) {
+  const real = cloud.handle;
+  const box = { extra: extra };
+  cloud.handle = function (body) {
+    const res = real.call(cloud, body);
+    if (res && res.ok === true && typeof res.rev === 'number') res.rev += box.extra;
+    return res;
+  };
+  return box;
+}
+const moreDot = (page) => page.locator('#tabs [data-tab="more"]').evaluate((el) => el.classList.contains('has-dot'));
+const waitDot = (page, want) => page.waitForFunction((on) => document.querySelector('#tabs [data-tab="more"]').classList.contains('has-dot') === on, want);
+const listed = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + ' 列';
+
+test('已連結、雲端紀錄不多：「更多」沒有提醒點，也沒有快滿的提醒；「多台共用」看得到雲端紀錄目前幾列，賣出後跟著變多', async () => {
+  const cloud = newCloud();
+  const a = await h.open(PHONE, [TOTE, POUCH, COASTER], { cloud });
+  await linkByPaste(a);
+  assert.ok(cloud.rows.length > 0);
+  await waitText(a, '#syncRows', listed(cloud.rows.length));
+  assert.equal(await a.locator('#syncRows').isVisible(), true);
+  assert.equal(await moreDot(a), false);
+  assert.equal(await a.locator('#cloudFullNote').isHidden(), true);
+  const before = cloud.rows.length;
+  await openTab(a, 'checkout');
+  await scan(a, TOTE.barcode);
+  await pay(a);
+  await syncNow(a);
+  assert.ok(cloud.rows.length > before);
+  await waitText(a, '#syncRows', listed(cloud.rows.length));
+  assert.equal(await moreDot(a), false);
+  noErrors(a);
+});
+
+test('雲端紀錄超過 3 萬列：「更多」分頁出現提醒點，「更多」最上面有一行提醒，寫出目前幾列、會怎樣、找誰處理；剛好 3 萬列不算', async () => {
+  const cloud = newCloud();
+  const a = await h.open(PHONE, [TOTE], { cloud });
+  await linkByPaste(a);
+  assert.equal(await moreDot(a), false);
+  const rows = cloud.rows.length;
+  const box = grown(cloud, 30000);
+  await syncNow(a);
+  await waitDot(a, true);
+  await waitVisible(a, '#cloudFullNote');
+  const note = await textOf(a, '#cloudFullNote');
+  assert.ok(note.indexOf('已經累積 ' + listed(30000 + rows)) >= 0, note);
+  assert.match(note, /超過 30,000 列/);
+  assert.match(note, /資料不會不見/);
+  assert.match(note, /擁有人/);
+  assert.match(note, /封存/);
+  await waitText(a, '#syncRows', listed(30000 + rows));
+  // 提醒在「更多」這一頁的最上面，比第一張卡片還前面。
+  const noteBox = await a.locator('#cloudFullNote').boundingBox();
+  const firstSheet = await a.locator('#view-more .sheet').first().boundingBox();
+  assert.ok(noteBox.y + noteBox.height <= firstSheet.y + 0.5);
+  // 在別的分頁也看得到提醒點。
+  await openTab(a, 'checkout');
+  assert.equal(await moreDot(a), true);
+
+  // 剛好 3 萬列：不提醒。再多一列：提醒。
+  box.extra = 30000 - rows;
+  await syncNow(a);
+  await waitDot(a, false);
+  assert.equal(await a.locator('#cloudFullNote').isHidden(), true);
+  await waitText(a, '#syncRows', listed(30000));
+  box.extra = 30001 - rows;
+  await syncNow(a);
+  await waitDot(a, true);
+  await waitVisible(a, '#cloudFullNote');
+  noErrors(a);
+});
+
+test('快滿的提醒：重新整理後還在；解除連結後提醒點與那一行都消失', async () => {
+  const cloud = newCloud();
+  const a = await h.open(PHONE, [TOTE], { cloud });
+  await linkByPaste(a);
+  grown(cloud, 40000);
+  await syncNow(a);
+  await waitDot(a, true);
+  await a.reload();
+  await waitDot(a, true);
+  await openTab(a, 'more');
+  await waitVisible(a, '#cloudFullNote');
+
+  await a.locator('#btnSyncUnlink').click();
+  await waitVisible(a, '#dlgConfirm');
+  await a.locator('#btnConfirmOk').click();
+  await waitToast(a, '已解除連結');
+  await waitDot(a, false);
+  assert.equal(await a.locator('#cloudFullNote').isHidden(), true);
+  noErrors(a);
+});
+
+test('寬 360 的手機：快滿的提醒整段在畫面裡，不會讓頁面左右捲動，也不會蓋到下面的卡片', async () => {
+  const cloud = newCloud();
+  const a = await h.open({ width: 360, height: 640 }, [TOTE], { cloud });
+  await linkByPaste(a);
+  grown(cloud, 1234567);
+  await syncNow(a);
+  await waitVisible(a, '#cloudFullNote');
+  await a.locator('#cloudFullNote').scrollIntoViewIfNeeded();
+  const noteBox = await a.locator('#cloudFullNote').boundingBox();
+  const firstSheet = await a.locator('#view-more .sheet').first().boundingBox();
+  assert.ok(noteBox.x >= 0 && noteBox.x + noteBox.width <= 360 + 0.5, JSON.stringify(noteBox));
+  assert.ok(noteBox.y + noteBox.height <= firstSheet.y + 0.5, '不蓋到下面的卡片');
+  assert.equal(await a.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
+  // 「多台共用」裡的列數也沒有超出卡片。
+  await a.locator('#syncRows').scrollIntoViewIfNeeded();
+  const rowsBox = await a.locator('#syncRows').boundingBox();
+  assert.ok(rowsBox.x >= 0 && rowsBox.x + rowsBox.width <= 360 + 0.5);
+  noErrors(a);
+});
+
+test('還沒連結的裝置：沒有快滿的提醒', async () => {
+  const page = await h.open(PHONE, [TOTE]);
+  await openTab(page, 'more');
+  assert.equal(await page.locator('#cloudFullNote').isHidden(), true);
+  assert.equal(await moreDot(page), false);
+  assert.equal(await page.locator('#syncRows').isVisible(), false);
+  noErrors(page);
+});
+
 // ---------- 左上角顯示這台的裝置名稱（1.4.4 起；以前顯示的是店名）----------
 
 async function titleOf(page) {

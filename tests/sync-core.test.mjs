@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import {
   deviceCode, formatLinkCode, parseLinkCode, endpointOf,
   productDoc, stockDoc, saleDoc, promoDoc, settingDoc, tombDoc, isDoc,
-  saleQty, stockAfter, voidedEntry, MAX_DOC_CHARS, PUSH_LIMIT, PULL_LIMIT
-} from '../js/sync-core.js';
+  saleQty, stockAfter, voidedEntry, MAX_DOC_CHARS, PUSH_LIMIT, PULL_LIMIT, CLOUD_ROWS_WARN, cloudNearlyFull } from '../js/sync-core.js';
 
 // 測試用的假部署編號與假鑰匙（不是真的）。
 const DEP = 'AKfycb' + 'x1B2c3D4e5F6g7H8i9J0'.repeat(3) + '_-';
@@ -279,4 +278,16 @@ test('waitDelay：等待核准時，前 2 分鐘每 5 秒問一次，之後到�
   assert.equal(waitDelay(-5000), 5000);
   assert.equal(waitDelay(NaN), 5000);
   assert.equal(waitDelay(undefined), 5000);
+});
+
+// ---------- 雲端紀錄快滿的提醒 ----------
+
+test('cloudNearlyFull：雲端紀錄超過 3 萬列才算該提醒；剛好 3 萬列還不算；不是 0 以上的整數一律不算', () => {
+  assert.equal(CLOUD_ROWS_WARN, 30000);
+  assert.equal(cloudNearlyFull(0), false);
+  assert.equal(cloudNearlyFull(29999), false);
+  assert.equal(cloudNearlyFull(30000), false);
+  assert.equal(cloudNearlyFull(30001), true);
+  assert.equal(cloudNearlyFull(900000), true);
+  [undefined, null, NaN, '30001', 30001.5, -1, Infinity].forEach((v) => assert.equal(cloudNearlyFull(v), false, String(v)));
 });
