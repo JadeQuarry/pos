@@ -28,6 +28,8 @@ const hello = (c, device) => ask(c, 'hello', device);
 const sync = (c, device, docs, since) => ask(c, 'sync', device, { docs: docs || [], since: since === undefined ? 0 : since });
 const rowOf = (c, device) => c.devices.find((d) => d.id === device.id);
 const other = (n) => ({ id: 'deviceother' + String(n).padStart(4, '0'), secret: String(n % 10).repeat(43) });
+const rename = (c, device, name, extra) => ask(c, 'rename', device, Object.assign({ name: name }, extra || {}));
+const named = (device, name) => Object.assign({ name: name }, device);
 
 // 申請、打勾、問一次：回傳核准後的回應。
 function admitted(c, device) {
@@ -150,7 +152,7 @@ test('打勾後：第一次詢問拿到代號與目前的列數，並寫下核�
   join(c, A);
   c.approve(A.id);
   const res = hello(c, A);
-  assert.deepEqual(Object.keys(res).sort(), ['device', 'ok', 'rev', 'state', 'time']);
+  assert.deepEqual(Object.keys(res).sort(), ['device', 'name', 'ok', 'rev', 'state', 'time']);
   assert.equal(res.state, 'approved');
   assert.deepEqual(res.device, { no: 1, code: 'A' });
   assert.equal(res.rev, 0);
@@ -334,6 +336,59 @@ test('裝置名稱：最多 20 個字、換行拿掉、危險的開頭補空白�
   // 擁有人可能已經在試算表改了名稱：再申請不覆蓋。
   join(c, Object.assign({ name: '別的名字' }, B));
   assert.equal(rowOf(c, B).name, '櫃台 平板');
+});
+
+// ---------- 名稱：回報給裝置、裝置自己改名 ----------
+
+test('核准後的回應帶上試算表裡現在的名稱；等待中、被取消的回應不帶', () => {
+  const c = cloud();
+  const waiting = join(c, named(A, '櫃台平板'));
+  assert.equal(waiting.name, undefined);
+  assert.equal(hello(c, A).name, undefined);
+  c.approve(A.id);
+  assert.equal(hello(c, A).name, '櫃台平板');
+  assert.equal(join(c, A).name, '櫃台平板');
+  assert.equal(sync(c, A).name, '櫃台平板');
+  c.revoke(A.id);
+  assert.deepEqual(Object.keys(hello(c, A)).sort(), ['check', 'ok', 'state', 'time']);
+});
+
+test('擁有人在試算表改了名稱：下一次同步、詢問回的是新名稱；回之前先整理乾淨，試算表那一格不動', () => {
+  const c = cloud();
+  admitted(c, named(A, '櫃台平板'));
+  c.rename(A.id, '倉庫手機');
+  assert.equal(sync(c, A).name, '倉庫手機');
+  assert.equal(hello(c, A).name, '倉庫手機');
+  // 擁有人打的字不一定乾淨：頭尾空白、換行拿掉，最多 20 個字；清成空的就回「裝置」。
+  c.rename(A.id, '  門口\n那台  ');
+  assert.equal(sync(c, A).name, '門口 那台');
+  assert.equal(rowOf(c, A).name, '  門口\n那台  ');
+  c.rename(A.id, '一二三四五六七八九十一二三四五六七八九十多出來的');
+  assert.equal(sync(c, A).name, '一二三四五六七八九十一二三四五六七八九十');
+  c.rename(A.id, '');
+  assert.equal(sync(c, A).name, '裝置');
+  assert.equal(hello(c, A).name, '裝置');
+  assert.equal(rowOf(c, A).name, '');
+});
+
+test('裝置不能自己改名：小程式沒有這個動作，名稱只有擁有人能在試算表改', () => {
+  const c = cloud();
+  admitted(c, named(A, '櫃台平板'));
+  join(c, named(B, '我的手機'));
+  const before = c.writes.length;
+  // 已核准的、等待中的、沒申請過的，送「改名」都一樣被拒絕。
+  assert.deepEqual(rename(c, A, '自己改'), { ok: false, error: 'request' });
+  assert.deepEqual(rename(c, B, '自己改'), { ok: false, error: 'request' });
+  assert.deepEqual(rename(c, C, '自己改'), { ok: false, error: 'request' });
+  assert.equal(c.writes.length, before, '裝置分頁一格都沒被動到');
+  assert.equal(rowOf(c, A).name, '櫃台平板');
+  assert.equal(rowOf(c, B).name, '我的手機');
+  // 申請、詢問、同步裡夾帶新名稱也沒用：已經有名稱的列不會被蓋掉。
+  join(c, named(A, '夾帶'));
+  hello(c, named(A, '夾帶'));
+  ask(c, 'sync', named(A, '夾帶'), { docs: [], since: 0, name: '夾帶' });
+  assert.equal(rowOf(c, A).name, '櫃台平板');
+  assert.equal(sync(c, A).name, '櫃台平板');
 });
 
 test('第 1 版的請求：拒絕並告知要用第 2 版，什麼都不寫', () => {

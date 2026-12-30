@@ -59,10 +59,11 @@ export function httpPost(dep, body) {
 // 記在資料庫的 sync:schema（和下載進度放在一起；沒有這一項的是 1）。2：多了商品排列順序（productOrder）。
 const PULL_SCHEMA = 2;
 
-// deps：{ store, config: { get, set, clear }, post(dep, body), now(), setTimer(fn, ms), clearTimer(id), isOnline(), random(bytes) }
+// deps：{ store, config: { get, set, clear }, post(dep, body), now(), setTimer(fn, ms), clearTimer(id), isOnline(), random(bytes),
+//         deviceName()（這台的預設名稱，例如「Android 手機」；舊裝置換到新方式時用） }
 // config 存的東西（只在這台裝置的 localStorage，不進資料庫、備份檔、CSV）：
-//   舊版小程式：{ dep, key, deviceId, no, code, fresh }
-//   已連結：    { v: 2, dep, deviceId, secret, no, code, fresh }
+//   舊版小程式：{ dep, key, deviceId, no, code, fresh, name }（name：連結時取的名稱；1.4.1 以前連結的沒有）
+//   已連結：    { v: 2, dep, deviceId, secret, no, code, fresh, name }（name 是這台的名稱，以試算表上的為準）
 //   申請之後還沒連結：多 invite（連結碼裡那一串字）、name、check（核對碼），以及下面其中一個：
 //     wait: { at }（等待核准）、ok: { no, code, rows }（已核准，等使用者按完成）、
 //     revoked（被取消）、lapsed（申請被移除或過期）、removed（已連結的那一列被刪掉）、
@@ -134,6 +135,15 @@ export function createSync(deps) {
 
   function me() {
     return { id: cfg.deviceId, secret: cfg.secret };
+  }
+
+  // 這台的名稱在申請時填，之後這台自己不能改，只有擁有人能改（直接改試算表「裝置名稱」那一格）。
+  // 雲端說了那一格現在的名稱：跟著改。沒說（比較舊的小程式）或不是文字就不動。有改回 true，由呼叫的人存檔。
+  function noteName(value) {
+    const name = cleanName(value);
+    if (name === '' || !cfg || cfg.v !== 2 || cfg.name === name) return false;
+    cfg.name = name;
+    return true;
   }
 
   function status() {
@@ -225,6 +235,7 @@ export function createSync(deps) {
       delete cfg.wait;
       delete cfg.revoked;
       delete cfg.invite;   // 核准之後憑的是裝置密碼，連結碼不用再留在這台
+      noteName(res.name);  // 名稱以試算表上的為準（下面兩條路都會存檔）
       if (cfg.code) {
         // 本來就連結著的（換版後被核准、被取消後恢復）：接著用，代號以雲端說的為準。
         adopt(res.device);
@@ -293,6 +304,12 @@ export function createSync(deps) {
     cfg.secret = secret;
     cfg.invite = cfg.key;
     delete cfg.key;
+    // 舊的方式沒有名稱：帶上猜的預設名稱（例如「Android 手機」），擁有人核准時比較好認。
+    // 那一列如果已經有名稱，小程式不會蓋掉；核准後以試算表上的為準。
+    if (!cfg.name) {
+      const guess = cleanName(typeof deps.deviceName === 'function' ? deps.deviceName() : deps.deviceName);
+      if (guess !== '') cfg.name = guess;
+    }
     cfg.joining = true;
     save();   // 先存檔再申請：回應如果在半路不見，下次用同一組密碼再申請，才對得上同一列
     await joinNow();
@@ -314,8 +331,10 @@ export function createSync(deps) {
     else if (st === 'revoked') schedule(IDLE_MS);
   }
 
+  // 每一次同步的回應都看一下：和雲端的時間差，以及這台現在的名稱。
   function noteTime(res) {
     if (typeof res.time === 'number') clockOff = Math.abs(res.time - now()) > CLOCK_LIMIT_MS;
+    if (noteName(res.name)) config.set(cfg);
   }
 
   function merge(into, more) {
@@ -642,7 +661,7 @@ export function createSync(deps) {
       throw syncError('pending', '已經送出申請，要等擁有人核准');
     },
 
-    // 連結。options.mode：'merge' 這台的資料和雲端的合併；'replace' 先清空這台，只留雲端的。
+    // 連結。options.mode：'merge' 這台的資料和雲端的合併；'replace' 先清空這台，只留雲端的。options.name：這台的名稱。
     // 已經核准（access().state 是 granted）就直接完成；否則先申請，核准了或小程式是舊版才往下做。
     // 連結碼不對或連不上雲端會丟出錯誤；之後的同步如果沒做完，這台仍算已連結，會自動重試。
     link: async function (text, options) {
@@ -659,8 +678,16 @@ export function createSync(deps) {
       }
       if (options && options.mode === 'replace') await store.clearShared();
       cancel();
-      if (old) cfg = { dep: asked.dep, key: asked.key, deviceId: deviceIdOf(), no: old.device.no, code: old.device.code, fresh: true };
-      else cfg = { v: 2, dep: cfg.dep, deviceId: cfg.deviceId, secret: cfg.secret, no: cfg.ok.no, code: cfg.ok.code, fresh: true };
+      if (old) {
+        cfg = { dep: asked.dep, key: asked.key, deviceId: deviceIdOf(), no: old.device.no, code: old.device.code, fresh: true };
+        // 小程式還是舊版：它不管名稱，所以名稱只記在這台（交易會記下它）。小程式更新後換到新的方式時，拿它去認領那一列。
+        const typed = cleanName(options && options.name);
+        if (typed !== '') cfg.name = typed;
+      } else {
+        const name = cfg.name;
+        cfg = { v: 2, dep: cfg.dep, deviceId: cfg.deviceId, secret: cfg.secret, no: cfg.ok.no, code: cfg.ok.code, fresh: true };
+        if (name) cfg.name = name;   // 這台的名稱留著，「更多 → 多台共用」要顯示
+      }
       config.set(cfg);
       store.setSync({ no: cfg.no, code: cfg.code });
       failures = 0;

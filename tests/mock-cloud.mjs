@@ -1,6 +1,6 @@
 // 測試用的假雲端：跑的是和正式小程式同一份判斷邏輯（apps-script/Code.gs 的 handleRequest），
 // 只是把試算表換成記憶體裡的陣列。資料分頁的儲存格是純文字，所以這裡每一格也都存成字串。
-// 「擁有人在試算表打勾」用 approve()／revoke()／remove() 模擬。
+// 「擁有人在試算表打勾」用 approve()／revoke()／remove() 模擬；改名稱那一格用 rename()。
 // legacy: true 時跑的是 1.3.2 的小程式（tests/fixtures/Code-1.3.gs），用來測「小程式還沒更新」的情況。
 
 import fs from 'node:fs';
@@ -131,6 +131,8 @@ export function createCloud(options) {
     approve: function (id) { must(id).ok = true; delete state.held[id]; },
     revoke: function (id) { must(id).ok = false; state.held[id] = true; },
     remove: function (id) { must(id); env.dropDevice(id); },
+    // 擁有人直接改「裝置名稱」那一格（打什麼就存什麼，沒有經過小程式整理）。
+    rename: function (id, name) { must(id).name = name; },
     // 用核對碼找那一台（畫面測試用：照裝置上顯示的核對碼去打勾）。
     byCheck: function (check) { return state.devices.find(function (d) { return d.check === check; }) || null; },
     // 小程式從 1.3.2 更新成第 2 版：舊的裝置列照抄過來，沒打勾、還沒認領。

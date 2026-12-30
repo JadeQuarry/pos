@@ -1,6 +1,8 @@
 // 多台共用的規則：連結碼、每一份資料的格式、庫存怎麼從交易算出來。
 // 純邏輯，不碰畫面、資料庫與網路；裝置與雲端小程式用的是同一套格式。
 
+import { cleanDeviceName, DEVICE_NAME_MAX } from './core.js';
+
 export const MAX_DOC_CHARS = 200000;   // 一份資料轉成文字後的上限
 export const PUSH_LIMIT = 100;         // 一次最多上傳幾份
 export const PULL_LIMIT = 500;         // 一次最多下載幾列
@@ -85,8 +87,15 @@ export function stockDoc(productId, stock) {
 export function saleDoc(sale) {
   return {
     k: 'sale', i: sale.id, a: sale.voided && sale.voidedAt ? sale.voidedAt : sale.time, v: sale,
-    s: str(sale.no) + ' $' + sale.total + (sale.voided ? ' 作廢' : '')
+    s: str(sale.no) + ' $' + sale.total + saleSuffix(sale)
   };
+}
+
+// 交易摘要的後半：是哪一台結帳的（有記才寫）、有沒有作廢。
+function saleSuffix(sale) {
+  const device = cleanDeviceName(sale.deviceName);
+  if (device === '') return sale.voided ? ' 作廢' : '';
+  return '（' + device + '）' + (sale.voided ? '作廢' : '');
 }
 
 export function promoDoc(promo) {
@@ -164,7 +173,7 @@ export function stockAfter(stock, sales, voided, productId) {
 
 const SECRET_BYTES = 32;
 const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-export const NAME_MAX = 20;   // 裝置名稱最多幾個字（小程式也是這個數字）
+export const NAME_MAX = DEVICE_NAME_MAX;   // 裝置名稱最多幾個字（小程式也是這個數字）
 
 // 產生一組裝置密碼：32 個亂數位元組，寫成 43 個字（英數、- 和 _）。
 // fill(bytes) 負責把亂數填進去（正式環境是 crypto.getRandomValues）。
@@ -199,8 +208,7 @@ export function guessDeviceName(userAgent, touchPoints) {
 
 // 使用者填的裝置名稱：換行變空白、去掉頭尾空白、最多 NAME_MAX 個字。不是文字或沒填回空字串。
 export function cleanName(text) {
-  if (typeof text !== 'string') return '';
-  return text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX).trim();
+  return cleanDeviceName(text);
 }
 
 // 等待核准時多久問一次：已經等了 elapsedMs 毫秒。

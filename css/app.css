@@ -896,6 +896,7 @@ html:not([data-ready]) #app { visibility: hidden; }
 .sale-pay { display: flex; flex-wrap: wrap; color: var(--ink-soft); }
 .sale-pay span { margin-right: 14px; }
 .sale-void-note { margin-top: 6px; color: var(--alert); font-size: 15px; }
+.sale-device { margin-top: 4px; color: var(--ink-soft); font-size: 15px; word-wrap: break-word; overflow-wrap: break-word; }
 .sale-loc { color: var(--ink-soft); font-size: 15px; }
 .sale-loc a, .item-loc a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .sale-loc a { display: inline-block; padding: 9px 2px; }
@@ -1048,10 +1049,16 @@ html:not([data-ready]) #app { visibility: hidden; }
 .sync-facts span { display: block; font-size: 13px; color: var(--ink-soft); }
 .sync-facts b { display: block; font-weight: 500; }
 .sync-facts b.num { font-size: 25px; line-height: 1.1; font-weight: 600; }
+/* 已連結：這台的名稱（連結後固定，這裡只顯示）。名稱太長就換行。 */
+.sync-name-row { padding: 10px 0; border-bottom: 1px dashed var(--rule); }
+.sync-name-row span { display: block; font-size: 13px; color: var(--ink-soft); }
+.sync-name-row b { display: block; font-weight: 500; word-wrap: break-word; overflow-wrap: break-word; }
+.sync-name-row .hint { margin: 4px 0 0; font-size: 13px; }
 #syncStatus { margin-top: 10px; }
 
 /* 申請連結：這台的名稱 */
 .sync-name { margin: 14px 0 4px; }
+.sync-name .sync-name-note { margin: 8px 0 0; font-size: 15px; }
 /* 等待核准：核對碼用價格貼紙的樣子，大到隔一張桌子也看得清楚。 */
 .check-box { margin: 8px 0 14px; text-align: center; }
 .check-box b {

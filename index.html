@@ -194,6 +194,11 @@
             <div><span>上次同步</span><b id="syncLast"></b></div>
             <div><span>還沒上傳</span><b id="syncPending"></b></div>
           </div>
+          <div id="syncNameRow" class="sync-name-row" hidden>
+            <span>這台的名稱</span>
+            <b id="syncDeviceName"></b>
+            <p id="syncNameNote" class="hint"></p>
+          </div>
           <p id="syncGate" class="note sync-gate" hidden></p>
           <p id="syncStatus" class="hint"></p>
           <div class="btn-row">
@@ -300,9 +305,11 @@
           <ul>
             <li>讓手機、平板、電腦用同一份商品、庫存、交易與優惠。資料存在你自己 Google 雲端硬碟裡的一份試算表，各台有網路時自動對資料。</li>
             <li>第一次要在電腦上做一次 Google 設定（約 5 分鐘）：建一份試算表、貼上小程式、部署。步驟見 <a href="https://github.com/JadeQuarry/pos/blob/main/docs/Google%E8%A8%AD%E5%AE%9A%E6%AD%A5%E9%A9%9F.md" target="_blank" rel="noopener">Google 設定步驟</a>（要有網路）。</li>
-            <li>設定好之後，從試算表的選單「POS 共用 → 顯示連結碼」開啟 POS，按「申請連結」。</li>
+            <li>設定好之後，從試算表的選單「POS 共用 → 顯示連結碼」開啟 POS，先替這台取個名稱，再按「申請連結」。</li>
             <li>每一台都要擁有人核准：申請之後，這台會顯示四位數的核對碼。擁有人打開那份 Google 試算表的「裝置-POS」分頁，找到同一個核對碼，在那一列的「核准」打勾，這台才連得上。手機的 Google 試算表 App 也可以勾。核准一次就好，之後不用再確認。</li>
             <li>等待核准的時候照常結帳，資料先留在這台。這時它讀不到雲端的資料。</li>
+            <li>每一台有自己的名稱：申請連結時一定要先取名（例如「櫃台平板」），沒取不能申請。連結後就固定，在「更多 → 多台共用」看得到，App 裡不能改。真的要改，由擁有人在試算表「裝置-POS」分頁改「裝置名稱」那一格，那一台下一次同步會跟著變。名稱最多 20 個字，不影響連線。</li>
+            <li>每一筆交易會記下是哪一台結帳的（結帳當下那台的名稱）：「紀錄」裡點一筆交易有「結帳裝置」，匯出的銷售明細、交易清單最後一欄是「裝置名稱」，試算表 log 分頁那一列的摘要也會寫。那台還沒有名稱時（沒連結，或是用 1.4.0 以前的版本連結、還沒換到要核准的新方式）結的帳不會記；之後擁有人改了名稱，舊交易維持當時的名稱。</li>
             <li>其他裝置：在已連結的那台按「更多 → 多台共用 → 連結新裝置」，用新裝置的相機掃 QR 碼；或把連結碼貼到新裝置的「更多 → 多台共用」。一樣要申請、等核准。</li>
             <li>iPhone、iPad：請在「主畫面開啟的 POS」裡貼上連結碼。用相機掃 QR 碼會開在 Safari，那是另一份資料。</li>
             <li>沒有網路照常結帳。頁首的標示會顯示「待上傳」幾筆，連上後自動補傳，不用自己處理。</li>
@@ -311,7 +318,7 @@
             <li>提示音、條碼框自動對焦、記錄位置這三個設定，各台自己管，不會同步。</li>
             <li>連結碼只能用來申請：別人就算拿到，沒有擁有人打勾也讀不到任何資料。還是不要公開張貼，免得有人亂申請；真的遇到，把那幾列刪掉，再到試算表的選單按「換一組連結碼」，已經核准的裝置不受影響。</li>
             <li>要取消某一台（例如裝置遺失）：在「裝置-POS」分頁把那一列的勾拿掉，其他台照常。那台已經下載的資料還會留在那台；把勾打回去就恢復。把整列刪掉，那台之後要重新申請。</li>
-            <li>已經連結的裝置，在小程式更新成新版之後會自己變成「等待核准」：照畫面上的核對碼，逐台打勾一次就好，代號與資料都不變。</li>
+            <li>已經連結的裝置，在小程式更新成新版之後會自己變成「等待核准」：照畫面上的核對碼，逐台打勾一次就好，代號與資料都不變。名稱會先填成裝置的種類（例如「Android 手機」），要換成好認的名字請在試算表改。</li>
             <li>以上是小程式更新到新版之後的做法。小程式還是舊版（POS 1.3 以前貼的）時，不用核准，連結碼等於鑰匙：拿到的人可以讀寫整份資料，不要傳給別人。請照「Google 設定步驟」裡的「從舊版換過來」更新小程式。</li>
             <li>不想再共用：按「解除連結」。這台的資料會留著，只是不再同步。</li>
             <li>試算表裡的 log、stock-log 兩個分頁是給程式用的，請不要手動修改。「裝置-POS」「裝置-寄賣」兩個分頁只動「核准」和「裝置名稱」兩欄（或刪掉整列）。想自己整理報表，另開分頁，或用匯出的 CSV。</li>
@@ -603,8 +610,8 @@
   <p id="syncLinkInfo" class="confirm-message" aria-live="polite"></p>
   <div id="syncNameBox" class="field sync-name">
     <label for="syncName">這台的名稱</label>
-    <input id="syncName" type="text" autocomplete="off" maxlength="20">
-    <p class="hint">擁有人會在試算表看到這個名稱，用來認是哪一台。</p>
+    <input id="syncName" type="text" autocomplete="off" maxlength="20" placeholder="例如：櫃台平板" aria-describedby="syncNameHint">
+    <p id="syncNameHint" class="note sync-name-note">請先替這台取一個好認的名稱，才能申請。連結後不能改名，每一筆交易都會記下這個名稱。</p>
   </div>
   <div id="syncWaitBox" class="sync-waiting" hidden>
     <p class="hint">這台的核對碼</p>
@@ -670,6 +677,7 @@
   </div>
   <div class="amount-row"><span>合計</span><b id="saleTotal" class="num">$0</b></div>
   <p id="salePay" class="sale-pay"></p>
+  <p id="saleDevice" class="sale-device" hidden></p>
   <p id="saleLoc" class="sale-loc" hidden></p>
   <p id="saleVoidNote" class="sale-void-note" hidden></p>
   <div class="dlg-actions">

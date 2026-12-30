@@ -134,7 +134,7 @@ test('第一台連結：原有的商品、交易、優惠、設定全部上傳�
   assert.equal(w.cloud.rows.length, 9);
   assert.deepEqual(a.config(), LEGACY
     ? { dep: DEP, key: KEY, deviceId: a.config().deviceId, no: 1, code: 'A', fresh: false }
-    : { v: 2, dep: DEP, deviceId: a.config().deviceId, secret: a.config().secret, no: 1, code: 'A', fresh: false });
+    : { v: 2, dep: DEP, deviceId: a.config().deviceId, secret: a.config().secret, no: 1, code: 'A', fresh: false, name: '裝置' });
 
   const b = await device(w);
   const linked = await b.sync.link(CODE, { mode: 'merge' });

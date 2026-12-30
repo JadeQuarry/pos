@@ -264,7 +264,7 @@ export function buildSale(input) {
   // 品項用自己加入當下的位置；當時還沒定到位的，用結帳當下的補上。
   const saleLoc = cleanLoc(input.loc) || lastLineLoc(cart);
   const promo = pricing.promo;
-  return {
+  const sale = {
     id: input.id,
     no: saleNo(day, input.seq, input.code),
     time: input.time,
@@ -296,6 +296,20 @@ export function buildSale(input) {
     voided: false,
     voidedAt: null
   };
+  // 是哪一台結帳的：那台當下的名稱。那台還沒有名稱（沒連結，或用以前的版本連結、當時沒取名）就不寫這一欄。
+  const deviceName = cleanDeviceName(input.deviceName);
+  if (deviceName !== '') sale.deviceName = deviceName;
+  return sale;
+}
+
+// ---------- 裝置名稱 ----------
+
+export const DEVICE_NAME_MAX = 20;   // 裝置名稱最多幾個字（小程式也是這個數字）
+
+// 把裝置名稱整理乾淨：換行變空白、去掉頭尾空白、最多 DEVICE_NAME_MAX 個字。不是文字或沒填回空字串。
+export function cleanDeviceName(text) {
+  if (typeof text !== 'string') return '';
+  return text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, DEVICE_NAME_MAX).trim();
 }
 
 // sign 為 -1 表示賣出扣庫存，+1 表示作廢回補。

@@ -8,7 +8,7 @@ import {
   scan, dbSales, dbProducts, textOf, waitText, waitCount, waitVisible, waitHidden, toastTexts, noErrors
 } from './helpers.mjs';
 import { createCloud } from '../mock-cloud.mjs';
-import { formatLinkCode, endpointOf } from '../../js/sync-core.js';
+import { formatLinkCode, endpointOf, guessDeviceName } from '../../js/sync-core.js';
 
 // 測試用的假部署編號與假鑰匙。
 const DEP = 'AKfycb' + 'x1B2c3D4e5F6g7H8i9J0'.repeat(3);
@@ -55,10 +55,12 @@ async function waitToast(page, part) {
   }
 }
 
-// 連結視窗開著、停在「申請連結」那一步：按下去送出申請。
-async function apply(page) {
+// 連結視窗開著、停在「申請連結」那一步：先替這台取名（一定要取，沒取不能申請），再按下去送出申請。
+async function apply(page, name) {
   await waitVisible(page, '#dlgSyncLink');
-  await page.waitForFunction(() => document.querySelector('#btnSyncLinkGo').textContent === '申請連結' && !document.querySelector('#btnSyncLinkGo').disabled, null, { timeout: 8000 });
+  await page.waitForFunction(() => document.querySelector('#btnSyncLinkGo').textContent === '申請連結', null, { timeout: 8000 });
+  if (name !== undefined || (await page.locator('#syncName').inputValue()) === '') await page.locator('#syncName').fill(name === undefined ? '測試機' : name);
+  await page.waitForFunction(() => !document.querySelector('#btnSyncLinkGo').disabled, null, { timeout: 8000 });
   await page.locator('#btnSyncLinkGo').click();
 }
 
@@ -213,6 +215,7 @@ test('第一台貼連結碼連結：說明會上傳什麼；連結後標示「�
   await a.waitForFunction(() => document.querySelector('#syncLinkInfo').textContent.indexOf('申請之後') >= 0);
   assert.match(await textOf(a, '#syncLinkInfo'), /商品 2 項、交易 0 筆/);
   assert.equal(await a.locator('#syncMode').isVisible(), false);
+  await a.locator('#syncName').fill('第一台');
   await a.locator('#btnSyncLinkGo').click();
   await waitHidden(a, '#dlgSyncLink');
   await waitChip(a, '已同步');
@@ -247,6 +250,7 @@ test('第二台用 #link= 網址開啟：自動跳出確認視窗、網址列不
   assert.equal(b.url().indexOf(KEY), -1);
   await b.waitForFunction(() => document.querySelector('#syncLinkInfo').textContent.indexOf('申請之後') >= 0);
   assert.equal(await b.locator('#syncMode').isVisible(), false);
+  await b.locator('#syncName').fill('第二台');
   await b.locator('#btnSyncLinkGo').click();
   await waitHidden(b, '#dlgSyncLink');
   await waitChip(b, '已同步');
@@ -267,6 +271,7 @@ test('App 已經開著時再開連結網址：一樣跳出確認視窗；已經�
   await waitVisible(page, '#dlgSyncLink');
   assert.equal(await page.evaluate(() => location.hash), '');
   await page.waitForFunction(() => document.querySelector('#syncLinkInfo').textContent.indexOf('申請之後') >= 0);
+  await page.locator('#syncName').fill('測試機');
   await page.locator('#btnSyncLinkGo').click();
   await waitHidden(page, '#dlgSyncLink');
   await waitChip(page, '已同步');
@@ -298,6 +303,7 @@ test('連結到一半斷線：這台算已連結，提示資料還沒同步完�
   // 登記裝置成功，開始下載時連線斷掉
   const realHandle = cloud.handle;
   cloud.handle = (req) => { if (req && req.op === 'sync') throw new Error('斷線'); return realHandle(req); };
+  await b.locator('#syncName').fill('第二台');
   await b.locator('#btnSyncLinkGo').click();
   await waitHidden(b, '#dlgSyncLink');
   await waitToast(b, '資料還沒同步完');
@@ -734,6 +740,15 @@ test('平板橫式：同步標示與「多台共用」正常顯示', async () =>
   await linkByPaste(a);
   assert.equal(await a.locator('#syncChip').isVisible(), true);
   await waitText(a, '#syncDevice', 'A');
+  // 這台的名稱在平板上也看得到、沒有超出那一塊。
+  await openTab(a, 'more');
+  await waitVisible(a, '#syncNameRow');
+  const fit = await a.evaluate(() => {
+    const rect = (sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return { left: r.left, right: r.right, height: r.height }; };
+    return { sheet: rect('#syncSheet'), name: rect('#syncDeviceName'), sideways: document.documentElement.scrollWidth > window.innerWidth };
+  });
+  assert.equal(fit.sideways, false);
+  assert.ok(fit.name.left >= fit.sheet.left && fit.name.right <= fit.sheet.right && fit.name.height > 0, JSON.stringify(fit));
   noErrors(a);
 });
 
@@ -784,8 +799,7 @@ async function applyAndWait(page, name) {
   await page.locator('#syncCode').fill(CODE);
   await page.locator('#btnSyncLink').click();
   await waitVisible(page, '#dlgSyncLink');
-  if (name !== undefined) await page.locator('#syncName').fill(name);
-  await apply(page);
+  await apply(page, name);
   await waitVisible(page, '#syncWaitBox');
   return textOf(page, '#syncCheck');
 }
@@ -815,9 +829,9 @@ test('第二台申請連結：顯示核對碼等待核准，這時什麼都沒�
   await b.locator('#syncCode').fill(CODE);
   await b.locator('#btnSyncLink').click();
   await waitVisible(b, '#dlgSyncLink');
-  // 申請前：說明要等擁有人打勾；名稱有預設值，可以改。
+  // 申請前：說明要等擁有人打勾；名稱要自己取，先空著。
   assert.match(await textOf(b, '#syncLinkInfo'), /要等擁有人在試算表把這台打勾/);
-  assert.notEqual(await b.locator('#syncName').inputValue(), '');
+  assert.equal(await b.locator('#syncName').inputValue(), '');
   await b.locator('#syncName').fill('新平板');
   await apply(b);
   await waitVisible(b, '#syncWaitBox');
@@ -1039,3 +1053,321 @@ test('等待核准的畫面在寬 360 的手機上：不超出螢幕，核對碼
   assert.equal(await b.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
   noErrors(b);
 });
+
+// ---------- 這台的名稱 ----------
+
+// 把設定檔裡的名稱拿掉再重新開啟：模擬「用 1.4.0 以前的版本連結的裝置」（當時連結不用取名）。
+async function forgetName(page) {
+  await page.evaluate(() => { const v = JSON.parse(localStorage.getItem('pos-sync')); delete v.name; localStorage.setItem('pos-sync', JSON.stringify(v)); });
+  await page.reload();
+  await ready(page);
+}
+
+// 假雲端的裝置分頁裡，這個頁面那一台的列。
+async function rowOfPage(cloud, page) {
+  const id = await page.evaluate(() => JSON.parse(localStorage.getItem('pos-sync')).deviceId);
+  const row = cloud.devices.find((d) => d.id === id);
+  assert.ok(row, '裝置分頁沒有這一台');
+  return row;
+}
+
+// 一台用指定名稱申請、被核准、連結好的裝置，停在「更多」分頁。
+async function linkedAs(cloud, name, size) {
+  const page = await h.open(size || PHONE, [TOTE], { cloud });
+  const check = await applyAndWait(page, name);
+  tickByCheck(cloud, check);
+  await page.locator('#btnSyncLinkGo').click();
+  await waitHidden(page, '#dlgSyncLink');
+  await waitChip(page, '已同步');
+  await openTab(page, 'more');
+  return page;
+}
+
+test('已連結：「多台共用」顯示這台的名稱，重新整理後還在；App 裡沒有改名的地方，也不會送「改名」到雲端', async () => {
+  const cloud = manualCloud();
+  const a = await linkedAs(cloud, '櫃台平板');
+  const row = await rowOfPage(cloud, a);
+  await waitVisible(a, '#syncNameRow');
+  await waitText(a, '#syncDeviceName', '櫃台平板');
+  assert.equal(row.name, '櫃台平板');
+  // 連結後名稱就固定：沒有「改名」鍵，也沒有改名的視窗。
+  assert.equal(await a.locator('#btnSyncRename').count(), 0);
+  assert.equal(await a.locator('#dlgSyncName').count(), 0);
+  assert.equal(await a.locator('#syncNameRow button, #syncNameRow input').count(), 0);
+  assert.match(await textOf(a, '#syncNameRow'), /擁有人.*試算表/, '說明要改找誰');
+  await waitText(a, '#syncDevice', 'A');
+  await a.reload();
+  await ready(a);
+  await openTab(a, 'more');
+  await waitText(a, '#syncDeviceName', '櫃台平板');
+  assert.equal(cloud.calls.filter((c) => c.op === 'rename').length, 0);
+  noErrors(a);
+});
+
+test('擁有人在試算表改了名稱：這台同步之後，畫面上的名稱跟著變', async () => {
+  const cloud = manualCloud();
+  const a = await linkedAs(cloud, '櫃台平板');
+  (await rowOfPage(cloud, a)).name = '門口那台';
+  await syncNow(a);
+  await waitText(a, '#syncDeviceName', '門口那台');
+  assert.equal(await a.evaluate(() => JSON.parse(localStorage.getItem('pos-sync')).name), '門口那台');
+  noErrors(a);
+});
+
+test('小程式還是舊版：不顯示名稱；更新成新版後這台帶著預設名稱等待核准，核准後顯示擁有人在試算表改的名稱', async () => {
+  const cloud = oldCloud();
+  const a = await h.open(PHONE, [TOTE], { cloud });
+  await linkByPaste(a);
+  await forgetName(a);   // 這台是用以前的版本連結的：當時沒有取名
+  await openTab(a, 'more');
+  await waitText(a, '#syncDevice', 'A');
+  assert.equal(await a.locator('#syncNameRow').isVisible(), false);
+  cloud.upgrade();
+  await sell(a, TOTE);
+  await waitChip(a, '等待核准');
+  await openTab(a, 'more');
+  const guess = guessDeviceName(await a.evaluate(() => navigator.userAgent), await a.evaluate(() => navigator.maxTouchPoints));
+  assert.notEqual(guess, '裝置');
+  const row = await rowOfPage(cloud, a);
+  assert.equal(row.name, guess, '認領時帶上預設名稱，擁有人核准時比較好認');
+  await waitVisible(a, '#syncNameRow');
+  await waitText(a, '#syncDeviceName', guess);
+  // 擁有人核准時順手在試算表改了名稱。
+  row.name = '櫃台 POS 機';
+  cloud.approve(row.id);
+  await a.locator('#btnSyncCheck').click();
+  await waitChip(a, '已同步');
+  await waitText(a, '#syncDeviceName', '櫃台 POS 機');
+  noErrors(a);
+});
+
+test('被擁有人取消的裝置：名稱還看得到', async () => {
+  const cloud = manualCloud();
+  const a = await linkedAs(cloud, '櫃台平板');
+  cloud.revoke((await rowOfPage(cloud, a)).id);
+  await a.locator('#btnSyncNow').click();
+  await waitChip(a, '已取消連結');
+  await waitVisible(a, '#syncGate');
+  assert.equal(await a.locator('#syncNameRow').isVisible(), true);
+  assert.equal(await textOf(a, '#syncDeviceName'), '櫃台平板');
+  noErrors(a);
+});
+
+test('名稱 20 個字在寬 360 的手機上：「多台共用」不被撐開，名稱完整換行顯示', async () => {
+  const cloud = manualCloud();
+  const long = '一二三四五六七八九十一二三四五六七八九十';
+  const a = await linkedAs(cloud, long, { width: 360, height: 640 });
+  await waitText(a, '#syncDeviceName', long);
+  const rect = (sel) => a.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; }, sel);
+  assert.equal(await a.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+  const sheet = await rect('#syncSheet');
+  const name = await rect('#syncDeviceName');
+  assert.ok(name.left >= sheet.left && name.right <= sheet.right, '名稱超出那一塊：' + JSON.stringify({ name, sheet }));
+  assert.equal(await a.evaluate(() => { const el = document.querySelector('#syncDeviceName'); return el.scrollWidth > el.clientWidth; }), false, '名稱沒有被切掉');
+  noErrors(a);
+});
+
+// ---------- 交易記下是哪一台結帳的 ----------
+
+// 打開紀錄頁第一筆（最新的）交易的明細，回傳「結帳裝置」那一行的字；沒有那一行回 null。
+async function deviceLineOf(page, no) {
+  await openTab(page, 'sales');
+  await page.locator('#salesList .row', { hasText: no }).click();
+  await waitVisible(page, '#dlgSale');
+  await waitText(page, '#saleNo', no);
+  // 沒有記的時候那一行要整個收起來（不是留一行空白）。
+  const hidden = await page.evaluate(() => document.querySelector('#saleDevice').hidden);
+  const text = hidden ? null : await textOf(page, '#saleDevice');
+  await page.locator('#btnSaleClose').click();
+  await waitHidden(page, '#dlgSale');
+  return text;
+}
+
+async function downloadCsv(page, kind) {
+  await openTab(page, 'more');
+  await page.locator('#exportRange [data-range="all"]').click();
+  const [file] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('[data-export="' + kind + '"]').click()
+  ]);
+  const text = (await readFile(await file.path())).toString('utf8');
+  return text.slice(1).split('\r\n').filter((l) => l !== '').map((l) => l.split(','));
+}
+
+test('每一筆交易記下是哪一台結帳的：明細顯示「結帳裝置」，試算表的摘要、另一台的紀錄頁、匯出的 CSV 都看得到', async () => {
+  const cloud = manualCloud();
+  const a = await linkedAs(cloud, '櫃台平板');
+  const no = await sell(a, TOTE);
+  assert.equal(no, today() + '-A0001');
+  assert.equal((await dbSales(a))[0].deviceName, '櫃台平板');
+  assert.equal(await deviceLineOf(a, no), '結帳裝置 櫃台平板');
+  // 傳到雲端：試算表那一列的摘要寫出是哪一台。
+  await syncNow(a);
+  const saleRow = cloud.rows.find((r) => r[3] === 'sale');
+  assert.equal(saleRow[7], no + ' $350（櫃台平板）');
+
+  // 第二台：看得到第一台那筆是誰結的；自己結的記自己的名稱。
+  const b = await h.open(PHONE, [], { cloud });
+  const check = await applyAndWait(b, '倉庫手機');
+  tickByCheck(cloud, check);
+  await b.locator('#btnSyncLinkGo').click();
+  await waitHidden(b, '#dlgSyncLink');
+  await waitChip(b, '已同步');
+  assert.equal(await deviceLineOf(b, no), '結帳裝置 櫃台平板');
+  const no2 = await sell(b, TOTE);
+  assert.equal(no2, today() + '-B0001');
+  assert.equal(await deviceLineOf(b, no2), '結帳裝置 倉庫手機');
+
+  // 匯出的 CSV：最後一欄是「裝置名稱」。
+  const list = await downloadCsv(b, 'list');
+  assert.equal(list[0][list[0].length - 1], '裝置名稱');
+  const byNo = {};
+  list.slice(1).forEach((r) => { byNo[r[0]] = r[r.length - 1]; });
+  assert.equal(byNo[no], '櫃台平板');
+  assert.equal(byNo[no2], '倉庫手機');
+  const detail = await downloadCsv(b, 'detail');
+  assert.equal(detail[0][detail[0].length - 1], '裝置名稱');
+  assert.deepEqual(detail.slice(1).map((r) => r[r.length - 1]).sort(), ['倉庫手機', '櫃台平板']);
+  noErrors(a);
+  noErrors(b);
+});
+
+test('擁有人在試算表改名之後：之後的交易記新名稱，之前的交易維持當時的名稱', async () => {
+  const cloud = manualCloud();
+  const a = await linkedAs(cloud, '櫃台平板');
+  const first = await sell(a, TOTE);
+  (await rowOfPage(cloud, a)).name = '門口那台';
+  await syncNow(a);
+  await waitText(a, '#syncDeviceName', '門口那台');
+  const second = await sell(a, TOTE);
+  assert.equal(await deviceLineOf(a, first), '結帳裝置 櫃台平板');
+  assert.equal(await deviceLineOf(a, second), '結帳裝置 門口那台');
+  noErrors(a);
+});
+
+test('沒有名稱的時候不記：沒連結的裝置、用以前的版本連結的裝置，交易明細沒有「結帳裝置」，CSV 那一欄留空', async () => {
+  const cloud = oldCloud();
+  const lone = await h.open(PHONE, [TOTE], { cloud });
+  const no = await sell(lone, TOTE);
+  assert.equal(Object.prototype.hasOwnProperty.call((await dbSales(lone))[0], 'deviceName'), false);
+  assert.equal(await deviceLineOf(lone, no), null);
+  const list = await downloadCsv(lone, 'list');
+  assert.equal(list[0][list[0].length - 1], '裝置名稱');
+  assert.equal(list[1][list[1].length - 1], '');
+  // 用以前的版本、舊版小程式連結的裝置：有代號，沒有名稱。
+  await linkByPaste(lone);
+  await forgetName(lone);
+  const linkedNo = await sell(lone, TOTE);
+  assert.equal(linkedNo, today() + '-A0002');
+  assert.equal(await deviceLineOf(lone, linkedNo), null);
+  await syncNow(lone);
+  assert.equal(cloud.rows.filter((r) => r[3] === 'sale').pop()[7], linkedNo + ' $350');
+  noErrors(lone);
+});
+
+test('申請之後、還在等待核准時結的帳：也記下這台的名稱；核准連結後一起傳上去', async () => {
+  const cloud = manualCloud();
+  const a = await linkedAs(cloud, '櫃台平板');
+  const b = await h.open(PHONE, [TOTE], { cloud });
+  const check = await applyAndWait(b, '倉庫手機');
+  await b.locator('#btnSyncLinkHide').click();
+  await waitHidden(b, '#dlgSyncLink');
+  const no = await sell(b, TOTE);
+  assert.equal(no, today() + '-0001', '還沒連結，單號沒有代號');
+  assert.equal(await deviceLineOf(b, no), '結帳裝置 倉庫手機');
+  noErrors(a);
+  noErrors(b);
+});
+
+// ---------- 連結前一定要取名 ----------
+
+test('申請連結一定要先取名：名稱欄先空著（灰字舉例），沒取不能按「申請連結」；旁邊寫明連結後不能改、交易會記下它', async () => {
+  const cloud = manualCloud([4821]);
+  const b = await h.open(PHONE, [], { cloud });
+  await openTab(b, 'more');
+  await b.locator('#syncCode').fill(CODE);
+  await b.locator('#btnSyncLink').click();
+  await waitVisible(b, '#dlgSyncLink');
+  await b.waitForFunction(() => document.querySelector('#btnSyncLinkGo').textContent === '申請連結');
+  assert.equal(await b.locator('#syncName').inputValue(), '');
+  assert.match(await b.locator('#syncName').getAttribute('placeholder'), /櫃台平板/);
+  assert.equal(await b.locator('#syncName').getAttribute('maxlength'), '20');
+  const hint = await textOf(b, '#syncNameBox');
+  assert.match(hint, /取一個好認的名稱/);
+  assert.match(hint, /連結後不能改名/);
+  assert.match(hint, /每一筆交易都會記下/);
+  assert.equal(await b.locator('#btnSyncLinkGo').isDisabled(), true, '沒取名不能申請');
+  // 只打空白不算。
+  await b.locator('#syncName').fill('   ');
+  assert.equal(await b.locator('#btnSyncLinkGo').isDisabled(), true);
+  await b.locator('#syncName').press('Enter');
+  await b.waitForTimeout(300);
+  assert.equal(cloud.devices.length, 0, '沒取名時按 Enter 也不會送出申請');
+  await b.locator('#syncName').fill('倉庫手機');
+  assert.equal(await b.locator('#btnSyncLinkGo').isDisabled(), false);
+  // 清掉又不能按。
+  await b.locator('#syncName').fill('');
+  assert.equal(await b.locator('#btnSyncLinkGo').isDisabled(), true);
+  await b.locator('#syncName').fill('倉庫手機');
+  await b.locator('#btnSyncLinkGo').click();
+  await waitVisible(b, '#syncWaitBox');
+  assert.equal(cloud.byCheck('4821').name, '倉庫手機');
+  // 關掉再開：名稱不會偷偷帶出預設值。
+  await b.locator('#btnSyncLinkCancel').click();
+  await waitHidden(b, '#dlgSyncLink');
+  await b.locator('#syncCode').fill(CODE);
+  await b.locator('#btnSyncLink').click();
+  await waitVisible(b, '#dlgSyncLink');
+  await b.waitForFunction(() => document.querySelector('#btnSyncLinkGo').textContent === '申請連結');
+  assert.equal(await b.locator('#syncName').inputValue(), '');
+  noErrors(b);
+});
+
+test('用 QR 碼的網址開啟連結視窗：一樣要先取名才能申請', async () => {
+  const cloud = manualCloud([4821]);
+  const b = await h.open(PHONE, [], { cloud, url: h.url + '#link=' + CODE });
+  await waitVisible(b, '#dlgSyncLink');
+  await b.waitForFunction(() => document.querySelector('#btnSyncLinkGo').textContent === '申請連結');
+  assert.equal(await b.locator('#syncName').inputValue(), '');
+  assert.equal(await b.locator('#btnSyncLinkGo').isDisabled(), true);
+  await b.locator('#syncName').fill('倉庫手機');
+  await b.locator('#syncName').press('Enter');
+  await waitVisible(b, '#syncWaitBox');
+  assert.equal(cloud.byCheck('4821').name, '倉庫手機');
+  noErrors(b);
+});
+
+test('小程式還是舊版時連結：取的名稱記在這台，「多台共用」看得到、交易也會記；小程式更新後拿這個名稱去認領，不是預設名稱', async () => {
+  const cloud = oldCloud();
+  const a = await h.open(PHONE, [TOTE], { cloud });
+  await openTab(a, 'more');
+  await a.locator('#syncCode').fill(CODE);
+  await a.locator('#btnSyncLink').click();
+  await apply(a, '櫃台平板');
+  await waitHidden(a, '#dlgSyncLink');
+  await waitChip(a, '已同步');
+  await openTab(a, 'more');
+  await waitVisible(a, '#syncNameRow');
+  await waitText(a, '#syncDeviceName', '櫃台平板');
+  // 舊版小程式的試算表沒有「裝置名稱」欄：這裡不會叫人去試算表改。
+  assert.doesNotMatch(await textOf(a, '#syncNameRow'), /試算表/);
+  assert.match(await textOf(a, '#syncNameRow'), /固定/);
+  const no = await sell(a, TOTE);
+  assert.equal(await deviceLineOf(a, no), '結帳裝置 櫃台平板');
+  await syncNow(a);
+  assert.equal(cloud.rows.filter((r) => r[3] === 'sale').pop()[7], no + ' $350（櫃台平板）');
+  // 小程式更新成新版：認領時用的是當初取的名稱。
+  cloud.upgrade();
+  await sell(a, TOTE);
+  await waitChip(a, '等待核准');
+  const row = await rowOfPage(cloud, a);
+  assert.equal(row.name, '櫃台平板');
+  cloud.approve(row.id);
+  await openTab(a, 'more');
+  await a.locator('#btnSyncCheck').click();
+  await waitChip(a, '已同步');
+  await waitText(a, '#syncDeviceName', '櫃台平板');
+  assert.match(await textOf(a, '#syncNameRow'), /擁有人.*試算表/);
+  noErrors(a);
+});
+

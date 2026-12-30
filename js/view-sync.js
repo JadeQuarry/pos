@@ -1,8 +1,8 @@
-// 多台共用的畫面：頁首的同步標示、「更多」的多台共用、申請連結與等待核准、連結新裝置。
+// 多台共用的畫面：頁首的同步標示、「更多」的多台共用（含這台的名稱）、申請連結與等待核准、連結新裝置。
 // 連結碼只在使用者自己要看的時候（連結新裝置）才放到畫面上，視窗關掉就清掉。
 
 import { dayKey, dateTimeText } from './core.js';
-import { parseLinkCode, formatLinkCode, guessDeviceName } from './sync-core.js';
+import { parseLinkCode, formatLinkCode, cleanName } from './sync-core.js';
 import qrcode from './vendor/qrcode.js';
 import { $, $all, toast, openDialog, closeDialog, confirmBox, topDialog, isSubmitEnter } from './ui.js';
 
@@ -241,6 +241,12 @@ export function initSync(ctx) {
       $('#syncDevice').textContent = st.device ? st.device.code : '';
       $('#syncLast').textContent = st.lastSyncAt ? timeOf(st.lastSyncAt) : '還沒有';
       $('#syncPending').textContent = st.pending + ' 筆';
+      // 這台的名稱：連結時取的，之後固定，這裡只顯示（用以前的版本連結的沒有名稱，就不顯示這一行）。
+      // 新版小程式：擁有人可以在試算表改，下一次同步會跟著變。舊版小程式的試算表沒有名稱這一欄。
+      $('#syncNameRow').hidden = !acc.name;
+      $('#syncDeviceName').textContent = acc.name;
+      $('#syncNameNote').textContent = '名稱在連結後就固定，交易紀錄會記下它。' +
+        (sync.linkCode() === '' ? '要改的話，請擁有人到試算表「裝置-POS」分頁改「裝置名稱」。' : '');
       $('#syncGate').hidden = !gated;
       $('#syncGate').textContent = gated ? describeGate(acc, st.pending, true) : '';
       $('#syncStatus').hidden = gated;
@@ -381,7 +387,9 @@ export function initSync(ctx) {
       b.disabled = busy;
     });
     $('#syncModeHint').textContent = mode ? MODE_HINT[mode] : '選一個才能繼續。';
-    $('#btnSyncLinkGo').disabled = busy || (step === 'ready' && (!ready || (needMode && !mode)));
+    // 申請前一定要先替這台取名（連結後不能改）；沒取名不能按。
+    $('#btnSyncLinkGo').disabled = busy || (step === 'ask' && cleanName($('#syncName').value) === '') ||
+      (step === 'ready' && (!ready || (needMode && !mode)));
     $('#btnSyncLinkCancel').disabled = busy;
     $('#btnSyncLinkHide').disabled = busy;
     $('#syncName').disabled = busy;
@@ -463,7 +471,7 @@ export function initSync(ctx) {
     mode = '';
     ready = false;
     busy = false;
-    $('#syncName').value = guessDeviceName(navigator.userAgent, navigator.maxTouchPoints);
+    $('#syncName').value = '';   // 名稱要自己取，不先填預設值
     $('#syncLinkInfo').textContent = '申請之後，要等擁有人在試算表把這台打勾，才會開始同步。';
     showProgress('', false);
     showStep('ask');
@@ -648,7 +656,7 @@ export function initSync(ctx) {
         await ctx.downloadBackup();
       }
       showProgress('連結中…', false);
-      st = await sync.link(code || undefined, { mode: useMode });
+      st = await sync.link(code || undefined, { mode: useMode, name: $('#syncName').value });
     } catch (e) {
       busy = false;
       renderMode();
@@ -670,10 +678,18 @@ export function initSync(ctx) {
     else toast('已連結（這台是 ' + name + '），但資料還沒同步完：' + describeSync(st, online()), 'warn');
   }
 
+  // 取名：一邊打字一邊決定「申請連結」能不能按；打完按 Enter 就送出（中文輸入法選字時的 Enter 不算）。
+  $('#syncName').addEventListener('input', renderMode);
+  $('#syncName').addEventListener('keydown', function (e) {
+    if (!isSubmitEnter(e)) return;
+    e.preventDefault();
+    if (!busy && step === 'ask') $('#btnSyncLinkGo').click();
+  });
+
   $('#btnSyncLinkGo').addEventListener('click', async function () {
     if (busy) return;
     if (step === 'ask') {
-      if (pendingCode) ask();
+      if (pendingCode && cleanName($('#syncName').value) !== '') ask();
       return;
     }
     if (step === 'wait') {

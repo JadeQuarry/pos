@@ -1,6 +1,6 @@
 // CSV 的編碼與解析、各種匯出、商品匯入對應、每日彙總、備份格式。純邏輯，不碰畫面。
 
-import { PAY_METHODS, OLD_PAY_METHODS, payMethodOf, dayKey, timeText, dateTimeText, monthStart, validateProduct, toHalfWidth, cleanLoc } from './core.js';
+import { PAY_METHODS, OLD_PAY_METHODS, payMethodOf, dayKey, timeText, dateTimeText, monthStart, validateProduct, toHalfWidth, cleanLoc, cleanDeviceName } from './core.js';
 import { isPromo } from './promo.js';
 
 const BOM = '\uFEFF';
@@ -92,7 +92,8 @@ function statusText(sale) {
   return sale.voided ? '作廢' : '正常';
 }
 
-// 1.0.0 的交易沒有折扣、優惠與位置欄位：折扣當 0，其餘留空。新欄位一律加在最後，原本的欄位位置不動。
+// 1.0.0 的交易沒有折扣、優惠與位置欄位：折扣當 0，其餘留空。1.4.1 以前的交易沒有裝置名稱：留空。
+// 新欄位一律加在最後，原本的欄位位置不動。
 
 function discountOf(record) {
   return Number.isInteger(record.discount) && record.discount > 0 ? record.discount : 0;
@@ -109,6 +110,15 @@ function locCells(loc) {
 }
 
 const LOC_HEAD = ['緯度', '經度', '定位誤差(公尺)'];
+
+// 是哪一台結帳的（1.4.1 起、裝置有名稱時才記；沒記的留空）。放在最後一欄，原本的欄位位置不動。
+// 開頭像公式的字（= + - @）前面補一個空白，Excel 才不會把它當成公式去算。
+const DEVICE_HEAD = ['裝置名稱'];
+
+function deviceCell(sale) {
+  const name = cleanDeviceName(sale.deviceName);
+  return /^[=+\-@]/.test(name) ? ' ' + name : name;
+}
 
 // promos：優惠清單，用來把商品上的標記換成優惠名稱（可省略）。
 export function productsCsv(products, promos) {
@@ -132,7 +142,7 @@ export function productsCsv(products, promos) {
 
 export function salesDetailCsv(sales) {
   const rows = [['單號', '日期', '時間', '狀態', '付款方式', '條碼', '品名', '分類', '單價', '數量', '小計',
-    '折扣', '折後小計', '優惠'].concat(LOC_HEAD)];
+    '折扣', '折後小計', '優惠'].concat(LOC_HEAD, DEVICE_HEAD)];
   sales.forEach(function (s) {
     s.items.forEach(function (it) {
       const off = discountOf(it);
@@ -140,7 +150,7 @@ export function salesDetailCsv(sales) {
         s.no, dayKey(s.time), timeText(s.time), statusText(s), s.payMethod,
         excelSafeCode(it.barcode), it.name, it.category, it.price, it.qty, it.subtotal,
         off, it.subtotal - off, off > 0 ? promoNameOf(s) : ''
-      ].concat(locCells(it.loc)));
+      ].concat(locCells(it.loc), [deviceCell(s)]));
     });
   });
   return toCsv(rows);
@@ -149,14 +159,14 @@ export function salesDetailCsv(sales) {
 // 「合計」是實際收的金額（折扣後）；折扣前的金額另列在「原價合計」。
 export function salesListCsv(sales) {
   const rows = [['單號', '日期', '時間', '狀態', '付款方式', '品項數', '件數', '合計', '實收', '找零',
-    '原價合計', '折扣', '優惠'].concat(LOC_HEAD)];
+    '原價合計', '折扣', '優惠'].concat(LOC_HEAD, DEVICE_HEAD)];
   sales.forEach(function (s) {
     const off = discountOf(s);
     rows.push([
       s.no, dayKey(s.time), timeText(s.time), statusText(s), s.payMethod,
       s.items.length, s.qty, s.total, s.paid, s.change,
       s.total + off, off, off > 0 ? promoNameOf(s) : ''
-    ].concat(locCells(s.loc)));
+    ].concat(locCells(s.loc), [deviceCell(s)]));
   });
   return toCsv(rows);
 }

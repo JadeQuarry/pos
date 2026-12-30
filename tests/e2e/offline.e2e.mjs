@@ -92,13 +92,13 @@ test('畫面顯示的版本與離線快取的版本一致', async () => {
   assert.deepEqual(await page.evaluate(() => caches.keys()), ['pos-' + shown]);
 });
 
-test('這一版是 1.4.0，離線快取裡有優惠、定位與多台共用的程式', async () => {
+test('這一版是 1.4.1，離線快取裡有優惠、定位與多台共用的程式', async () => {
   const page = await h.open(PHONE, [], { serviceWorkers: 'allow' });
   await controlled(page);
   await page.locator('#tabs [data-tab="more"]').click();
-  await waitText(page, '#appVersion', '1.4.0');
+  await waitText(page, '#appVersion', '1.4.1');
   const cached = await page.evaluate(async () => {
-    const cache = await caches.open('pos-1.4.0');
+    const cache = await caches.open('pos-1.4.1');
     return (await cache.keys()).map(r => new URL(r.url).pathname);
   });
   for (const file of ['js/promo.js', 'js/geo.js', 'js/view-promos.js', 'js/sync-core.js', 'js/sync.js', 'js/view-sync.js', 'js/vendor/qrcode.js']) {
@@ -176,6 +176,7 @@ test('已連結多台共用的裝置，沒有網路也能開啟、顯示「離�
   await page.locator('#btnSyncLink').click();
   await waitVisible(page, '#dlgSyncLink');
   await page.waitForFunction(() => document.querySelector('#syncLinkInfo').textContent.indexOf('申請之後') >= 0, null, { timeout: 8000 });
+  await page.locator('#syncName').fill('測試機');
   await page.locator('#btnSyncLinkGo').click();
   await waitHidden(page, '#dlgSyncLink');
   await page.waitForFunction(() => document.querySelector('#syncChipText').textContent === '已同步', null, { timeout: 8000 });

@@ -227,7 +227,7 @@ function makeStore(db) {
     },
 
     // 配發當日流水號、寫入交易、扣庫存，三件事同進同退。
-    // input：{ cart, payMethod, paid, time, promo, markedIds, loc }
+    // input：{ cart, payMethod, paid, time, promo, markedIds, loc, deviceName }（deviceName：這台當下的名稱，記下是哪一台結帳的）
     // promo 是目前開著的優惠（沒有就省略），markedIds 是標記了它的商品編號；折扣在這裡重算，不信任畫面傳來的金額。
     createSale: function (input) {
       return write(async function (tx) {
@@ -240,7 +240,8 @@ function makeStore(db) {
         const sale = buildSale({
           id: uid(), cart: cart, payMethod: input.payMethod, paid: input.paid, time: input.time, seq: seq,
           code: syncDevice ? syncDevice.code : '',
-          pricing: pricing, loc: input.loc || null
+          pricing: pricing, loc: input.loc || null,
+          deviceName: input.deviceName
         });
         meta.put({ key: seqKey, value: seq });
         tx.objectStore('sales').put(sale);

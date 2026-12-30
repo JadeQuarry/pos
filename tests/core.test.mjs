@@ -8,7 +8,7 @@ import {
   emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, cartTotal,
   calcChange, buildSale, stockChanges, validateProduct, findDuplicateBarcode,
   searchProducts, orderProducts, mergeOrder, categoriesOf, ean13CheckDigit, makeInternalBarcode, shiftDay, monthStart,
-  cleanLoc, setLineLoc, distanceMeters
+  cleanLoc, setLineLoc, distanceMeters, cleanDeviceName, DEVICE_NAME_MAX
 } from '../js/core.js';
 import { priceCart } from '../js/promo.js';
 
@@ -214,6 +214,28 @@ test('buildSale 組出完整的現金交易', () => {
     voided: false,
     voidedAt: null
   });
+});
+
+test('buildSale 記下是哪一台結帳的：有裝置名稱就寫進交易（整理乾淨、最多 20 個字）；沒有名稱就沒有這一欄', () => {
+  const time = new Date(2026, 11, 29, 14, 5, 6).getTime();
+  const base = { id: 's1', cart: sampleCart(), payMethod: '現金', paid: 2000, time, seq: 3, code: 'A' };
+  const sale = buildSale(Object.assign({ deviceName: '櫃台平板' }, base));
+  assert.equal(sale.deviceName, '櫃台平板');
+  assert.equal(sale.no, '20261229-A0003');
+  assert.equal(buildSale(Object.assign({ deviceName: '  門口\n那台\t ' }, base)).deviceName, '門口 那台');
+  assert.equal(buildSale(Object.assign({ deviceName: '一二三四五六七八九十一二三四五六七八九十多出來的' }, base)).deviceName, '一二三四五六七八九十一二三四五六七八九十');
+  [undefined, null, '', '   ', '\n', 123, true, {}, ['櫃台']].forEach((bad) => {
+    const plain = buildSale(Object.assign({ deviceName: bad }, base));
+    assert.equal(Object.prototype.hasOwnProperty.call(plain, 'deviceName'), false, JSON.stringify(bad));
+  });
+});
+
+test('cleanDeviceName：換行變空白、去頭尾空白、最多 20 個字；不是文字回空字串', () => {
+  assert.equal(cleanDeviceName('  櫃台\r\n平板  '), '櫃台 平板');
+  assert.equal(cleanDeviceName('a'.repeat(25)), 'a'.repeat(20));
+  assert.equal(cleanDeviceName('一二三四五六七八九十一二三四五六七八九 多'), '一二三四五六七八九十一二三四五六七八九');
+  assert.equal(DEVICE_NAME_MAX, 20);
+  [undefined, null, 5, {}, [], ''].forEach((v) => assert.equal(cleanDeviceName(v), ''));
 });
 
 test('buildSale 非現金付款時實收等於合計、找零為 0', () => {

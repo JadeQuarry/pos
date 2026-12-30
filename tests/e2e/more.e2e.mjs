@@ -68,11 +68,11 @@ test('下載銷售明細（全部）：每個品項一列，作廢交易標示�
   const file = await download(page, '[data-export="detail"]');
   assert.equal(file.name, '銷售明細_全部.csv');
   const rows = lines(file.text);
-  assert.equal(rows[0], '單號,日期,時間,狀態,付款方式,條碼,品名,分類,單價,數量,小計,折扣,折後小計,優惠,緯度,經度,定位誤差(公尺)');
+  assert.equal(rows[0], '單號,日期,時間,狀態,付款方式,條碼,品名,分類,單價,數量,小計,折扣,折後小計,優惠,緯度,經度,定位誤差(公尺),裝置名稱');
   assert.equal(rows.length, 1 + 4);
   assert.equal(rows.filter(r => r.split(',')[3] === '作廢').length, 1);
-  // 沒開優惠、沒開 GPS：折扣 0、折後小計等於小計，優惠與位置留空。
-  assert.ok(rows.some(r => /,正常,現金,,木質杯墊,餐桌,150,1,150,0,150,,,,$/.test(r)), rows.join('\n'));
+  // 沒開優惠、沒開 GPS、沒連結（沒有裝置名稱）：折扣 0、折後小計等於小計，優惠、位置與裝置名稱留空。
+  assert.ok(rows.some(r => /,正常,現金,,木質杯墊,餐桌,150,1,150,0,150,,,,,$/.test(r)), rows.join('\n'));
 });
 
 test('預設期間是今天：只匯出今天的交易', async () => {
@@ -80,7 +80,7 @@ test('預設期間是今天：只匯出今天的交易', async () => {
   const file = await download(page, '[data-export="list"]');
   assert.match(file.name, /^交易清單_\d{8}\.csv$/);
   const rows = lines(file.text);
-  assert.equal(rows[0], '單號,日期,時間,狀態,付款方式,品項數,件數,合計,實收,找零,原價合計,折扣,優惠,緯度,經度,定位誤差(公尺)');
+  assert.equal(rows[0], '單號,日期,時間,狀態,付款方式,品項數,件數,合計,實收,找零,原價合計,折扣,優惠,緯度,經度,定位誤差(公尺),裝置名稱');
   assert.equal(rows.length, 1 + 2);
 });
 
@@ -114,12 +114,13 @@ test('有優惠、有記錄位置的交易：銷售明細與交易清單帶出�
 
   const detail = lines((await download(page, '[data-export="detail"]')).text);
   assert.equal(detail.length, 1 + 2);
-  assert.match(detail[1], /,帆布提袋,提袋,350,2,700,0,700,,24\.123456,120\.654321,12$/);
-  assert.match(detail[2], /,陶瓷杯,餐桌,150,1,150,150,0,買二送一,24\.123456,120\.654321,12$/);
+  // 最後一欄是裝置名稱：這台沒連結，所以是空的。
+  assert.match(detail[1], /,帆布提袋,提袋,350,2,700,0,700,,24\.123456,120\.654321,12,$/);
+  assert.match(detail[2], /,陶瓷杯,餐桌,150,1,150,150,0,買二送一,24\.123456,120\.654321,12,$/);
 
   const list = lines((await download(page, '[data-export="list"]')).text);
   assert.equal(list.length, 1 + 1);
-  assert.match(list[1], /,正常,現金,2,3,700,700,0,850,150,買二送一,24\.123456,120\.654321,12$/);
+  assert.match(list[1], /,正常,現金,2,3,700,700,0,850,150,買二送一,24\.123456,120\.654321,12,$/);
 
   const daily = lines((await download(page, '[data-export="daily"]')).text);
   assert.match(daily[1], /^\d{4}-\d{2}-\d{2},1,3,700,700,0,0,0,0,0,150$/);

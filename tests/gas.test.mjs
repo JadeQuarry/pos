@@ -201,6 +201,34 @@ test('doPost：申請 → 試算表打勾 → 上傳、下載一整輪；「核�
   assert.equal(g.lock.held, 0);
 });
 
+test('裝置名稱：擁有人直接改那一格，裝置下次同步就拿到；小程式只讀不寫，裝置自己送「改名」會被拒絕', () => {
+  const g = ready();
+  join(g, Object.assign({ name: '櫃台平板' }, D1));
+  tick(g, D1);
+  assert.equal(hello(g, D1).name, '櫃台平板');
+  admitted(g, Object.assign({ name: '我的手機' }, D2));
+  const row = rowOf(g, D1);
+  assert.equal(sync(g, D1).name, '櫃台平板');
+  assert.equal(sync(g, D2).name, '我的手機');
+
+  // 擁有人直接在試算表改那一格（打什麼就是什麼，頭尾可能有空白）。
+  row[2] = '  門口那台 ';
+  assert.equal(sync(g, D1).name, '門口那台');
+  assert.equal(hello(g, D1).name, '門口那台');
+  assert.equal(row[2], '  門口那台 ', '小程式只是讀，不會回頭改擁有人打的字');
+  assert.equal(sync(g, D2).name, '我的手機', '別台不受影響');
+  row[2] = '';
+  assert.equal(sync(g, D1).name, '裝置');
+
+  // 裝置自己不能改：沒有這個動作，試算表一格都不動。
+  row[2] = '門口那台';
+  const before = JSON.stringify(g.sheets[POS_DEVICES].cells);
+  assert.deepEqual(ask(g, { op: 'rename', device: D1, name: '自己改' }), { ok: false, error: 'request' });
+  assert.equal(JSON.stringify(g.sheets[POS_DEVICES].cells), before);
+  assert.equal(g.sheets.log.cells.length, 1);
+  assert.equal(g.lock.held, 0);
+});
+
 test('把勾拿掉＝取消那一台；打回去就恢復。刪掉那一列＝移除，那台要重新申請', () => {
   const g = ready();
   admitted(g, D1);

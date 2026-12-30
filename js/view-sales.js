@@ -1,6 +1,6 @@
 // 紀錄頁：選日期、看當日營業額與每筆交易、作廢。
 
-import { PAY_METHODS, OLD_PAY_METHODS, dayKey, shiftDay, timeText, dateTimeText, cleanLoc, distanceMeters } from './core.js';
+import { PAY_METHODS, OLD_PAY_METHODS, dayKey, shiftDay, timeText, dateTimeText, cleanLoc, distanceMeters, cleanDeviceName } from './core.js';
 import { dailySummary } from './csv.js';
 import { lineTag } from './promo.js';
 import { $, h, clear, money, toast, openDialog, closeDialog, confirmBox } from './ui.js';
@@ -155,6 +155,10 @@ export function initSales(ctx) {
       pay.appendChild(document.createTextNode(' '));
       pay.appendChild(h('span', { text: '找零 ' + money(sale.change) }));
     }
+    // 是哪一台結帳的（那台有名稱時才有記；舊交易、沒連結時結的帳沒有這一行）。
+    const device = cleanDeviceName(sale.deviceName);
+    $('#saleDevice').hidden = device === '';
+    $('#saleDevice').textContent = device === '' ? '' : '結帳裝置 ' + device;
     const locBox = $('#saleLoc');
     clear(locBox);
     locBox.hidden = !saleLoc;

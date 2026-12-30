@@ -86,7 +86,9 @@ export function initPayDialog(ctx) {
         time: Date.now(),
         promo: promoIn.promo,
         markedIds: promoIn.markedIds,
-        loc: ctx.currentLoc()
+        loc: ctx.currentLoc(),
+        // 記下是哪一台結帳的：這台當下的名稱（申請連結時填的；沒有名稱就是空的，不會記）。
+        deviceName: ctx.sync.access().name
       });
     } catch (e) {
       busy = false;

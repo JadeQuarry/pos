@@ -72,6 +72,19 @@ test('createSale 把交易存進資料庫並回傳內容', async () => {
   assert.deepEqual(stored[0], sale);
 });
 
+test('createSale 記下是哪一台結帳的：結帳時帶了裝置名稱就存進交易；沒帶就沒有這一欄', async () => {
+  const store = await seeded();
+  const named = await store.createSale({ cart: cartOf([[TOTE, 1]]), payMethod: '現金', paid: 1000, time: at(2026, 12, 29, 10, 0), deviceName: '櫃台平板' });
+  const plain = await store.createSale({ cart: cartOf([[TOTE, 1]]), payMethod: '現金', paid: 1000, time: at(2026, 12, 29, 10, 5) });
+  assert.equal(named.deviceName, '櫃台平板');
+  assert.equal(Object.prototype.hasOwnProperty.call(plain, 'deviceName'), false);
+  const stored = await store.getAllSales();
+  assert.deepEqual(stored.map((s) => s.deviceName).sort(), ['櫃台平板', undefined].sort());
+  // 作廢之後名稱還在。
+  const voided = await store.voidSale(named.id, at(2026, 12, 29, 11, 0));
+  assert.equal(voided.deviceName, '櫃台平板');
+});
+
 test('有管庫存的商品賣出後扣庫存，不管庫存的維持 null', async () => {
   const store = await seeded();
   let cart = cartOf([[TOTE, 2], [POUCH, 1]]);

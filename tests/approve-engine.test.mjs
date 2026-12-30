@@ -56,8 +56,13 @@ async function device(w, from) {
       d.posts += 1;
       if (!d.online) throw new Error('offline');
       assert.equal(dep, DEP);
-      return w.cloud.handle(body);
+      // before：不問雲端，直接回這個答案；after：改掉雲端的答案（模擬比較舊的小程式）。
+      const forced = d.before ? d.before(body) : undefined;
+      if (forced) return forced;
+      const answer = w.cloud.handle(body);
+      return d.after ? d.after(body, answer) : answer;
     },
+    deviceName: () => d.guess,
     now: () => w.clock.now,
     setTimer: (fn, ms) => { const id = nextId++; timers.push({ id: id, fn: fn, ms: ms }); return id; },
     clearTimer: (id) => { const n = timers.findIndex((t) => t.id === id); if (n >= 0) timers.splice(n, 1); },
@@ -178,10 +183,10 @@ test('擁有人打勾之後：這台問到「已核准」，知道雲端有幾�
   assert.equal(st.state, 'idle');
   assert.deepEqual(st.device, { no: 2, code: 'B' });
   assert.equal(b.sync.linked(), true);
-  assert.deepEqual(b.sync.access(), { state: 'none', check: '', name: '', rows: 0 });
+  assert.deepEqual(b.sync.access(), { state: 'none', check: '', name: '新平板', rows: 0 });
   assert.deepEqual((await b.store.getAllProducts()).map((p) => p.name), ['帆布提袋']);
   const cfg = b.config();
-  assert.deepEqual(Object.keys(cfg).sort(), ['code', 'dep', 'deviceId', 'fresh', 'no', 'secret', 'v'].sort());
+  assert.deepEqual(Object.keys(cfg).sort(), ['code', 'dep', 'deviceId', 'fresh', 'name', 'no', 'secret', 'v'].sort());
   assert.match(cfg.secret, /^[A-Za-z0-9_-]{43}$/);
   assert.equal(JSON.stringify(cfg).indexOf(KEY), -1);
   const sale = await b.sale([[TOTE, 1]], T + 5000);
@@ -569,6 +574,155 @@ test('小程式還沒更新：新的連結先試新的方式，被拒絕就照�
 });
 
 // ---------- 不該外流的東西 ----------
+
+// ---------- 這台的名稱：記住、跟著試算表、改名 ----------
+
+const rowFor = (w, d) => w.cloud.devices.find((row) => row.id === d.config().deviceId);
+
+test('完成連結之後：這台記得申請時填的名稱，重新開啟 App 還在；連結碼一樣不留', async () => {
+  const w = world();
+  const a = await device(w);
+  await linkUp(w, a, '  櫃台\n平板 ');
+  assert.equal(a.sync.access().name, '櫃台 平板');
+  assert.equal(a.config().name, '櫃台 平板');
+  assert.equal(a.config().invite, undefined);
+  const again = await device(w, a);
+  await again.sync.start();
+  assert.equal(again.sync.access().name, '櫃台 平板');
+  // 連結之後 App 不能改名：引擎沒有這個功能，名稱只跟著試算表。
+  assert.equal(a.sync.rename, undefined);
+  assert.equal(w.cloud.calls.filter((c) => c.op === 'rename').length, 0);
+});
+
+test('雲端沒有回報名稱（1.4.0 的小程式）：完成連結之後，申請時填的名稱還在', async () => {
+  const w = world();
+  const a = await device(w);
+  a.after = (body, answer) => { delete answer.name; return answer; };
+  await linkUp(w, a, '櫃台平板');
+  assert.equal(a.sync.status().state, 'idle');
+  assert.equal(a.sync.access().name, '櫃台平板');
+  assert.equal(a.config().name, '櫃台平板');
+});
+
+test('擁有人核准之前先在試算表改了名稱：這台一問到「已核准」就顯示擁有人改的，不用等到連結完', async () => {
+  const w = world();
+  const a = await device(w);
+  await a.sync.request(CODE, { name: '新平板' });
+  assert.equal(a.sync.access().name, '新平板');
+  w.cloud.rename(a.config().deviceId, '倉庫平板');
+  w.cloud.approve(a.config().deviceId);
+  await a.fire();
+  assert.equal(a.sync.access().state, 'granted');
+  assert.equal(a.sync.linked(), false);
+  assert.equal(a.sync.access().name, '倉庫平板');
+  assert.equal(a.config().name, '倉庫平板');
+  // 等待中問到的回應沒有名稱：維持自己填的。
+  const b = await device(w);
+  await b.sync.request(CODE, { name: '第二台' });
+  w.cloud.rename(b.config().deviceId, '被改了');
+  await b.fire();
+  assert.equal(b.sync.access().state, 'waiting');
+  assert.equal(b.sync.access().name, '第二台');
+});
+
+test('擁有人在試算表改了名稱：這台下一次同步就跟著改，並通知畫面；那一格清空就顯示「裝置」', async () => {
+  const w = world();
+  const { a } = await linkedPair(w);
+  assert.equal(a.sync.access().name, '第一台');
+  w.cloud.rename(a.config().deviceId, '  門口那台 ');
+  const names = [];
+  a.sync.onStatus(() => { names.push(a.sync.access().name); });
+  await a.sync.syncNow();
+  assert.equal(a.sync.access().name, '門口那台');
+  assert.equal(a.config().name, '門口那台');
+  assert.equal(names[names.length - 1], '門口那台', '最後一次通知時已經是新名稱');
+  w.cloud.rename(a.config().deviceId, '');
+  await a.sync.syncNow();
+  assert.equal(a.sync.access().name, '裝置');
+});
+
+test('小程式更新之後換到新的方式：認領時帶上這台的預設名稱；那一列已經有名稱就不蓋掉，核准後以試算表為準', async () => {
+  const { w, a, b } = await legacyPair();
+  w.cloud.upgrade();
+  // 擁有人在第二台認領之前，先在試算表替它填了名稱。
+  w.cloud.rename(b.config().deviceId, '倉庫手機');
+  a.guess = '  Android\n平板 ';
+  b.guess = 'iPhone';
+  await a.sync.syncNow();
+  await b.sync.syncNow();
+  assert.equal(rowFor(w, a).name, 'Android 平板');
+  assert.equal(rowFor(w, b).name, '倉庫手機');
+  assert.equal(a.sync.access().state, 'waiting');
+  assert.equal(a.sync.access().name, 'Android 平板');
+  w.cloud.approve(a.config().deviceId);
+  w.cloud.approve(b.config().deviceId);
+  await a.fire();
+  await b.fire();
+  assert.equal(a.sync.access().state, 'none');
+  assert.equal(a.sync.access().name, 'Android 平板');
+  assert.equal(b.sync.access().name, '倉庫手機');
+  assert.equal(b.config().name, '倉庫手機');
+  // 代號照舊。
+  assert.deepEqual(a.sync.status().device, { no: 1, code: 'A' });
+});
+
+test('小程式還是舊版時連結：取的名稱記在這台（交易會用到）；小程式更新後換到新方式，拿這個名稱去認領，不用預設名稱', async () => {
+  const w = world({ legacy: true });
+  const a = await device(w);
+  a.guess = 'Android 手機';
+  await a.store.putProducts([TOTE]);
+  await a.sync.link(CODE, { mode: 'merge', name: '  櫃台\n平板 ' });
+  assert.equal(a.sync.linked(), true);
+  assert.equal(a.sync.linkCode(), CODE, '還是舊的連結方式');
+  assert.equal(a.sync.access().name, '櫃台 平板');
+  assert.equal(a.config().name, '櫃台 平板');
+  const again = await device(w, a);
+  await again.sync.start();
+  assert.equal(again.sync.access().name, '櫃台 平板');
+  // 連結時沒取名的（以前的版本連結的）沒有名稱，設定檔也沒有這一項。
+  const b = await device(w);
+  await b.sync.link(CODE, { mode: 'merge' });
+  assert.equal(b.sync.access().name, '');
+  assert.equal(Object.prototype.hasOwnProperty.call(b.config(), 'name'), false);
+  w.cloud.upgrade();
+  await a.sync.syncNow();
+  assert.equal(a.sync.access().state, 'waiting');
+  assert.equal(rowFor(w, a).name, '櫃台 平板');
+  assert.equal(a.sync.access().name, '櫃台 平板');
+});
+
+test('換版時沒有預設名稱可用：照舊寫成「裝置」', async () => {
+  const { w, a } = await legacyPair();
+  w.cloud.upgrade();
+  await a.sync.syncNow();
+  assert.equal(rowFor(w, a).name, '裝置');
+  w.cloud.approve(a.config().deviceId);
+  await a.fire();
+  assert.equal(a.sync.access().name, '裝置');
+});
+
+test('1.4.0 留下來的設定檔沒有名稱：同步一次就補上；雲端沒說名稱（1.4.0 的小程式）就維持原狀', async () => {
+  const w = world();
+  const { a } = await linkedPair(w);
+  const saved = Object.assign({}, a.box.saved);
+  delete saved.name;
+  a.box.saved = saved;
+  const again = await device(w, a);
+  again.after = (body, answer) => { delete answer.name; return answer; };
+  await again.sync.start();
+  assert.equal(again.sync.access().name, '');
+  await again.fire();
+  assert.equal(again.sync.status().state, 'idle');
+  assert.equal(again.sync.access().name, '');
+  again.after = null;
+  await again.sync.syncNow();
+  assert.equal(again.sync.access().name, '第一台');
+  assert.equal(again.config().name, '第一台');
+  // 雲端回了奇怪的東西（不是文字）：不理它。
+  again.after = (body, answer) => { answer.name = { bad: 1 }; return answer; };
+  await again.sync.syncNow();
+  assert.equal(again.sync.access().name, '第一台');
+});
 
 test('裝置密碼與連結碼只在設定檔裡：資料庫、備份檔都沒有', async () => {
   const w = world();

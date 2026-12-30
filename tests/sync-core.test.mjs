@@ -106,6 +106,21 @@ test('saleDoc：修改時間是交易時間；作廢後是作廢時間', () => {
   assert.ok(isDoc(doc) && isDoc(voided));
 });
 
+test('saleDoc：交易記了裝置名稱時，摘要在金額後面用括號寫出是哪一台；沒記就和以前一樣', () => {
+  const named = Object.assign({}, SALE, { deviceName: '櫃台平板' });
+  const doc = saleDoc(named);
+  assert.equal(doc.s, '20261229-A0001 $700（櫃台平板）');
+  assert.deepEqual(doc.v, named, '名稱跟著交易內容一起上傳');
+  assert.equal(saleDoc(Object.assign({}, named, { voided: true, voidedAt: 2000 })).s, '20261229-A0001 $700（櫃台平板）作廢');
+  assert.ok(isDoc(doc));
+  // 名稱不是文字或整理後是空的：不寫括號。
+  [undefined, null, '', '  ', 7, {}].forEach((bad) => {
+    assert.equal(saleDoc(Object.assign({}, SALE, { deviceName: bad })).s, '20261229-A0001 $700');
+  });
+  // 摘要開頭一定是單號，不會被試算表當成公式。
+  assert.equal(saleDoc(Object.assign({}, SALE, { deviceName: '=1+1' })).s, '20261229-A0001 $700（=1+1）');
+});
+
 test('promoDoc、settingDoc、tombDoc', () => {
   const promo = { id: 'p1', name: '買二送一', type: 'bxgy', scope: 'marked', buy: 2, free: 1, createdAt: 10, updatedAt: 30 };
   assert.deepEqual(promoDoc(promo), { k: 'promo', i: 'p1', a: 30, v: promo, s: '買二送一' });

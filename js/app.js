@@ -3,6 +3,7 @@
 import { openStore } from './store.js';
 import { dayKey, indexByBarcode } from './core.js';
 import { createSync } from './sync.js';
+import { guessDeviceName } from './sync-core.js';
 import { dailySummary, backupDue } from './csv.js';
 import { priceCart, markedIdsFor } from './promo.js';
 import { createScanDetector, classifyKey, keyCharFromEvent } from './scanner.js';
@@ -117,7 +118,9 @@ async function main() {
   const sync = createSync({
     store: store,
     config: syncConfig,
-    isOnline: function () { return navigator.onLine !== false; }
+    isOnline: function () { return navigator.onLine !== false; },
+    // 這台的預設名稱（已連結的舊裝置換到「要核准」的新方式時，寫進試算表給擁有人認）。
+    deviceName: function () { return guessDeviceName(navigator.userAgent, navigator.maxTouchPoints); }
   });
   async function readProductOrder() {
     const order = await store.getMeta('productOrder', []);

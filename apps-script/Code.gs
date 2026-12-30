@@ -7,6 +7,8 @@
  * 誰可以連：連結碼只能用來「申請」。每台裝置自己產生一組裝置密碼（這裡只存它打亂後的樣子），
  * 申請之後在裝置分頁多一列；要擁有人在那一列的「核准」打勾，這台才讀得到、寫得進資料。
  * 每一次請求都重新看那個勾，所以把勾拿掉，那一台馬上就被擋下來。
+ * 「裝置名稱」是給擁有人認哪一台用的，交易紀錄裡也會記下是哪一台結帳的：申請時由裝置填，
+ * 之後只有擁有人能改（直接改那一格），裝置自己不能改；它不影響誰連得上。核准之後，小程式會把那一格現在的名稱告訴裝置。
  *
  * 資料：把核准的裝置傳來的資料加在資料分頁的最後、把某個流水號之後的列傳回去。
  * 它不判斷哪一份資料比較新，也不修改或刪除舊的列；誰比較新由各台裝置用同一條規則自己判斷，
@@ -140,13 +142,23 @@ function hasNo(row) {
   return isWhole(row.no) && row.no >= 1;
 }
 
-// 裝置名稱是申請的人填的：去掉換行與頭尾空白、最多 NAME_MAX 個字，沒填就寫「裝置」。
-// 開頭是危險的字就補一個空白（和摘要欄同一個做法）。
-function deviceNameOf(name) {
+// 把名稱整理乾淨：換行變空白、去掉頭尾空白、最多 NAME_MAX 個字。不是文字或整理完是空的回空字串。
+function cleanNameOf(name) {
   var text = typeof name === 'string' ? name : '';
   text = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '');
-  text = text.substring(0, NAME_MAX).replace(/\s+$/, '');
+  return text.substring(0, NAME_MAX).replace(/\s+$/, '');
+}
+
+// 要寫進試算表的裝置名稱（申請的人填的）：整理乾淨，沒填就寫「裝置」。
+// 開頭是危險的字就補一個空白（和摘要欄同一個做法）。
+function deviceNameOf(name) {
+  var text = cleanNameOf(name);
   return safeSummary(text === '' ? '裝置' : text);
+}
+
+// 回給裝置看的名稱：試算表那一格現在的字（擁有人可能改過），整理乾淨；空的就說「裝置」。
+function shownNameOf(row) {
+  return cleanNameOf(row.name) || '裝置';
 }
 
 // 一列現在的狀態。打勾＝已核准；沒打勾但核准過＝已取消；其餘＝等待核准。
@@ -209,7 +221,7 @@ function answerState(row, env) {
   var state = deviceStateOf(row);
   if (state !== 'approved') return { ok: true, state: state, check: row.check, time: env.now() };
   admit(row, env);
-  return { ok: true, state: 'approved', device: { no: row.no, code: row.code }, rev: env.lastRev(), time: env.now() };
+  return { ok: true, state: 'approved', device: { no: row.no, code: row.code }, name: shownNameOf(row), rev: env.lastRev(), time: env.now() };
 }
 
 // 申請（join）：新裝置加一列；從舊版搬過來的列由原本那台認領。兩種都要連結碼，而且一律先不打勾。
@@ -241,7 +253,9 @@ function joinDevice(req, env, devices, mine, id, hash) {
   return null;
 }
 
-// 處理一次請求。env 把某一套 App 的兩個分頁包起來：
+// 處理一次請求。動作（op）：join 申請、hello 問狀態、sync 上傳下載、invite 要連結碼。
+// 沒有「改名」這個動作：裝置名稱在申請時填，之後只有擁有人能改（直接改試算表那一格）。
+// env 把某一套 App 的兩個分頁包起來：
 // { invite, kinds, now(), lastRev(), append(rows), read(since, limit),
 //   hash(text), pick(), stamp(ms), day(ms),
 //   devices(), addDevice(row), setDevice(id, patch), dropDevice(id), topNo(), setTopNo(n) }
@@ -311,7 +325,7 @@ function handleRequest(req, env) {
     out.push(one);
   }
   var reached = out.length > 0 ? out[out.length - 1].r : req.since;
-  return { ok: true, docs: out, rev: last, more: reached < last, time: env.now() };
+  return { ok: true, docs: out, rev: last, more: reached < last, name: shownNameOf(mine), time: env.now() };
 }
 
 // ---------- 以下只在 Google Apps Script 裡執行 ----------
