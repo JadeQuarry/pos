@@ -364,6 +364,7 @@ function handleRequest(req, env) {
 var KEEP_MONTHS = 12;        // 預設保留最近幾個月的交易
 var KEEP_MONTHS_MAX = 120;
 var ARCHIVE_CHUNK = 5000;    // 封存時一次讀寫幾列
+var TEMP_SUFFIX = '-封存中';   // 封存時新的 log 先寫在「log-封存中」，寫完才換過去
 
 // 要保留幾個月：1 到 120 的整數（數字，或打出來的字）才收；其他回 0。
 function keepMonthsOf(value) {
@@ -544,6 +545,94 @@ function runArchive(env, floor, chunk) {
   return { before: total, after: kept + more.length, salesMoved: st.salesMoved, salesKept: st.salesKept, rebased: st.rebased, epoch: next.epoch, floor: line };
 }
 
+// ---------- 封存視窗的網頁 ----------
+
+// 這個函式不在小程式裡執行：它的內容會原封不動放進封存視窗的網頁，在擁有人的瀏覽器裡跑。
+// 所以裡面只能用瀏覽器有的東西，加上 INFO（見 archiveDialogHtml）和 Google 給視窗的 google.script。
+function archiveDialogScript() {
+  var byId = function (id) { return document.getElementById(id); };
+  var busy = false;
+  var finished = false;
+  var group = function (n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); };
+
+  function refresh() {
+    byId('preview').disabled = busy || finished;
+    byId('go').disabled = busy || finished || !byId('done').checked;
+  }
+
+  function say(text, bad) {
+    var el = byId('msg');
+    el.textContent = text;
+    el.style.color = bad ? '#b3261e' : '';
+  }
+
+  function describe(r) {
+    if (r.dry) {
+      if (r.salesMoved === 0) {
+        return '試算結果：沒有 ' + r.day + ' 以前的交易可以移出，log 維持 ' + group(r.before) + ' 列。沒有動到任何資料。';
+      }
+      return '試算結果：' + r.day + ' 以前的交易 ' + group(r.salesMoved) + ' 筆會移出，留下 ' + group(r.salesKept) + ' 筆；log 會從 '
+        + group(r.before) + ' 列變成 ' + group(r.after) + ' 列。這只是試算，沒有動到任何資料。';
+    }
+    return '封存完成。' + r.day + ' 以前的交易 ' + group(r.salesMoved) + ' 筆已經移出，log 從 ' + group(r.before) + ' 列變成 ' + group(r.after)
+      + ' 列。各台下次同步會自動跟上；還沒更新到 1.6.0 的裝置要先更新 App 才能同步。';
+  }
+
+  function run(dry) {
+    if (busy || finished) return;
+    if (!dry && !byId('done').checked) return;
+    busy = true;
+    refresh();
+    say(dry ? '試算中…' : '封存中，請不要關掉這個視窗…');
+    google.script.run
+      .withSuccessHandler(function (r) {
+        busy = false;
+        if (!dry) finished = true;
+        say(describe(r));
+        refresh();
+      })
+      .withFailureHandler(function (e) {
+        busy = false;
+        say('沒有完成：' + (e && e.message ? e.message : String(e))
+          + (dry ? '' : '。資料不會因此壞掉：不是完全沒動，就是下一次裝置同步時自動接著做完。可以再試一次。'), true);
+        refresh();
+      })[dry ? 'archivePreview' : 'archiveNow'](byId('months').value);
+  }
+
+  byId('rows').textContent = group(INFO.rows);
+  byId('done').addEventListener('change', refresh);
+  byId('preview').addEventListener('click', function () { run(true); });
+  byId('go').addEventListener('click', function () { run(false); });
+  byId('close').addEventListener('click', function () { google.script.host.close(); });
+  refresh();
+}
+
+// 封存視窗的網頁。info：{ id 這一份試算表的編號, rows log 目前幾列, months 預設保留幾個月 }。
+// 放進網頁的只有編號該有的那幾種字和整數；其他文字都是寫死的，或由上面的程式用 textContent 放進去。
+function archiveDialogHtml(info) {
+  var safe = {
+    id: /^[A-Za-z0-9_-]+$/.test(String(info.id)) ? String(info.id) : '',
+    rows: isWhole(info.rows) && info.rows >= 0 ? info.rows : 0,
+    months: keepMonthsOf(info.months) || KEEP_MONTHS
+  };
+  var button = 'font-size:14px;padding:6px 12px';
+  return '<div style="font-family:sans-serif;font-size:14px;line-height:1.6;color:#202124">'
+    + '<p style="margin:0 0 10px">log 目前有 <b id="rows"></b> 列。封存會把很久以前的交易移出這一份試算表；商品、庫存、優惠、設定都不動，各台下次同步會自動跟上。</p>'
+    + '<h3 style="margin:14px 0 4px;font-size:15px">① 先留一份副本</h3>'
+    + '<p style="margin:0 0 6px">移出的交易之後只在副本裡（原本就有它們的裝置上也還在）。按下面的連結會開一個新分頁，在那裡按「建立副本」，做好再回到這裡。</p>'
+    + '<p style="margin:0 0 6px"><a id="copy" href="https://docs.google.com/spreadsheets/d/' + safe.id + '/copy" target="_blank" rel="noopener">開啟「建立副本」</a></p>'
+    + '<p style="margin:0 0 6px"><label><input id="done" type="checkbox"> 副本已經做好了</label></p>'
+    + '<h3 style="margin:14px 0 4px;font-size:15px">② 封存</h3>'
+    + '<p style="margin:0 0 8px"><label>保留最近 <input id="months" type="number" min="1" max="' + KEEP_MONTHS_MAX + '" step="1" value="' + safe.months
+    + '" style="width:5em;font-size:14px"> 個月的交易</label></p>'
+    + '<p style="margin:0 0 8px"><button id="preview" type="button" style="' + button + '">先試算（不會動到資料）</button> '
+    + '<button id="go" type="button" style="' + button + '" disabled>開始封存</button></p>'
+    + '<p id="msg" role="status" aria-live="polite" style="min-height:4.8em;margin:8px 0"></p>'
+    + '<p style="margin:0"><button id="close" type="button" style="' + button + '">關閉</button></p>'
+    + '</div>'
+    + '<script>var INFO = ' + JSON.stringify(safe) + ';\n(' + archiveDialogScript.toString() + ')();</script>';
+}
+
 // ---------- 以下只在 Google Apps Script 裡執行 ----------
 
 // 分頁的列數不夠就先往下加。新分頁只有 1000 列，直接寫到格子外面會出錯。
@@ -600,12 +689,38 @@ function deviceSheet_(book, app, name) {
   return sheet;
 }
 
+// 指令碼屬性裡的正整數（世代、界線）；沒有或不是數字就是 0。
+function propNumber_(props, key) {
+  var n = parseInt(props.getProperty(key) || '0', 10);
+  return n > 0 ? n : 0;
+}
+
+// 封存的最後一步：刪掉舊的 log、把暫存分頁改名成 log、記下新的世代與界線。
+// 開始之前先在指令碼屬性留一個記號（swapLog 做的），所以做到一半斷掉也沒關係：
+// 下一次有人進來（裝置同步、或再按一次封存）看到記號，就從斷掉的地方接著做完。回傳有沒有做事。
+function finishSwap_(book, app, name, props) {
+  var mark = props.getProperty('SWAP_' + name);
+  if (!mark) return false;
+  var next = JSON.parse(mark);
+  var temp = book.getSheetByName(app.log + TEMP_SUFFIX);
+  if (temp) {
+    var old = book.getSheetByName(app.log);
+    if (old) book.deleteSheet(old);
+    temp.setName(app.log);
+  }
+  props.setProperty('EPOCH_' + name, String(next.epoch));
+  props.setProperty('FLOOR_' + name, String(next.floor));
+  props.deleteProperty('SWAP_' + name);
+  return true;
+}
+
 function sheetEnv_(app, name) {
   var book = SpreadsheetApp.getActiveSpreadsheet();
+  var props = PropertiesService.getScriptProperties();
+  finishSwap_(book, app, name, props);
   var log = book.getSheetByName(app.log);
   if (!log) throw new Error('還沒執行 setup');
   var dev = deviceSheet_(book, app, name);
-  var props = PropertiesService.getScriptProperties();
   var zone = book.getSpreadsheetTimeZone();
   var width = DEVICE_HEAD_2.length;
 
@@ -635,6 +750,31 @@ function sheetEnv_(app, name) {
       var last = log.getLastRow() - 1;
       if (last <= since) return [];
       return log.getRange(since + 2, 1, Math.min(limit, last - since), LOG_HEAD.length).getValues();
+    },
+    // 封存用的：log 封存過幾次、最近一次封存到哪個時間。
+    epoch: function () { return propNumber_(props, 'EPOCH_' + name); },
+    floor: function () { return propNumber_(props, 'FLOOR_' + name); },
+    // 開一個暫存分頁來寫新的 log（上次沒做完留下的先清掉）。舊的 log 在交換之前完全不動。
+    beginLog: function () {
+      var left = book.getSheetByName(app.log + TEMP_SUFFIX);
+      if (left) book.deleteSheet(left);
+      trimColumns_(log, LOG_HEAD.length);   // 舊 log 右邊沒用到的欄先刪掉，空出格子放新的
+      var sheet = prepareSheet_(book, app.log + TEMP_SUFFIX, LOG_HEAD);
+      var at = 2;
+      return {
+        sheet: sheet,
+        append: function (rows) {
+          ensureRows_(sheet, at + rows.length - 1);
+          sheet.getRange(at, 1, rows.length, LOG_HEAD.length).setNumberFormat('@').setValues(rows);
+          at += rows.length;
+        }
+      };
+    },
+    // 新的 log 寫完了：留下記號，然後交換。
+    swapLog: function (writer, next) {
+      props.setProperty('SWAP_' + name, JSON.stringify({ epoch: next.epoch, floor: next.floor }));
+      finishSwap_(book, app, name, props);
+      log = book.getSheetByName(app.log);
     },
     // 裝置密碼打亂後的樣子（SHA-256，十六進位）。
     hash: function (text) {
@@ -738,12 +878,20 @@ function newKey_() {
   return (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').slice(0, 40);
 }
 
+// 把分頁最右邊多出來的欄刪掉，只留前 keep 欄。
+function trimColumns_(sheet, keep) {
+  var extra = sheet.getMaxColumns() - keep;
+  if (extra > 0) sheet.deleteColumns(keep + 1, extra);
+}
+
 function prepareSheet_(book, name, head) {
   var sheet = book.getSheetByName(name) || book.insertSheet(name);
   if (sheet.getLastRow() === 0) {
     sheet.getRange(1, 1, 1, head.length).setValues([head]);
     sheet.setFrozenRows(1);
   }
+  // 右邊沒用到的欄刪掉：試算表的上限是算格子數的，每一列只佔用得到的這幾格，同樣的空間放得下兩倍的列。
+  trimColumns_(sheet, head.length);
   sheet.getRange(1, 1, sheet.getMaxRows(), head.length).setNumberFormat('@');
   // 這兩個分頁是給程式用的，手動增刪列會讓各台對不起來：加上「編輯前先提醒」（不是鎖住，仍然可以看、可以複製）。
   if (sheet.getProtections(SpreadsheetApp.ProtectionType.SHEET).length === 0) {
@@ -778,7 +926,71 @@ function onOpen() {
     .addItem('裝置清單（核准新裝置）', 'showDevices')
     .addItem('更換部署網址', 'changeUrl')
     .addItem('換一組連結碼', 'resetKey')
+    .addItem('封存舊交易', 'showArchive')
     .addToUi();
+}
+
+// ---------- 封存舊交易：視窗與執行 ----------
+
+// 算出界線：今天往前推 months 個月的那一天，凌晨零點的前一毫秒（照試算表的時區）。
+function archiveFloor_(book, nowMs, months) {
+  var zone = book.getSpreadsheetTimeZone();
+  var today = Utilities.formatDate(new Date(nowMs), zone, 'yyyy-MM-dd');
+  var day = monthsBefore(today, months);
+  return Utilities.parseDate(day + ' 00:00:00', zone, 'yyyy-MM-dd HH:mm:ss').getTime() - 1;
+}
+
+// 封存（dry 是 true 的話只試算：新的 log 照樣寫進暫存分頁，但最後不交換，把暫存分頁刪掉）。
+function archive_(months, dry) {
+  var keep = keepMonthsOf(months);
+  if (!keep) throw new Error('要保留幾個月，請填 1 到 120 的整數');
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error('有裝置正在同步，請過一分鐘再試一次');
+  try {
+    var book = SpreadsheetApp.getActiveSpreadsheet();
+    var env = sheetEnv_(APPS.pos, 'pos');   // 上次封存如果沒做完，這裡會先接著做完
+    if (dry) {
+      env.swapLog = function (writer) { book.deleteSheet(writer.sheet); };
+    }
+    var result;
+    try {
+      result = runArchive(env, archiveFloor_(book, env.now(), keep));
+    } catch (err) {
+      // 還沒到交換那一步就出錯：舊的 log 沒動，把寫到一半的暫存分頁清掉。已經留下交換記號的就不要碰，下次接著做。
+      if (!PropertiesService.getScriptProperties().getProperty('SWAP_pos')) {
+        var left = book.getSheetByName(APPS.pos.log + TEMP_SUFFIX);
+        if (left) {
+          try { book.deleteSheet(left); } catch (ignore) { /* 清不掉也沒關係，下次封存開始時會再清 */ }
+        }
+      }
+      throw err;
+    }
+    result.dry = !!dry;
+    result.months = keep;
+    // 實際的界線是哪一天開始留（界線可能沿用上一次封存的）。
+    result.day = Utilities.formatDate(new Date(result.floor + 1), book.getSpreadsheetTimeZone(), 'yyyy-MM-dd');
+    console.log((dry ? '封存試算：' : '封存完成：') + JSON.stringify(result));
+    return result;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// 視窗裡的兩顆鍵。
+function archivePreview(months) { return archive_(months, true); }
+function archiveNow(months) { return archive_(months, false); }
+
+// 選單「封存舊交易」：開視窗。副本要擁有人自己用 Google 的「建立副本」做——
+// 小程式只能動這一份試算表，沒有權限替你複製（試過，Google 會拒絕），也不打算多要權限。
+function showArchive() {
+  var book = SpreadsheetApp.getActiveSpreadsheet();
+  var log = book.getSheetByName(APPS.pos.log);
+  if (!log) {
+    SpreadsheetApp.getUi().alert('還沒執行 setup。請到「擴充功能 → Apps Script」執行 setup。');
+    return;
+  }
+  var info = { id: String(book.getId()), rows: Math.max(0, log.getLastRow() - 1), months: KEEP_MONTHS };
+  SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(archiveDialogHtml(info)).setWidth(520).setHeight(560), '封存舊交易');
 }
 
 // 跳到 POS 的裝置分頁。核准、取消都在那裡做：打勾＝核准，把勾拿掉＝取消那一台。
@@ -859,6 +1071,7 @@ if (typeof module !== 'undefined') {
   module.exports = {
     APPS: APPS, handleRequest: handleRequest, docToRow: docToRow, rowToDoc: rowToDoc, deviceCodeOf: deviceCodeOf, isDocShape: isDocShape,
     deviceNameOf: deviceNameOf, deviceStateOf: deviceStateOf,
-    KEEP_MONTHS: KEEP_MONTHS, keepMonthsOf: keepMonthsOf, monthsBefore: monthsBefore, newArchiver: newArchiver, runArchive: runArchive
+    KEEP_MONTHS: KEEP_MONTHS, keepMonthsOf: keepMonthsOf, monthsBefore: monthsBefore, newArchiver: newArchiver, runArchive: runArchive,
+    archiveDialogHtml: archiveDialogHtml
   };
 }

@@ -31,11 +31,14 @@ function cartOf(pairs) {
 // 對 1.3.2 的舊小程式再跑一次。申請、等待、核准、取消的流程在 tests/approve-engine.test.mjs。
 const LEGACY = process.env.POS_CLOUD === 'legacy';
 const ONLY_LEGACY = LEGACY ? {} : { skip: '只有舊版小程式才有這個行為' };
+// tests/sync-engine-15.test.mjs 設了 POS_CLOUD=1.5：對 1.5 的小程式（不懂封存與世代）再跑一次，
+// 確認 1.6.0 的 App 多送的那一項不會讓還沒更新的小程式出錯。
+const V15 = process.env.POS_CLOUD === '1.5';
 
 // 一個測試世界：一個假雲端、一個大家共用的時鐘。
 function world() {
   const clock = { now: T };
-  const cloud = createCloud(LEGACY ? { key: KEY, now: () => clock.now, legacy: true } : { key: KEY, now: () => clock.now, approve: 'auto' });
+  const cloud = createCloud(LEGACY ? { key: KEY, now: () => clock.now, legacy: true } : { key: KEY, now: () => clock.now, approve: 'auto', script: V15 ? '1.5' : undefined });
   return { clock, cloud };
 }
 
@@ -724,7 +727,7 @@ test('解除連結後改連另一份（空的）雲端：連線的過程中不�
 // ---------- 雲端封存舊交易之後 ----------
 
 const DAYMS = 24 * 60 * 60 * 1000;
-const NOT_LEGACY = LEGACY ? { skip: '1.3.2 的小程式沒有封存' } : {};
+const NOT_LEGACY = LEGACY || V15 ? { skip: '這一版的小程式沒有封存' } : {};
 const saleIds = async (d) => (await d.store.getAllSales()).map((s) => s.id).sort();
 const cloudSaleIds = (w) => w.cloud.rows.filter((r) => r[3] === 'sale').map((r) => r[4]);
 

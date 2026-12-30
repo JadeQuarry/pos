@@ -353,7 +353,7 @@ test('doGet：用瀏覽器直接開網址只看到一句話，沒有任何資料
   assert.match(out.text, /運作中/);
 });
 
-test('選單：開啟試算表時加上「POS 共用」，四個項目', () => {
+test('選單：開啟試算表時加上「POS 共用」，五個項目', () => {
   const g = ready();
   g.api.onOpen();
   assert.equal(g.ui.menus.length, 1);
@@ -362,7 +362,8 @@ test('選單：開啟試算表時加上「POS 共用」，四個項目', () => {
     ['顯示連結碼', 'showLink'],
     ['裝置清單（核准新裝置）', 'showDevices'],
     ['更換部署網址', 'changeUrl'],
-    ['換一組連結碼', 'resetKey']
+    ['換一組連結碼', 'resetKey'],
+    ['封存舊交易', 'showArchive']
   ]);
 });
 

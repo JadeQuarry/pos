@@ -2,6 +2,8 @@
 // 只是把試算表換成記憶體裡的陣列。資料分頁的儲存格是純文字，所以這裡每一格也都存成字串。
 // 「擁有人在試算表打勾」用 approve()／revoke()／remove() 模擬；改名稱那一格用 rename()。
 // legacy: true 時跑的是 1.3.2 的小程式（tests/fixtures/Code-1.3.gs），用來測「小程式還沒更新」的情況。
+// script: '1.5' 時跑的是 1.5 的小程式（tests/fixtures/Code-1.5.gs，1.6.0 發布當時 Google 上的那一版，還不懂封存與世代），
+// 用來測「App 已經更新、小程式還沒更新」的情況。
 
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -16,6 +18,7 @@ function load(file) {
 // 小程式裡可以單獨測試的函式。
 export const gs = load('../apps-script/Code.gs');
 const old = load('./fixtures/Code-1.3.gs');
+const v15 = load('./fixtures/Code-1.5.gs');
 
 function copy(value) {
   return JSON.parse(JSON.stringify(value));
@@ -127,7 +130,7 @@ export function createCloud(options) {
         if (logged.device && typeof logged.device === 'object') delete logged.device.secret;
       }
       state.calls.push(logged);
-      const answer = copy(state.legacy ? old.handleRequest(seen, oldEnv) : gs.handleRequest(seen, env));
+      const answer = copy(state.legacy ? old.handleRequest(seen, oldEnv) : (opts.script === '1.5' ? v15 : gs).handleRequest(seen, env));
       if (state.lost > 0) {
         state.lost -= 1;
         throw new Error('回應遺失');
@@ -149,7 +152,10 @@ export function createCloud(options) {
     // 擁有人直接改「裝置名稱」那一格（打什麼就存什麼，沒有經過小程式整理）。
     rename: function (id, name) { must(id).name = name; },
     // 擁有人按了「封存舊交易」：界線以前的交易移出 log。回傳小程式給的統計。
-    archive: function (floor) { return gs.runArchive(env, floor); },
+    archive: function (floor) {
+      if (state.legacy || opts.script === '1.5') throw new Error('這一版的小程式沒有封存');
+      return gs.runArchive(env, floor);
+    },
     archiveEnv: function () { return env; },
     get epoch() { return state.epoch; },
     get floor() { return state.floor; },

@@ -25,7 +25,7 @@ function fakeSheet(name) {
     checkboxes: {},         // 哪些格子是核取方塊：'列,欄' → true
     hidden: false,
     widths: {},
-    getName: () => name,
+    getName: () => sheet.name,
     hideSheet: () => { sheet.hidden = true; return sheet; },
     isSheetHidden: () => sheet.hidden,
     setColumnWidth: (col, px) => { sheet.widths[col] = px; return sheet; },
@@ -45,6 +45,22 @@ function fakeSheet(name) {
     },
     getLastRow: () => cells.length,
     getMaxRows: () => sheet.maxRows,
+    getMaxColumns: () => sheet.maxCols,
+    // 刪掉最右邊的幾欄（測試模型只支援刪到最後一欄為止，而且那幾欄要是空的才不會掉資料）。
+    deleteColumns: (start, count) => {
+      if (start < 1 || count < 1 || start + count - 1 !== sheet.maxCols) throw new Error('測試模型只支援刪掉最右邊的欄');
+      cells.forEach((row) => { if (row.length >= start) row.length = start - 1; });
+      sheet.maxCols -= count;
+      return sheet;
+    },
+    setName: (next) => {
+      sheet.book.maybeFail('setName');
+      if (sheet.book.sheets[next]) throw new Error('已經有叫「' + next + '」的分頁');
+      delete sheet.book.sheets[sheet.name];
+      sheet.name = next;
+      sheet.book.sheets[next] = sheet;
+      return sheet;
+    },
     insertRowsAfter: (after, count) => {
       if (after !== sheet.maxRows) throw new Error('測試模型只支援在最後面加列');
       sheet.maxRows += count;
@@ -69,6 +85,7 @@ function fakeSheet(name) {
       const range = {
         setNumberFormat: () => range,
         setValues: (values) => {
+          if (sheet.book) sheet.book.maybeFail('setValues:' + sheet.name);
           if (values.length !== rows || values.some((r) => r.length !== cols)) throw new Error('資料的列數或欄數和範圍不符');
           values.forEach((r, i) => { r.forEach((v, j) => { put(row + i, col + j, v); }); });
           return range;
@@ -123,6 +140,15 @@ export function loadScript(options) {
   const props = {};
   const ui = { alerts: [], prompts: [], dialogs: [], menus: [], toasts: [], logs: [], errors: [], answers: (opts.answers || []).slice() };
   const lock = { busy: false, held: 0 };
+  const ops = [];           // 做過哪些會動到分頁結構的事（測試用來看順序）
+  // 測試用：讓某一種動作在第 n 次呼叫時失敗一次（模擬 Google 那邊做到一半出錯）。
+  const failing = {};
+  const maybeFail = (key) => {
+    if (!Object.prototype.hasOwnProperty.call(failing, key)) return;
+    failing[key] -= 1;
+    if (failing[key] === 0) { delete failing[key]; throw new Error('測試故意讓這一步失敗：' + key); }
+  };
+  const totalCells = () => Object.keys(sheets).reduce((sum, key) => sum + sheets[key].maxRows * sheets[key].maxCols, 0);
 
   const Button = { OK: 'OK', CANCEL: 'CANCEL' };
   const uiApi = {
@@ -151,8 +177,25 @@ export function loadScript(options) {
 
   const book = {
     active: null,
+    sheets: sheets,
+    maybeFail: maybeFail,
+    cellLimit: opts.cellLimit || Infinity,   // 整份試算表最多幾格（測「空間不夠」用）
+    getId: () => 'FAKEspreadsheetID_0123456789-abcdefghij',
     getSheetByName: (name) => sheets[name] || null,
-    insertSheet: (name) => { sheets[name] = fakeSheet(name); return sheets[name]; },
+    insertSheet: (name) => {
+      if (sheets[name]) throw new Error('已經有叫「' + name + '」的分頁');
+      if (totalCells() + 1000 * 26 > book.cellLimit) throw new Error('This action would increase the number of cells in the workbook above the limit.');
+      sheets[name] = fakeSheet(name);
+      sheets[name].book = book;
+      return sheets[name];
+    },
+    deleteSheet: (sheet) => {
+      maybeFail('deleteSheet');
+      if (sheets[sheet.name] !== sheet) throw new Error('沒有這個分頁');
+      if (Object.keys(sheets).length === 1) throw new Error('不能刪掉最後一個分頁');
+      delete sheets[sheet.name];
+      ops.push('deleteSheet:' + sheet.name);
+    },
     setActiveSheet: (sheet) => { book.active = sheet; return sheet; },
     getSpreadsheetTimeZone: () => opts.timeZone || 'Asia/Taipei',
     toast: (message, title) => { ui.toasts.push(String(title || '') + '｜' + String(message)); }
@@ -171,7 +214,7 @@ export function loadScript(options) {
 
   const globals = {
     SpreadsheetApp: { getActiveSpreadsheet: () => book, getUi: () => uiApi, ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' } },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (Object.prototype.hasOwnProperty.call(props, k) ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); } }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (Object.prototype.hasOwnProperty.call(props, k) ? props[k] : null), setProperty: (k, v) => { if (opts.failProperty && opts.failProperty(k, v)) throw new Error('寫入指令碼屬性失敗（測試故意的）'); props[k] = String(v); }, deleteProperty: (k) => { delete props[k]; } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => { if (lock.busy) return false; lock.held += 1; return true; }, releaseLock: () => { lock.held -= 1; } }) },
     ContentService: {
       MimeType: { JSON: 'JSON', TEXT: 'TEXT' },
@@ -186,7 +229,18 @@ export function loadScript(options) {
         if (algorithm !== 'SHA_256') throw new Error('測試模型只有 SHA_256');
         return Array.from(new Int8Array(createHash('sha256').update(String(text), 'utf8').digest()));
       },
-      formatDate: formatDate
+      formatDate: formatDate,
+      // 把某個時區的日期時間字串換成 Date。測試模型只認得 'yyyy-MM-dd HH:mm:ss'。
+      parseDate: (text, zone, pattern) => {
+        if (pattern !== 'yyyy-MM-dd HH:mm:ss') throw new Error('測試模型不認得這個時間寫法：' + pattern);
+        const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(text);
+        if (!m) throw new Error('時間的格式不對：' + text);
+        const asUtc = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+        // 那個時區在這個時刻比 UTC 快幾毫秒。
+        const shown = formatDate(new Date(asUtc), zone, 'yyyy-MM-dd HH:mm');
+        const back = Date.UTC(+shown.slice(0, 4), +shown.slice(5, 7) - 1, +shown.slice(8, 10), +shown.slice(11, 13), +shown.slice(14, 16));
+        return new Date(asUtc - (back - asUtc));
+      }
     },
     console: {
       log: (message) => { ui.logs.push(String(message)); },
@@ -195,7 +249,7 @@ export function loadScript(options) {
   };
 
   const names = Object.keys(globals);
-  const run = new Function(names.join(','), SOURCE + '\nreturn { doPost: doPost, doGet: doGet, setup: setup, onOpen: onOpen, showLink: showLink, resetKey: resetKey, changeUrl: typeof changeUrl === "function" ? changeUrl : null, showDevices: typeof showDevices === "function" ? showDevices : null };');
+  const run = new Function(names.join(','), SOURCE + '\nreturn { doPost: doPost, doGet: doGet, setup: setup, onOpen: onOpen, showLink: showLink, resetKey: resetKey, changeUrl: typeof changeUrl === "function" ? changeUrl : null, showDevices: typeof showDevices === "function" ? showDevices : null, showArchive: typeof showArchive === "function" ? showArchive : null, archiveNow: typeof archiveNow === "function" ? archiveNow : null, archivePreview: typeof archivePreview === "function" ? archivePreview : null };');
   const api = run.apply(null, names.map((n) => globals[n]));
 
   return {
@@ -205,6 +259,10 @@ export function loadScript(options) {
     props: props,
     ui: ui,
     lock: lock,
+    ops: ops,
+    totalCells: totalCells,
+    // 讓 key 這種動作在第 nth 次呼叫時失敗一次。key：'deleteSheet'、'setName'、'setValues:分頁名稱'。
+    failAt: (key, nth) => { failing[key] = nth; },
     // 模擬裝置送來的一次請求，回傳解析後的 JSON。
     post: (body) => {
       const out = api.doPost({ postData: { contents: typeof body === 'string' ? body : JSON.stringify(body) } });
