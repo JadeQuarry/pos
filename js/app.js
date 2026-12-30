@@ -19,7 +19,7 @@ import { initSync } from './view-sync.js';
 
 const DEFAULT_SHOP_NAME = 'POS 收銀';
 
-// 多台共用的連結設定（小程式位置、鑰匙、這台的編號）只放在這裡，不進資料庫與備份檔。
+// 多台共用的連結設定（小程式位置、這台的裝置密碼與編號；申請時的連結碼）只放在這裡，不進資料庫與備份檔。
 const SYNC_STORAGE_KEY = 'pos-sync';
 
 const syncConfig = {
@@ -39,7 +39,7 @@ const syncConfig = {
   }
 };
 
-// 用「…/pos/#link=連結碼」開啟時，把網址裡的連結碼拿出來，並立刻從網址列拿掉（鑰匙不留在網址與瀏覽紀錄的這一頁）。
+// 用「…/pos/#link=連結碼」開啟時，把網址裡的連結碼拿出來，並立刻從網址列拿掉（連結碼不留在網址與瀏覽紀錄的這一頁）。
 // 回傳原本的網址；不是這種網址就回傳空字串。
 function takeLinkFromUrl() {
   const href = location.href;

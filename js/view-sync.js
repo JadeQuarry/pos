@@ -210,7 +210,8 @@ export function initSync(ctx) {
     $('#syncWaitLead').textContent = lead[acc.state] || '';
     $('#syncWaitCheck').textContent = acc.check || '—';
     $('#syncWaitName').textContent = acc.name || '—';
-    $('#syncWaitText').textContent = describeGate(acc, 0, false);
+    // 已核准時上面那一行已經說了，這裡只講接下來要按什麼。
+    $('#syncWaitText').textContent = acc.state === 'granted' ? '按「完成連結」開始下載雲端的資料。' : describeGate(acc, 0, false);
     $('#btnSyncFinish').hidden = acc.state !== 'granted';
     $('#btnSyncRecheck').hidden = !(acc.state === 'waiting' || acc.state === 'revoked');
     $('#btnSyncReapply').hidden = acc.state !== 'lapsed';

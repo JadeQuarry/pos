@@ -29,7 +29,8 @@ export function deviceCode(no) {
 }
 
 // ---------- 連結碼 ----------
-// 連結碼等於鑰匙：POS1.<小程式的部署編號>.<鑰匙>
+// 連結碼：POS1.<小程式的部署編號>.<一串字>。新版小程式（1.4.0 起）只把它當成「可以申請」的憑證；
+// 1.3 以前的小程式把最後那一串字當鑰匙（拿到的人可以讀寫資料）。
 
 export function formatLinkCode(link) {
   return LINK_PREFIX + '.' + link.dep + '.' + link.key;
