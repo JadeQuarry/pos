@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  startHarness, PHONE, TOTE, POUCH, COASTER, enableGps,
+  startHarness, PHONE, TOTE, POUCH, COASTER, enableGps, ready,
   scan, tapPad, dbSales, dbMeta, waitText, waitCount, waitVisible, waitHidden, toastTexts, noErrors
 } from './helpers.mjs';
 
@@ -74,23 +74,68 @@ async function waitInfo(page, part) {
   }, part, { timeout: 3000 });
 }
 
-test('預設關閉：頁首沒有定位標示，交易不記位置', async () => {
+test('預設開啟：沒動過開關的裝置就會記位置——頁首顯示「已定位」，設定裡是開的，交易與品項都記下位置', async () => {
   const page = await h.open(PHONE, ALL, ALLOWED);
+  await waitText(page, '#gpsChipText', '已定位');
+  assert.equal(await dbMeta(page, 'gps'), null, '沒有人動過開關，資料庫裡不會有這個設定');
+  await scan(page, TOTE.barcode);
+  await pay(page);
+  const sale = (await dbSales(page))[0];
+  assert.deepEqual(sale.loc, HERE_LOC);
+  assert.deepEqual(sale.items[0].loc, HERE_LOC);
+  await openMore(page);
+  assert.equal(await page.locator('#setGps').isChecked(), true);
+  await waitInfo(page, '已定位');
+  noErrors(page);
+});
+
+test('手動關掉過的裝置維持關閉：重新整理（更新版本）之後還是關的，頁首沒有標示，交易不記位置', async () => {
+  const page = await h.open(PHONE, ALL, ALLOWED);
+  await waitText(page, '#gpsChipText', '已定位');
+  await openMore(page);
+  await page.locator('#setGps').uncheck();
+  await waitHidden(page, '#gpsChip');
+  assert.equal(await dbMeta(page, 'gps'), false);
+
+  await page.reload();
+  await ready(page);
   await waitHidden(page, '#gpsChip');
   await scan(page, TOTE.barcode);
   await pay(page);
   const sale = (await dbSales(page))[0];
   assert.equal(sale.loc, null);
   assert.equal(sale.items[0].loc, null);
+  await waitHidden(page, '#gpsChip');
   await openMore(page);
   assert.equal(await page.locator('#setGps').isChecked(), false);
   await waitHidden(page, '#gpsInfo');
   noErrors(page);
 });
 
-test('打開開關：顯示已定位與誤差，頁首出現「已定位」；重新整理後仍開著', async () => {
+test('預設開著、但沒有允許定位：頁首顯示「未允許」，照常結帳、位置留空；到設定關掉之後標示消失', async () => {
+  const page = await h.open(PHONE, ALL, { initScript: DENY });
+  await waitText(page, '#gpsChipText', '未允許');
+  await scan(page, TOTE.barcode);
+  await pay(page);
+  const sale = (await dbSales(page))[0];
+  assert.equal(sale.total, 350);
+  assert.equal(sale.loc, null);
+  assert.equal(sale.items[0].loc, null);
+  await openMore(page);
+  assert.equal(await page.locator('#setGps').isChecked(), true);
+  await waitInfo(page, '沒有允許定位');
+  await page.locator('#setGps').uncheck();
+  await waitHidden(page, '#gpsChip');
+  await waitHidden(page, '#gpsInfo');
+  noErrors(page);
+});
+
+test('關掉之後再打開：顯示已定位與誤差，頁首出現「已定位」；重新整理後仍開著', async () => {
   const page = await h.open(PHONE, ALL, ALLOWED);
   await openMore(page);
+  await page.locator('#setGps').uncheck();
+  await waitHidden(page, '#gpsChip');
+  assert.equal(await dbMeta(page, 'gps'), false);
   await page.locator('#setGps').check();
   await waitText(page, '#gpsChipText', '已定位');
   await waitVisible(page, '#gpsChip');

@@ -169,6 +169,35 @@ test('備份、清除、還原之後：優惠清單、開著的優惠、商品�
   await waitText(page, '#cartPromoName', '買二送一');
 });
 
+test('GPS 手動關掉的那台：備份、清除（回到預設的開）、還原之後還是關的', async () => {
+  const page = await h.open(PHONE, [TOTE]);
+  await page.evaluate(async function () {
+    const m = await import('./js/store.js');
+    await (await m.openStore()).setMeta('gps', false);
+  });
+  await openMore(page);
+  const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#btnBackup').click()]);
+  const path = await file.path();
+
+  await page.locator('#btnWipe').click();
+  await page.locator('#btnConfirmOk').click();
+  await waitText(page, '#confirmTitle', '最後確認');
+  await Promise.all([page.waitForNavigation(), page.locator('#btnConfirmOk').click()]);
+  await ready(page);
+  assert.equal(await dbMeta(page, 'gps'), null);
+  await openMore(page);
+  assert.equal(await page.locator('#setGps').isChecked(), true, '清除之後是全新的狀態：預設開啟');
+
+  await page.locator('#restoreFile').setInputFiles(path);
+  await waitVisible(page, '#dlgConfirm');
+  await Promise.all([page.waitForNavigation(), page.locator('#btnConfirmOk').click()]);
+  await ready(page);
+  assert.equal(await dbMeta(page, 'gps'), false);
+  await openMore(page);
+  assert.equal(await page.locator('#setGps').isChecked(), false);
+  assert.equal(await page.locator('#gpsChip').isHidden(), true);
+});
+
 test('自訂期間：只匯出起迄日之間的交易', async () => {
   const page = await withSales();
   const old = await page.evaluate(async (ms) => (await import('./js/core.js')).dayKey(ms), Date.now() - 3 * DAY);

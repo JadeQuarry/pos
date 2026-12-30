@@ -137,7 +137,8 @@ async function main() {
       shopName: await store.getMeta('shopName', ''),
       sound: await store.getMeta('sound', true),
       autoFocus: await store.getMeta('autoFocus', false),
-      gps: await store.getMeta('gps', false)
+      // 記錄位置預設開啟（1.4.3 起）：沒動過開關的裝置是開的；自己關掉過的（存的是 false）維持關閉。
+      gps: await store.getMeta('gps', true)
     }
   };
   const locator = createLocator(navigator.geolocation || null);
