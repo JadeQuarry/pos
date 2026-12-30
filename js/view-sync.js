@@ -113,7 +113,8 @@ export function describeSync(st, online) {
     if (st.errorCode === 'key') {
       parts.push('連結已失效，請重新連結：先按「解除連結」，再用新的連結碼連結一次。這台的資料都還在。');
     } else if (st.errorCode === 'request') {
-      parts.push('雲端不接受這次的資料。請先把 POS 更新到最新版再試；還是不行的話，先下載一份備份檔留著。');
+      // 已連結時沒有「備份與還原」，所以建議的是這時做得到的：匯出 CSV。
+      parts.push('雲端不接受這次的資料。請先把 POS 更新到最新版再試；還是不行的話，先到「更多」匯出銷售明細留底。');
     } else {
       parts.push(st.error + (/[。！？]$/.test(st.error) ? '' : '。'));
     }

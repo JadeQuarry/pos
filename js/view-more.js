@@ -1,4 +1,4 @@
-// 更多頁：匯出 CSV、備份與還原、設定、資料與版本。
+// 更多頁：匯出 CSV、備份與還原（沒連結多台共用時才顯示）、設定、資料與版本。
 
 import { dayKey, dateTimeText, monthStart, searchProducts, CART_STORAGE_KEY } from './core.js';
 import {
@@ -120,14 +120,17 @@ export function initMore(ctx) {
 
   // ---------- 備份與還原 ----------
 
+  // 已連結多台共用的裝置不顯示這一塊：資料已經在使用者的 Google 試算表，各台也都有一份。
+  // 沒連結（含申請了還在等核准）的裝置，資料只在這一台，照舊顯示。
+  // 連結時選「用雲端的取代這台」之前自動存的那一份備份不受影響（那時還沒連結）。
   async function renderBackupInfo() {
+    const linked = ctx.sync.linked();
+    $('#backupSheet').hidden = linked;   // 先收起來再去讀資料庫，畫面才不會閃一下
+    if (linked) return;
     const last = await store.getMeta('lastBackupAt', null);
-    const when = last ? '上次備份：' + dateTimeText(last).slice(0, 16) + '。' : '';
-    if (ctx.sync.linked()) {
-      $('#backupInfo').textContent = when + '已連結多台共用，雲端的試算表也有一份資料；想另外留一份的話，隨時可以下載備份檔。';
-    } else {
-      $('#backupInfo').textContent = last ? when.slice(0, -1) : '尚未備份。資料只存在這台裝置，建議每週下載一次備份檔。';
-    }
+    $('#backupInfo').textContent = last
+      ? '上次備份：' + dateTimeText(last).slice(0, 16)
+      : '尚未備份。資料只存在這台裝置，建議每週下載一次備份檔。';
   }
 
   // 下載一份備份檔。失敗會丟出錯誤。
@@ -238,10 +241,13 @@ export function initMore(ctx) {
     } catch (e) {
       persisted = false;
     }
-    const local = persisted
-      ? '資料存在這台裝置，已設為長期保存，瀏覽器不會自動清掉。'
-      : '資料存在這台裝置的瀏覽器裡。裝置空間不足或清除瀏覽資料時可能被清掉，請定期下載備份檔。';
-    $('#storageInfo').textContent = local + (ctx.sync.linked() ? '已連結多台共用，你的 Google 試算表裡也有一份。' : '');
+    // 已連結時沒有「備份與還原」那一塊，所以不叫人去下載備份檔。
+    const linked = ctx.sync.linked();
+    let local;
+    if (persisted) local = '資料存在這台裝置，已設為長期保存，瀏覽器不會自動清掉。';
+    else if (linked) local = '資料存在這台裝置的瀏覽器裡，裝置空間不足或清除瀏覽資料時可能被清掉。';
+    else local = '資料存在這台裝置的瀏覽器裡。裝置空間不足或清除瀏覽資料時可能被清掉，請定期下載備份檔。';
+    $('#storageInfo').textContent = local + (linked ? '已連結多台共用，你的 Google 試算表裡也有一份。' : '');
   }
 
   $('#btnWipe').addEventListener('click', async function () {

@@ -212,7 +212,8 @@ test('第一台貼連結碼連結：說明會上傳什麼；連結後標示「�
   await a.locator('#syncCode').fill('  ' + CODE + '  ');
   await a.locator('#btnSyncLink').click();
   await waitVisible(a, '#dlgSyncLink');
-  await a.waitForFunction(() => document.querySelector('#syncLinkInfo').textContent.indexOf('申請之後') >= 0);
+  // 視窗先顯示一句一般的說明，數完這台的交易之後才換成有數字的那一句：等的是後面那一句。
+  await a.waitForFunction(() => document.querySelector('#syncLinkInfo').textContent.indexOf('核准後') >= 0);
   assert.match(await textOf(a, '#syncLinkInfo'), /商品 2 項、交易 0 筆/);
   assert.equal(await a.locator('#syncMode').isVisible(), false);
   await a.locator('#syncName').fill('第一台');
@@ -563,12 +564,6 @@ test('裝置密碼只存在這台的連結設定裡，連結碼核准後就不�
   const secret = await a.evaluate(() => JSON.parse(localStorage.getItem('pos-sync')).secret);
   assert.match(secret, /^[A-Za-z0-9_-]{43}$/);
   await openTab(a, 'more');
-  const [file] = await Promise.all([a.waitForEvent('download'), a.locator('#btnBackup').click()]);
-  const backup = (await readFile(await file.path())).toString('utf8');
-  assert.equal(backup.indexOf(KEY), -1);
-  assert.equal(backup.indexOf(secret), -1);
-  assert.equal(backup.indexOf(DEP), -1);
-  assert.equal(/dirty:|sync:/.test(backup), false);
   await a.locator('#exportRange [data-range="all"]').click();
   const [csv] = await Promise.all([a.waitForEvent('download'), a.locator('[data-export="detail"]').click()]);
   const csvText = (await readFile(await csv.path())).toString('utf8');
@@ -587,6 +582,19 @@ test('裝置密碼只存在這台的連結設定裡，連結碼核准後就不�
   }, { key: KEY, secret: secret });
   assert.deepEqual(found.secret, { inDb: false, storageKeys: ['pos-sync'], inPage: false, inUrl: false });
   assert.deepEqual(found.code, { inDb: false, storageKeys: [], inPage: false, inUrl: false }, '核准之後，連結碼不留在這台');
+  // 已連結時沒有「備份與還原」；解除連結之後（身分還留在這台）才能下載備份檔，裡面一樣不能有密碼與連結碼。
+  await a.locator('#btnSyncUnlink').click();
+  await waitVisible(a, '#dlgConfirm');
+  await a.locator('#btnConfirmOk').click();
+  await waitToast(a, '已解除連結');
+  assert.equal(await a.evaluate(() => JSON.parse(localStorage.getItem('pos-sync')).secret), secret, '身分留著');
+  await waitVisible(a, '#btnBackup');
+  const [file] = await Promise.all([a.waitForEvent('download'), a.locator('#btnBackup').click()]);
+  const backup = (await readFile(await file.path())).toString('utf8');
+  assert.equal(backup.indexOf(KEY), -1);
+  assert.equal(backup.indexOf(secret), -1);
+  assert.equal(backup.indexOf(DEP), -1);
+  assert.equal(/dirty:|sync:/.test(backup), false);
 });
 
 test('解除連結：這台的資料留著、不再同步；之後結帳的單號沒有裝置代號', async () => {
@@ -607,12 +615,16 @@ test('解除連結：這台的資料留著、不再同步；之後結帳的單�
   assert.equal(await a.evaluate(() => { const v = JSON.parse(localStorage.getItem('pos-sync') || 'null'); return !!(v && v.key); }), false);
 });
 
-test('已連結時不能還原備份；「清除全部資料」會先解除連結，雲端不受影響', async () => {
+test('已連結時不能還原備份（整塊「備份與還原」都不顯示）；「清除全部資料」會先解除連結，雲端不受影響', async () => {
   const { cloud, a } = await pair();
   await openTab(a, 'more');
+  assert.equal(await a.locator('#backupSheet').isVisible(), false);
+  assert.equal(await a.locator('#btnRestore').isVisible(), false);
+  assert.equal(await a.locator('#btnBackup').isVisible(), false);
+  // 就算有人不經過按鍵直接觸發，連結中也不會開選檔視窗。
   let chooser = false;
   a.on('filechooser', () => { chooser = true; });
-  await a.locator('#btnRestore').click();
+  await a.evaluate(() => document.querySelector('#btnRestore').click());
   await waitToast(a, '先解除連結');
   assert.equal(chooser, false);
 
@@ -1369,5 +1381,72 @@ test('小程式還是舊版時連結：取的名稱記在這台，「多台共�
   await waitText(a, '#syncDeviceName', '櫃台平板');
   assert.match(await textOf(a, '#syncNameRow'), /擁有人.*試算表/);
   noErrors(a);
+});
+
+// ---------- 已連結的裝置不顯示「備份與還原」 ----------
+
+test('沒連結的裝置：「更多」有「備份與還原」；申請了還在等核准時也有（資料還只在這台）', async () => {
+  const cloud = manualCloud([4821]);
+  const b = await h.open(PHONE, [TOTE], { cloud });
+  await openTab(b, 'more');
+  await waitVisible(b, '#backupSheet');
+  assert.equal(await b.locator('#btnBackup').isVisible(), true);
+  assert.equal(await b.locator('#btnRestore').isVisible(), true);
+  assert.match(await textOf(b, '#backupInfo'), /尚未備份/);
+  assert.match(await textOf(b, '#storageInfo'), /請定期下載備份檔|已設為長期保存/);
+  await applyAndWait(b, '倉庫手機');
+  await b.locator('#btnSyncLinkHide').click();
+  await waitHidden(b, '#dlgSyncLink');
+  await waitChip(b, '等待核准');
+  assert.equal(await b.locator('#backupSheet').isVisible(), true, '還沒連結，資料只在這台');
+  noErrors(b);
+});
+
+test('連結多台共用之後：「更多」不再顯示「備份與還原」，說明也不再叫人下載備份檔；重新整理後一樣；解除連結後又出現', async () => {
+  const cloud = manualCloud();
+  const a = await linkedAs(cloud, '櫃台平板');
+  assert.equal(await a.locator('#backupSheet').isVisible(), false);
+  assert.equal(await a.locator('#btnBackup').isVisible(), false);
+  assert.equal(await a.locator('#btnRestore').isVisible(), false);
+  const info = await textOf(a, '#storageInfo');
+  assert.match(info, /Google 試算表裡也有一份/);
+  assert.doesNotMatch(info, /備份檔/);
+  // 其他區塊照常。
+  assert.equal(await a.locator('#syncSheet').isVisible(), true);
+  assert.equal(await a.locator('[data-export="list"]').isVisible(), true);
+  await a.reload();
+  await ready(a);
+  await openTab(a, 'more');
+  await waitText(a, '#syncDevice', 'A');
+  assert.equal(await a.locator('#backupSheet').isVisible(), false);
+  // 解除連結：資料又只在這台，備份與還原回來。
+  await a.locator('#btnSyncUnlink').click();
+  await waitVisible(a, '#dlgConfirm');
+  await a.locator('#btnConfirmOk').click();
+  await waitToast(a, '已解除連結');
+  await waitVisible(a, '#backupSheet');
+  assert.equal(await a.locator('#btnBackup').isVisible(), true);
+  assert.match(await textOf(a, '#storageInfo'), /請定期下載備份檔|已設為長期保存/);
+  assert.doesNotMatch(await textOf(a, '#storageInfo'), /Google 試算表/);
+  noErrors(a);
+});
+
+test('小程式還是舊版時連結的裝置、被擁有人取消的裝置：一樣算已連結，不顯示「備份與還原」', async () => {
+  const cloud = oldCloud();
+  const a = await h.open(PHONE, [TOTE], { cloud });
+  await linkByPaste(a);
+  await openTab(a, 'more');
+  await waitText(a, '#syncDevice', 'A');
+  assert.equal(await a.locator('#backupSheet').isVisible(), false);
+  assert.equal(await a.locator('#btnBackup').isVisible(), false);
+  const other = manualCloud();
+  const b = await linkedAs(other, '櫃台平板');
+  other.revoke((await rowOfPage(other, b)).id);
+  await b.locator('#btnSyncNow').click();
+  await waitChip(b, '已取消連結');
+  assert.equal(await b.locator('#backupSheet').isVisible(), false);
+  assert.equal(await b.locator('#btnBackup').isVisible(), false);
+  noErrors(a);
+  noErrors(b);
 });
 

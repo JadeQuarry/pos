@@ -64,6 +64,14 @@ test('說明文字：連結失效、雲端不接受、其他錯誤，都說明�
   assert.equal(describeSync(st({ state: 'error', errorCode: 'server', error: '雲端出錯了，等一下會再試' }), true), '雲端出錯了，等一下會再試。');
 });
 
+test('說明文字：雲端不接受資料時，建議的做法是已連結時做得到的——匯出 CSV 留底，不叫人下載備份檔（已連結時沒有那一塊）', () => {
+  const text = describeSync(st({ state: 'error', errorCode: 'request', error: '雲端不接受這次的資料', pending: 2 }), true);
+  assert.match(text, /更新到最新版/);
+  assert.match(text, /匯出.*銷售明細/);
+  assert.doesNotMatch(text, /備份/);
+  assert.match(text, /有 2 筆還沒上傳，資料留在這台，不會不見/);
+});
+
 test('說明文字：時間不準、有資料太長沒上傳，會加在後面', () => {
   const text = describeSync(st({ clockOff: true, skipped: [{ kind: 'product', id: 'x' }] }), true);
   assert.match(text, /^已同步。/);
