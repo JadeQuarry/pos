@@ -221,7 +221,22 @@ function answerState(row, env) {
   var state = deviceStateOf(row);
   if (state !== 'approved') return { ok: true, state: state, check: row.check, time: env.now() };
   admit(row, env);
-  return { ok: true, state: 'approved', device: { no: row.no, code: row.code }, name: shownNameOf(row), rev: env.lastRev(), time: env.now() };
+  return withEpoch({ ok: true, state: 'approved', device: { no: row.no, code: row.code }, name: shownNameOf(row), rev: env.lastRev(), time: env.now() }, env);
+}
+
+// 世代與界線：log 封存過幾次（一開始是 0）、最近一次封存到哪個時間（毫秒）。
+// 還沒封存過的時候回應裡不帶這兩項，和以前一模一樣。
+function epochOf(env) {
+  return env.epoch ? env.epoch() : 0;
+}
+
+function withEpoch(answer, env) {
+  var epoch = epochOf(env);
+  if (epoch > 0) {
+    answer.epoch = epoch;
+    answer.floor = env.floor ? env.floor() : 0;
+  }
+  return answer;
 }
 
 // 申請（join）：新裝置加一列；從舊版搬過來的列由原本那台認領。兩種都要連結碼，而且一律先不打勾。
@@ -293,6 +308,16 @@ function handleRequest(req, env) {
 
   if (op === 'invite') return { ok: true, invite: env.invite };
 
+  // 封存之後 log 整個換過，裝置記的「讀到第幾列」不能再用：世代不合的先擋下來，請它從頭再收。
+  // 1.5 以前的 App 不會送世代：還沒封存過照常服務；封存過就請它先更新（它會顯示「請先把 POS 更新到最新版」）。
+  var epoch = epochOf(env);
+  if (req.epoch === undefined) {
+    if (epoch > 0) return refuse('request');
+  } else {
+    if (!isWhole(req.epoch) || req.epoch < 0) return refuse('request');
+    if (req.epoch !== epoch) return { ok: false, error: 'epoch', epoch: epoch, floor: env.floor ? env.floor() : 0 };
+  }
+
   var docs = req.docs === undefined ? [] : req.docs;
   if (!Array.isArray(docs) || docs.length > MAX_PUSH) return refuse('request');
   if (!isWhole(req.since) || req.since < 0) return refuse('request');
@@ -325,7 +350,198 @@ function handleRequest(req, env) {
     out.push(one);
   }
   var reached = out.length > 0 ? out[out.length - 1].r : req.since;
-  return { ok: true, docs: out, rev: last, more: reached < last, name: shownNameOf(mine), time: env.now() };
+  return withEpoch({ ok: true, docs: out, rev: last, more: reached < last, name: shownNameOf(mine), time: env.now() }, env);
+}
+
+// ---------- 封存舊交易的規則（不依賴 Google 的服務）----------
+//
+// log 只會一直變長，而一份試算表有容量上限。封存就是把很久以前的交易移出這一份 log：
+//   · 不是交易的列（商品、庫存、優惠、設定、刪除記號）全部原樣留下。
+//   · 交易看「最後時間」（有作廢就是作廢時間，否則是交易時間）：在界線之後的留下，其他的移出。
+//   · 被移出的交易碰到的商品，補一份時間是界線的庫存基準，讓各台算出來的庫存和封存前一樣。
+// 寧可多留，不可少留：讀不懂的列、看不懂的交易一律留下。
+
+var KEEP_MONTHS = 12;        // 預設保留最近幾個月的交易
+var KEEP_MONTHS_MAX = 120;
+var ARCHIVE_CHUNK = 5000;    // 封存時一次讀寫幾列
+
+// 要保留幾個月：1 到 120 的整數（數字，或打出來的字）才收；其他回 0。
+function keepMonthsOf(value) {
+  var text = typeof value === 'number' ? String(value) : (typeof value === 'string' ? value.replace(/^\s+|\s+$/g, '') : '');
+  if (!/^[0-9]{1,3}$/.test(text)) return 0;
+  var n = parseInt(text, 10);
+  return n >= 1 && n <= KEEP_MONTHS_MAX ? n : 0;
+}
+
+// day（'yyyy-MM-dd'）往前推 months 個月的同一天；那個月沒有這一天就用月底。
+function monthsBefore(day, months) {
+  var parts = String(day).split('-');
+  var y = parseInt(parts[0], 10);
+  var m = parseInt(parts[1], 10) - 1 - months;   // 從 0 算的月份
+  var d = parseInt(parts[2], 10);
+  y += Math.floor(m / 12);
+  m = ((m % 12) + 12) % 12;
+  var leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  var last = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m];
+  if (d > last) d = last;
+  return y + '-' + (m < 9 ? '0' : '') + (m + 1) + '-' + (d < 10 ? '0' : '') + d;
+}
+
+// 交易的內容裡，算庫存會用到的幾項是不是都在（和裝置收交易時看的一樣）。
+function saleUsable(v, id) {
+  if (!v || typeof v !== 'object' || v.id !== id) return false;
+  if (typeof v.time !== 'number' || !isFinite(v.time)) return false;
+  if (!Array.isArray(v.items) || v.items.length === 0) return false;
+  for (var n = 0; n < v.items.length; n++) {
+    if (!v.items[n] || !isWhole(v.items[n].qty)) return false;
+  }
+  return !v.voided || isWhole(v.voidedAt);
+}
+
+// 封存器。floor 是界線（毫秒）：最後時間在它以前（含）的交易移出。
+// 用法：每一列先 scan 一次 → settle → 每一列再問 keeps（要不要留）→ extraDocs 是要補在最後面的庫存基準。
+function newArchiver(floor) {
+  var sales = {};        // 編號 → { maxA 各列修改時間最大的, odd 有看不懂的版本, rec { time, voided, voidedAt, items } }
+  var stock = {};        // 商品編號 → 最新的庫存基準 { base, baseAt }
+  var moved = null;      // settle 之後：要移出的交易編號 → true
+  var extra = [];
+  var count = { salesMoved: 0, salesKept: 0, rebased: 0 };
+
+  function scan(row) {
+    var doc;
+    try {
+      doc = rowToDoc(row);
+    } catch (err) {
+      return;
+    }
+    if (doc.k === 'stock') {
+      var b = doc.v;
+      if (doc.d === 1 || !b || !isWhole(b.baseAt) || b.baseAt < 1 || !(b.base === null || isWhole(b.base))) return;
+      if (!stock[doc.i] || b.baseAt > stock[doc.i].baseAt) stock[doc.i] = { base: b.base, baseAt: b.baseAt };
+      return;
+    }
+    if (doc.k !== 'sale') return;
+    var entry = sales[doc.i];
+    if (!entry) entry = sales[doc.i] = { maxA: 0, odd: false, rec: null };
+    if (isWhole(doc.a) && doc.a > entry.maxA) entry.maxA = doc.a;
+    if (doc.d === 1) return;
+    if (!saleUsable(doc.v, doc.i)) {
+      entry.odd = true;
+      return;
+    }
+    var v = doc.v;
+    if (!entry.rec) {
+      // 第一個看得懂的版本就是這筆交易；界線以後的交易不會用到品項，不必記。
+      var items = [];
+      if (v.time <= floor) {
+        for (var n = 0; n < v.items.length; n++) {
+          var it = v.items[n];
+          if (it.productId !== null && it.productId !== undefined) items.push({ p: String(it.productId), q: it.qty });
+        }
+      }
+      entry.rec = { time: v.time, voided: !!v.voided, voidedAt: v.voided ? v.voidedAt : 0, items: items };
+    } else if (v.voided && !entry.rec.voided) {
+      // 後來才作廢：以先出現的那個作廢版本為準。
+      entry.rec.voided = true;
+      entry.rec.voidedAt = v.voidedAt;
+    }
+  }
+
+  function settle() {
+    moved = {};
+    var sold = {};
+    var back = {};
+    var touched = {};
+    var touchedOrder = [];
+    Object.keys(sales).forEach(function (id) {
+      var entry = sales[id];
+      var rec = entry.rec;
+      var last = rec ? (rec.voided ? rec.voidedAt : rec.time) : 0;
+      var keep = entry.odd || !rec || entry.maxA > floor || last > floor;
+      if (keep) count.salesKept += 1;
+      else { moved[id] = true; count.salesMoved += 1; }
+      if (!rec || rec.time > floor) return;
+      for (var n = 0; n < rec.items.length; n++) {
+        var p = rec.items[n].p;
+        var q = rec.items[n].q;
+        var st = Object.prototype.hasOwnProperty.call(stock, p) ? stock[p] : null;
+        if (!st || st.base === null || st.baseAt >= floor) continue;
+        var counted = false;
+        if (rec.time > st.baseAt) { sold[p] = (sold[p] || 0) + q; counted = true; }
+        if (rec.voided && rec.voidedAt > st.baseAt) {
+          counted = true;
+          if (rec.voidedAt <= floor) back[p] = (back[p] || 0) + q;
+        }
+        if (counted && !keep && !touched[p]) { touched[p] = true; touchedOrder.push(p); }
+      }
+    });
+    touchedOrder.forEach(function (p) {
+      var base = stock[p].base - (sold[p] || 0) + (back[p] || 0);
+      extra.push({ k: 'stock', i: p, a: floor, v: { base: base, baseAt: floor }, s: '庫存 ' + base + '（封存時結算）' });
+      count.rebased += 1;
+    });
+  }
+
+  function keeps(row) {
+    var doc;
+    try {
+      doc = rowToDoc(row);
+    } catch (err) {
+      return true;
+    }
+    return !(doc.k === 'sale' && moved && moved[doc.i] === true);
+  }
+
+  return {
+    scan: scan,
+    settle: settle,
+    keeps: keeps,
+    extraDocs: function () { return extra.slice(); },
+    stats: function () { return { salesMoved: count.salesMoved, salesKept: count.salesKept, rebased: count.rebased }; }
+  };
+}
+
+// 封存：讀兩輪舊的 log，把要留的列寫進新的 log，最後補上庫存基準，再整個換過去。回傳統計。
+// env 除了 handleRequest 用的那些，還要有：epoch()、floor()、beginLog() → { append(rows) }、swapLog(新的 log, { epoch, floor })。
+// floor：界線（毫秒）。比上一次封存的界線早的話，沿用上一次的（界線不往回退）。chunk：一次讀寫幾列。
+function runArchive(env, floor, chunk) {
+  var size = chunk || ARCHIVE_CHUNK;
+  var line = Math.max(floor, env.floor());
+  var total = env.lastRev();
+  var a = newArchiver(line);
+  var since;
+  var rows;
+  var n;
+  for (since = 0; since < total; since += size) {
+    rows = env.read(since, size);
+    for (n = 0; n < rows.length; n++) a.scan(rows[n]);
+  }
+  a.settle();
+
+  var out = env.beginLog();
+  var kept = 0;
+  for (since = 0; since < total; since += size) {
+    rows = env.read(since, size);
+    var keep = [];
+    for (n = 0; n < rows.length; n++) {
+      if (!a.keeps(rows[n])) continue;
+      kept += 1;
+      var row = rows[n].slice();
+      row[0] = kept;   // 流水號照新的位置重編（裝置只看位置，這一格是給人看的）
+      keep.push(row);
+    }
+    if (keep.length > 0) out.append(keep);
+  }
+  var extra = a.extraDocs();
+  var time = new Date(env.now()).toISOString();
+  var more = [];
+  for (n = 0; n < extra.length; n++) more.push(docToRow(kept + n + 1, time, '封存', extra[n]));
+  if (more.length > 0) out.append(more);
+
+  var next = { epoch: env.epoch() + 1, floor: line };
+  env.swapLog(out, next);
+  var st = a.stats();
+  return { before: total, after: kept + more.length, salesMoved: st.salesMoved, salesKept: st.salesKept, rebased: st.rebased, epoch: next.epoch, floor: line };
 }
 
 // ---------- 以下只在 Google Apps Script 裡執行 ----------
@@ -640,5 +856,9 @@ function resetKey() {
 
 // 讓測試可以直接載入判斷邏輯；在 Apps Script 裡沒有 module，這一行不會執行。
 if (typeof module !== 'undefined') {
-  module.exports = { APPS: APPS, handleRequest: handleRequest, docToRow: docToRow, rowToDoc: rowToDoc, deviceCodeOf: deviceCodeOf, isDocShape: isDocShape, deviceNameOf: deviceNameOf, deviceStateOf: deviceStateOf };
+  module.exports = {
+    APPS: APPS, handleRequest: handleRequest, docToRow: docToRow, rowToDoc: rowToDoc, deviceCodeOf: deviceCodeOf, isDocShape: isDocShape,
+    deviceNameOf: deviceNameOf, deviceStateOf: deviceStateOf,
+    KEEP_MONTHS: KEEP_MONTHS, keepMonthsOf: keepMonthsOf, monthsBefore: monthsBefore, newArchiver: newArchiver, runArchive: runArchive
+  };
 }

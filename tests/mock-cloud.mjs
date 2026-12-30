@@ -41,6 +41,8 @@ export function createCloud(options) {
     picks: (opts.picks || []).slice(),
     nextPick: 1000,
     top: 0,            // 用過的最大裝置編號
+    epoch: 0,          // 封存過幾次
+    floor: 0,          // 最近一次封存的界線（毫秒）
     held: {}           // 自動核准時，被 revoke() 取消的那幾台
   };
   const now = opts.now || function () { return Date.now(); };
@@ -53,7 +55,20 @@ export function createCloud(options) {
     append: function (rows) {
       rows.forEach(function (row) { state.rows.push(row.map(function (cell) { return String(cell); })); });
     },
-    read: function (since, limit) { return state.rows.slice(since, since + limit); }
+    read: function (since, limit) { return state.rows.slice(since, since + limit); },
+    // 封存用的：世代、界線、寫新的 log、整個換過去。
+    epoch: function () { return state.epoch; },
+    floor: function () { return state.floor; },
+    beginLog: function () {
+      const fresh = [];
+      return { rows: fresh, append: function (rows) { rows.forEach(function (row) { fresh.push(row.map(function (cell) { return String(cell); })); }); } };
+    },
+    swapLog: function (writer, next) {
+      // state.rows 這個陣列測試會直接拿著看，所以是換內容，不是換成另一個陣列。
+      state.rows.splice.apply(state.rows, [0, state.rows.length].concat(writer.rows));
+      state.epoch = next.epoch;
+      state.floor = next.floor;
+    }
   };
 
   // 1.3.2 的小程式看到的環境。
@@ -133,6 +148,11 @@ export function createCloud(options) {
     remove: function (id) { must(id); env.dropDevice(id); },
     // 擁有人直接改「裝置名稱」那一格（打什麼就存什麼，沒有經過小程式整理）。
     rename: function (id, name) { must(id).name = name; },
+    // 擁有人按了「封存舊交易」：界線以前的交易移出 log。回傳小程式給的統計。
+    archive: function (floor) { return gs.runArchive(env, floor); },
+    archiveEnv: function () { return env; },
+    get epoch() { return state.epoch; },
+    get floor() { return state.floor; },
     // 用核對碼找那一台（畫面測試用：照裝置上顯示的核對碼去打勾）。
     byCheck: function (check) { return state.devices.find(function (d) { return d.check === check; }) || null; },
     // 小程式從 1.3.2 更新成第 2 版：舊的裝置列照抄過來，沒打勾、還沒認領。
