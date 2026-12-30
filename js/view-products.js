@@ -1,6 +1,6 @@
 // 商品頁：清單、搜尋、分類篩選、新增與修改、CSV 批次匯入。
 
-import { searchProducts, categoriesOf, duplicateBarcodes, uid } from './core.js';
+import { searchProducts, categoriesOf, duplicateBarcodes, isStarred, uid } from './core.js';
 import { decodeCsvBytes, parseCsv, mapImportRows, productTemplateCsv } from './csv.js';
 import { $, h, clear, money, toast, openDialog, closeDialog, downloadFile } from './ui.js';
 
@@ -85,7 +85,8 @@ export function initProducts(ctx) {
       list.appendChild(h('li', { class: 'row', dataset: { id: p.id } }, [
         h('button', { type: 'button', class: 'row-main' }, [
           h('span', { class: 'row-text' }, [
-            h('span', { class: 'row-name', text: p.name }),
+            // 常用款：品名前面一顆星星（在「選商品」會排最前面）。
+            h('span', { class: 'row-name' }, [isStarred(p) ? h('span', { class: 'row-star', role: 'img', 'aria-label': '常用款' }) : null, p.name]),
             meta.length ? h('span', { class: 'row-meta' }, meta) : null
           ]),
           h('span', { class: 'row-figures' }, figures)

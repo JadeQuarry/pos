@@ -84,6 +84,54 @@ test('點商品可修改售價，清單跟著更新', async () => {
   assert.ok(saved.updatedAt > 1);
 });
 
+test('商品表單的「常用款」：新增時預設沒勾；打勾儲存後清單那一列有星星；再打開是勾著的；取消後星星消失', async () => {
+  const page = await openProducts(ALL);
+  assert.equal(await page.locator('#prodList .row-star').count(), 0);
+  // 新增商品：預設沒勾
+  await page.locator('#btnProdAdd').click();
+  await waitVisible(page, '#dlgProduct');
+  assert.equal(await page.locator('#pfStar').isChecked(), false);
+  await page.locator('#pfCancel').click();
+  await waitHidden(page, '#dlgProduct');
+
+  // 修改既有商品：打勾
+  await page.locator(row('帆布提袋')).click();
+  await waitVisible(page, '#dlgProduct');
+  assert.equal(await page.locator('#pfStar').isChecked(), false);
+  await page.locator('#pfStar').check();
+  await page.locator('#pfSave').click();
+  await waitHidden(page, '#dlgProduct');
+  await waitCount(page, '#prodList .row-star', 1);
+  assert.equal(await page.locator(row('帆布提袋') + ' .row-star').count(), 1);
+  let saved = (await dbProducts(page)).find(p => p.id === 'a');
+  assert.equal(saved.star, true);
+  assert.equal(saved.price, 350, '其他欄位不變');
+  assert.equal(saved.stock, 5);
+
+  // 再打開：勾著；別的商品沒勾
+  await page.locator(row('帆布提袋')).click();
+  await waitVisible(page, '#dlgProduct');
+  assert.equal(await page.locator('#pfStar').isChecked(), true);
+  await page.locator('#pfCancel').click();
+  await waitHidden(page, '#dlgProduct');
+  await page.locator(row('束口收納袋')).click();
+  await waitVisible(page, '#dlgProduct');
+  assert.equal(await page.locator('#pfStar').isChecked(), false);
+  await page.locator('#pfCancel').click();
+  await waitHidden(page, '#dlgProduct');
+
+  // 取消打勾
+  await page.locator(row('帆布提袋')).click();
+  await waitVisible(page, '#dlgProduct');
+  await page.locator('#pfStar').uncheck();
+  await page.locator('#pfSave').click();
+  await waitHidden(page, '#dlgProduct');
+  await waitCount(page, '#prodList .row-star', 0);
+  saved = (await dbProducts(page)).find(p => p.id === 'a');
+  assert.equal(saved.star === true, false);
+  noErrors(page);
+});
+
 test('刪除商品需確認，確認後從清單消失', async () => {
   const page = await openProducts(ALL);
   await page.locator(row('束口收納袋')).click();

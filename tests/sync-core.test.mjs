@@ -78,6 +78,11 @@ test('productDoc：內容不含庫存數字，修改時間用 updatedAt', () => 
   assert.ok(isDoc(doc));
 });
 
+test('productDoc：常用款的星號跟著商品一起傳；沒有星號的商品不會多出這一項', () => {
+  assert.equal(productDoc(Object.assign({}, TOTE, { star: true })).v.star, true);
+  assert.equal('star' in productDoc(TOTE).v, false);
+});
+
 test('productDoc：沒有 updatedAt 的舊資料用 createdAt', () => {
   assert.equal(productDoc({ id: 'x', name: '舊', price: 1, createdAt: 7 }).a, 7);
 });

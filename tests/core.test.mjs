@@ -7,7 +7,7 @@ import {
   parseAmount, formatMoney, dayKey, timeText, dateTimeText, saleNo, uid, PAY_METHODS, OLD_PAY_METHODS, payMethodOf,
   emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, cartTotal,
   calcChange, buildSale, stockChanges, validateProduct, findDuplicateBarcode,
-  searchProducts, orderProducts, mergeOrder, categoriesOf, ean13CheckDigit, makeInternalBarcode, shiftDay, monthStart,
+  searchProducts, orderProducts, mergeOrder, starFirst, isStarred, categoriesOf, ean13CheckDigit, makeInternalBarcode, shiftDay, monthStart,
   cleanLoc, setLineLoc, distanceMeters, cleanDeviceName, DEVICE_NAME_MAX
 } from '../js/core.js';
 import { priceCart } from '../js/promo.js';
@@ -557,6 +557,22 @@ test('duplicateBarcodes：列出被兩個以上商品共用的條碼，各組裡
 // ---------- 「選商品」自訂排列 ----------
 
 const P = (id, name) => ({ id: id, name: name, price: 10 });
+
+test('isStarred：只有 star 剛好是 true 才算常用款', () => {
+  assert.equal(isStarred({ id: 'a', star: true }), true);
+  [{ id: 'a' }, { id: 'a', star: false }, { id: 'a', star: 1 }, { id: 'a', star: 'true' }, { id: 'a', star: null }, null, undefined].forEach((p) => {
+    assert.equal(isStarred(p), false, JSON.stringify(p));
+  });
+});
+
+test('starFirst：有星號的排前面，兩邊各自維持原本的先後；不改動傳進來的陣列', () => {
+  const list = [{ id: 'a' }, { id: 'b', star: true }, { id: 'c' }, { id: 'd', star: true }, { id: 'e', star: 'yes' }, { id: 'f', star: false }];
+  assert.deepEqual(starFirst(list).map(p => p.id), ['b', 'd', 'a', 'c', 'e', 'f']);
+  assert.deepEqual(list.map(p => p.id), ['a', 'b', 'c', 'd', 'e', 'f']);
+  assert.deepEqual(starFirst([]), []);
+  assert.deepEqual(starFirst([{ id: 'a' }, { id: 'b' }]).map(p => p.id), ['a', 'b'], '都沒有星號：順序不變');
+  assert.deepEqual(starFirst([{ id: 'a', star: true }, { id: 'b', star: true }]).map(p => p.id), ['a', 'b'], '都有星號：順序不變');
+});
 
 test('orderProducts：沒有自訂順序時照品名，和 searchProducts 一樣', () => {
   const list = [P('b', '乙'), P('a', '甲'), P('c', '丙')];

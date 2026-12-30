@@ -1176,6 +1176,40 @@ test('名稱 20 個字在寬 360 的手機上：「多台共用」不被撐開�
   noErrors(a);
 });
 
+// ---------- 常用款的星號會同步 ----------
+
+test('一台在商品的編輯畫面勾了「常用款」：另一台同步後，那個商品也排在「選商品」最前面、有星星', async () => {
+  const cloud = newCloud();
+  const a = await h.open(PHONE, [TOTE, POUCH, COASTER], { cloud });
+  await linkByPaste(a);
+  const b = await h.open(PHONE, [], { cloud });
+  await linkByPaste(b);
+  const tiles = (page) => page.evaluate(() => Array.from(document.querySelectorAll('#pickerList .tile')).map((t) => ({ id: t.getAttribute('data-id'), star: !!t.querySelector('.tile-star') })));
+  const openPicker = async (page) => { await openTab(page, 'checkout'); await page.locator('#btnPick').click(); await waitVisible(page, '#dlgPicker'); await waitCount(page, '#pickerList .tile', 3); };
+  await openPicker(b);
+  const base = (await tiles(b)).map((t) => t.id);
+  assert.equal((await tiles(b)).some((t) => t.star), false);
+  await b.locator('#btnPickerDone').click();
+  await waitHidden(b, '#dlgPicker');
+
+  // 第一台：把原本排最後的那個商品設成常用款。
+  const last = base[2];
+  const name = [TOTE, POUCH, COASTER].find((p) => p.id === last).name;
+  await openTab(a, 'products');
+  await a.locator('#prodList .row:has(.row-name:text-is("' + name + '"))').click();
+  await waitVisible(a, '#dlgProduct');
+  await a.locator('#pfStar').check();
+  await a.locator('#pfSave').click();
+  await waitHidden(a, '#dlgProduct');
+  await syncNow(a);
+
+  await syncNow(b);
+  await openPicker(b);
+  assert.deepEqual(await tiles(b), [{ id: last, star: true }, { id: base[0], star: false }, { id: base[1], star: false }]);
+  noErrors(a);
+  noErrors(b);
+});
+
 // ---------- 左上角顯示這台的裝置名稱（1.4.4 起；以前顯示的是店名）----------
 
 async function titleOf(page) {

@@ -350,6 +350,14 @@ test('mapImportRows 檔案沒有分類或庫存欄時，更新不會洗掉原有
   assert.equal(updated.stock, 12);
 });
 
+test('mapImportRows 更新既有商品時，常用款的星號保留（檔案裡沒有星號這一欄）', () => {
+  const existing = EXISTING.map((p) => (p.name === '木質杯墊' ? Object.assign({}, p, { star: true }) : p));
+  const rows = [['品名', '售價'], ['木質杯墊', '180']];
+  const updated = mapImportRows(rows, existing).toUpdate[0];
+  assert.equal(updated.star, true);
+  assert.equal(updated.price, 180);
+});
+
 test('mapImportRows 認得表頭別名與欄位順序不同的檔案', () => {
   const rows = [['商品名稱', 'Price', 'Barcode', '類別', '庫存數量'], ['便條紙', '90', 'EU-1', '紙品', '']];
   const r = mapImportRows(rows, []);

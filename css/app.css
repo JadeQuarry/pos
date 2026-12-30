@@ -584,6 +584,18 @@ html:not([data-ready]) #app { visibility: hidden; }
   overflow: hidden;
   word-break: break-word;
 }
+/* 常用款的星星：商品牌上放在左上角、品名第一行的開頭（品名第一行往右讓出位置）；商品清單則接在品名前面。
+   用形狀畫，不靠字型裡有沒有 ★。 */
+.tile-star, .row-star {
+  width: 15px;
+  height: 15px;
+  background: var(--ink);
+  -webkit-clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+  clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+}
+.tile-star { position: absolute; top: 14px; left: 12px; }
+.tile.starred .tile-name { text-indent: 20px; }
+.row-star { display: inline-block; margin-right: 5px; vertical-align: -1px; }
 .tile-foot { margin-top: auto; padding-top: 4px; display: flex; align-items: baseline; }
 .tile-price { font-size: 25px; }
 .tile-stock { margin-left: auto; font-size: 13px; color: var(--ink-soft); }
@@ -925,6 +937,8 @@ html:not([data-ready]) #app { visibility: hidden; }
 .switch input { flex: none; width: 24px; height: 24px; margin: 2px 12px 0 0; accent-color: var(--ink); }
 .switch-text small { display: block; color: var(--ink-soft); font-size: 14px; }
 .gps-info { margin: -4px 0 6px 36px; font-size: 14px; }
+/* 商品表單裡的「常用款」：和上面的欄位同一組，不需要分隔線。 */
+.pf-star { padding: 0 0 12px; border-top: 0; }
 
 .help details { border-top: 1px dashed var(--rule); }
 .help summary { padding: 12px 0; font-weight: 500; cursor: pointer; }

@@ -1331,3 +1331,110 @@ test('剛好擠得進一行、但小計會貼著加減鍵時（寬 310、150 × 
   assert.ok(near(l.subRight, cart.right) && l.subLeft >= cart.left, JSON.stringify(l));
   assert.equal(cart.sideways, 0);
 });
+
+// ---------- 常用款（星號）：一律排在「選商品」最前面 ----------
+
+const tileIds = (page) => page.evaluate(() => Array.from(document.querySelectorAll('#pickerList .tile')).map((t) => t.getAttribute('data-id')));
+const tileStars = (page) => page.evaluate(() => Array.from(document.querySelectorAll('#pickerList .tile')).map((t) => !!t.querySelector('.tile-star')));
+const withStar = (list, ids) => list.map((p) => (ids.indexOf(p.id) >= 0 ? Object.assign({}, p, { star: true }) : p));
+
+async function openPickerOf(products, viewport) {
+  const page = await h.open(viewport || PHONE, products);
+  if (await page.locator('#btnPick').isVisible()) {
+    await page.locator('#btnPick').click();
+    await waitVisible(page, '#dlgPicker');
+  }
+  await waitCount(page, '#pickerList .tile', products.length);
+  return page;
+}
+
+test('「選商品」：有星號的常用款排在最前面，商品牌上有星星；其他商品照原本的順序接在後面', async () => {
+  const plain = await openPickerOf(ALL);
+  const base = await tileIds(plain);
+  assert.deepEqual(await tileStars(plain), [false, false, false]);
+
+  const last = base[2];
+  const page = await openPickerOf(withStar(ALL, [last]));
+  assert.deepEqual(await tileIds(page), [last, base[0], base[1]]);
+  assert.deepEqual(await tileStars(page), [true, false, false]);
+  assert.equal(await page.locator('#pickerList .tile[data-id="' + last + '"] .tile-star').isVisible(), true);
+  // 報讀軟體也聽得到「常用款」。
+  assert.equal(await page.locator('#pickerList').getByRole('button', { name: /常用款/ }).count(), 1);
+
+  // 點一下照常加入；變成「已選」之後星星還在，說明裡也有「常用款」。
+  await page.locator('#pickerList .tile[data-id="' + last + '"]').click();
+  await page.waitForFunction((id) => document.querySelector('#pickerList .tile[data-id="' + id + '"]').classList.contains('picked'), last);
+  assert.deepEqual(await tileStars(page), [true, false, false]);
+  assert.match(await page.locator('#pickerList .tile[data-id="' + last + '"]').getAttribute('aria-label'), /常用款/);
+  noErrors(page);
+});
+
+test('兩個常用款：都排在前面，彼此照原本的先後；重新整理後一樣', async () => {
+  const plain = await openPickerOf(ALL);
+  const base = await tileIds(plain);
+  const page = await openPickerOf(withStar(ALL, [base[2], base[1]]));
+  assert.deepEqual(await tileIds(page), [base[1], base[2], base[0]]);
+  await page.reload();
+  if (await page.locator('#btnPick').isVisible()) { await page.locator('#btnPick').click(); await waitVisible(page, '#dlgPicker'); }
+  await waitCount(page, '#pickerList .tile', 3);
+  assert.deepEqual(await tileIds(page), [base[1], base[2], base[0]]);
+});
+
+test('搜尋與選分類時，結果裡的常用款也排前面', async () => {
+  const more = ALL.concat([{ id: 'd', barcode: '', name: '帆布筆袋', category: '提袋', price: 200, stock: null, createdAt: 4, updatedAt: 4 }]);
+  const plain = await openPickerOf(more);
+  await plain.locator('#pickerSearch').fill('帆布');
+  await waitCount(plain, '#pickerList .tile', 2);
+  const base = await tileIds(plain);
+
+  const page = await openPickerOf(withStar(more, [base[1]]));
+  await page.locator('#pickerSearch').fill('帆布');
+  await waitCount(page, '#pickerList .tile', 2);
+  assert.deepEqual(await tileIds(page), [base[1], base[0]]);
+  await page.locator('#pickerSearch').fill('');
+  await page.locator('#pickerCats [data-cat="提袋"]').click();
+  await waitCount(page, '#pickerList .tile', 2);
+  assert.deepEqual(await tileIds(page), [base[1], base[0]]);
+  assert.deepEqual(await tileStars(page), [true, false]);
+});
+
+test('平板（清單在左邊）也一樣：常用款在最前面、有星星', async () => {
+  const plain = await openPickerOf(ALL, TABLET);
+  const base = await tileIds(plain);
+  const page = await openPickerOf(withStar(ALL, [base[2]]), TABLET);
+  assert.deepEqual(await tileIds(page), [base[2], base[0], base[1]]);
+  assert.deepEqual(await tileStars(page), [true, false, false]);
+});
+
+test('寬 360 的手機：常用款又已選、品名很長時，星星、品名、右上角的數量互不重疊，都在商品牌裡', async () => {
+  const long = { id: 'z', barcode: '', name: '很長很長很長很長的商品名稱測試用', category: '', price: 1280, stock: 3, createdAt: 9, updatedAt: 9, star: true };
+  const page = await openPickerOf([long, TOTE], { width: 360, height: 640 });
+  await page.locator('#pickerList .tile[data-id="z"]').click();
+  await page.waitForFunction(() => document.querySelector('#pickerList .tile[data-id="z"]').classList.contains('picked'));
+  const box = await page.evaluate(() => {
+    const plain = (r) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height });
+    const tile = document.querySelector('#pickerList .tile[data-id="z"]');
+    const name = tile.querySelector('.tile-name');
+    // 品名實際畫出來的每一行字（不是那一格的外框：外框本來就會伸到數量底下，靠內距把字讓開）。
+    const all = document.createRange();
+    all.selectNodeContents(name);
+    const first = document.createRange();
+    first.setStart(name.firstChild, 0);
+    first.setEnd(name.firstChild, 1);
+    return {
+      tile: plain(tile.getBoundingClientRect()),
+      star: plain(tile.querySelector('.tile-star').getBoundingClientRect()),
+      count: plain(tile.querySelector('.tile-count').getBoundingClientRect()),
+      lines: Array.from(all.getClientRects()).map(plain),
+      firstChar: plain(first.getBoundingClientRect())
+    };
+  });
+  const apart = (a, b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+  assert.ok(box.star.width >= 10 && box.star.height >= 10, '星星要看得到：' + JSON.stringify(box.star));
+  assert.ok(box.star.left >= box.tile.left && box.star.right <= box.tile.right && box.star.top >= box.tile.top && box.star.bottom <= box.tile.bottom, '星星要在商品牌裡：' + JSON.stringify(box));
+  assert.ok(apart(box.star, box.count), '星星和數量重疊了：' + JSON.stringify(box));
+  assert.ok(box.lines.length >= 1 && box.lines.every((line) => apart(line, box.count)), '品名的字和數量重疊了：' + JSON.stringify(box));
+  assert.ok(box.firstChar.left >= box.star.right, '品名的第一個字要在星星右邊：' + JSON.stringify({ star: box.star, firstChar: box.firstChar }));
+  assert.ok(box.firstChar.top < box.star.bottom && box.firstChar.bottom > box.star.top, '星星要和品名第一行同一行：' + JSON.stringify({ star: box.star, firstChar: box.firstChar }));
+  noErrors(page);
+});

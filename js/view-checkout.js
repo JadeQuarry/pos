@@ -2,7 +2,7 @@
 
 import {
   emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, setLineLoc,
-  searchProducts, orderProducts, mergeOrder, categoriesOf, CART_STORAGE_KEY
+  searchProducts, orderProducts, mergeOrder, starFirst, isStarred, categoriesOf, CART_STORAGE_KEY
 } from './core.js';
 import { initArrange, canArrange } from './arrange.js';
 import { lineTag } from './promo.js';
@@ -265,7 +265,7 @@ export function initCheckout(ctx) {
       const count = $('.tile-count', tile);
       if (qty > 0) {
         tile.classList.add('picked');
-        tile.setAttribute('aria-label', $('.tile-name', tile).textContent + '，' + $('.tile-price', tile).textContent + '，已選 ' + qty + ' 件，點一下加 1 件，按住 ' + (HOLD_MS / 1000) + ' 秒取消');
+        tile.setAttribute('aria-label', ($('.tile-star', tile) ? '常用款，' : '') + $('.tile-name', tile).textContent + '，' + $('.tile-price', tile).textContent + '，已選 ' + qty + ' 件，點一下加 1 件，按住 ' + (HOLD_MS / 1000) + ' 秒取消');
         count.textContent = String(qty);
         count.hidden = false;
       } else {
@@ -299,13 +299,16 @@ export function initCheckout(ctx) {
     const empty = $('#pickerEmpty');
     clearPress();   // 商品牌要重畫了，還按著的那一下不算
     clear(list);
-    // 調整位置時列出全部商品；平常照搜尋與分類篩選。兩種都照自己排的順序。
-    const found = orderProducts(arrange.active() ? products : searchProducts(products, pickerSearch.value, pickerCat), ctx.state.productOrder);
+    // 調整位置時列出全部商品；平常照搜尋與分類篩選。兩種都照自己排的順序，而且常用款（星號）一律排在最前面。
+    const found = starFirst(orderProducts(arrange.active() ? products : searchProducts(products, pickerSearch.value, pickerCat), ctx.state.productOrder));
+    $('#arrangeStarHint').hidden = !products.some(isStarred);
     found.slice(0, MAX_TILES).forEach(function (p) {
       const stock = tracksStock(p)
         ? h('span', { class: 'tile-stock' + (p.stock <= 0 ? ' out' : ''), text: p.stock > 0 ? '剩 ' + p.stock : '缺貨' })
         : null;
-      list.appendChild(h('button', { type: 'button', class: 'tile', dataset: { id: p.id } }, [
+      const starred = isStarred(p);
+      list.appendChild(h('button', { type: 'button', class: 'tile' + (starred ? ' starred' : ''), dataset: { id: p.id } }, [
+        starred ? h('span', { class: 'tile-star', role: 'img', 'aria-label': '常用款' }) : null,
         h('span', { class: 'tile-name', text: p.name }),
         h('span', { class: 'tile-foot' }, [h('span', { class: 'tile-price num', text: money(p.price) }), stock]),
         h('span', { class: 'tile-count num', hidden: true })
@@ -432,7 +435,13 @@ export function initCheckout(ctx) {
   const arrange = initArrange(pickerList, {
     onDrop: function (shownIds) {
       const all = orderProducts(ctx.state.products, ctx.state.productOrder).map(function (p) { return p.id; });
-      ctx.setProductOrder(mergeOrder(shownIds, all));
+      const saved = ctx.setProductOrder(mergeOrder(shownIds, all));
+      // 常用款固定在最前面：拖過界的（沒有星號的拖進常用款之間，或常用款拖到後面）放開後回到自己那一區。
+      const byId = {};
+      ctx.state.products.forEach(function (p) { byId[p.id] = p; });
+      const shown = shownIds.map(function (id) { return byId[id]; }).filter(Boolean);
+      const settled = starFirst(shown).map(function (p) { return p.id; });
+      if (settled.join('\n') !== shownIds.join('\n')) saved.then(renderPicker);
     }
   });
 

@@ -269,7 +269,8 @@
           <ul>
             <li>建檔時條碼留空，結帳時點「選商品」加入。</li>
             <li>在「選商品」點一下商品就加 1 件，連點可以一直加。選過的商品會變成黃色，右上角是清單裡的數量。要取消，按住那個商品不放，等上面那層深色長滿（不到 1 秒）就會取消，數量歸 0。手機的「選商品」視窗上方會顯示目前選了幾項、共幾件。</li>
-            <li>想把常賣的商品放前面：在「選商品」按「調整位置」，按住商品拖到想放的位置，排好後按「排好了」。排好的位置，連結的每一台裝置都一樣；之後新增的商品排在最後面；按「照品名排」可以排回原樣。</li>
+            <li>常賣的商品可以設成常用款：到「商品」點那個商品，勾「常用款」再儲存。它在「選商品」會一律排在最前面，商品牌上有一顆星星；連結的每一台裝置都一樣。</li>
+            <li>想把常賣的商品放前面：在「選商品」按「調整位置」，按住商品拖到想放的位置，排好後按「排好了」。常用款固定在最前面，位置是在常用款之間、其他商品之間各自排。排好的位置，連結的每一台裝置都一樣；之後新增的商品排在最後面；按「照品名排」可以排回原樣。</li>
             <li>想自己貼標籤的話，建檔時按「自動產生」會給一組店內條碼，再用標籤機印出來即可。</li>
             <li>臨時的客製品項用「自訂品項」，直接輸入金額。</li>
           </ul>
@@ -392,7 +393,7 @@
         <button id="btnArrange" type="button" class="btn on-leaf" hidden>調整位置</button>
       </div>
       <div id="arrangeBar" class="arrange-bar" hidden>
-        <p class="arrange-hint">按住商品，拖到想放的位置。</p>
+        <p class="arrange-hint">按住商品，拖到想放的位置。<span id="arrangeStarHint" hidden>有星號的常用款固定排在最前面。</span></p>
         <button id="btnArrangeReset" type="button" class="btn on-leaf">照品名排</button>
         <button id="btnArrangeDone" type="button" class="btn primary">排好了</button>
       </div>
@@ -483,6 +484,10 @@
     <input id="pfCategory" type="text" maxlength="20" autocomplete="off" placeholder="例如：文具">
     <div id="pfCats" class="chips" role="group" aria-label="既有分類"></div>
   </div>
+  <label class="switch pf-star">
+    <input id="pfStar" type="checkbox">
+    <span class="switch-text">常用款<small>打勾之後，這個商品在「選商品」會排在最前面，商品牌上有星星。</small></span>
+  </label>
   <div id="pfPromoField" class="field">
     <label for="pfPromo">優惠</label>
     <select id="pfPromo"></select>

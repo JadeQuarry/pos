@@ -92,13 +92,13 @@ test('畫面顯示的版本與離線快取的版本一致', async () => {
   assert.deepEqual(await page.evaluate(() => caches.keys()), ['pos-' + shown]);
 });
 
-test('這一版是 1.4.4，離線快取裡有優惠、定位與多台共用的程式', async () => {
+test('這一版是 1.5.0，離線快取裡有優惠、定位與多台共用的程式', async () => {
   const page = await h.open(PHONE, [], { serviceWorkers: 'allow' });
   await controlled(page);
   await page.locator('#tabs [data-tab="more"]').click();
-  await waitText(page, '#appVersion', '1.4.4');
+  await waitText(page, '#appVersion', '1.5.0');
   const cached = await page.evaluate(async () => {
-    const cache = await caches.open('pos-1.4.4');
+    const cache = await caches.open('pos-1.5.0');
     return (await cache.keys()).map(r => new URL(r.url).pathname);
   });
   for (const file of ['js/promo.js', 'js/geo.js', 'js/view-promos.js', 'js/sync-core.js', 'js/sync.js', 'js/view-sync.js', 'js/vendor/qrcode.js']) {

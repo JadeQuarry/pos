@@ -169,6 +169,27 @@ test('備份、清除、還原之後：優惠清單、開著的優惠、商品�
   await waitText(page, '#cartPromoName', '買二送一');
 });
 
+test('備份、清除、還原之後：常用款的星號還在', async () => {
+  const page = await h.open(PHONE, [Object.assign({}, TOTE, { star: true }), POUCH]);
+  await openMore(page);
+  const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#btnBackup').click()]);
+  const path = await file.path();
+  await page.locator('#btnWipe').click();
+  await page.locator('#btnConfirmOk').click();
+  await waitText(page, '#confirmTitle', '最後確認');
+  await Promise.all([page.waitForNavigation(), page.locator('#btnConfirmOk').click()]);
+  await ready(page);
+  assert.equal((await dbProducts(page)).length, 0);
+  await openMore(page);
+  await page.locator('#restoreFile').setInputFiles(path);
+  await waitVisible(page, '#dlgConfirm');
+  await Promise.all([page.waitForNavigation(), page.locator('#btnConfirmOk').click()]);
+  await ready(page);
+  const back = await dbProducts(page);
+  assert.equal(back.find(p => p.id === 'a').star, true);
+  assert.equal(back.find(p => p.id === 'b').star === true, false);
+});
+
 test('GPS 手動關掉的那台：備份、清除（回到預設的開）、還原之後還是關的', async () => {
   const page = await h.open(PHONE, [TOTE]);
   await page.evaluate(async function () {

@@ -418,6 +418,16 @@ export function orderProducts(products, order) {
   return listed.concat(rest.sort(byName));
 }
 
+// 常用款（星號）：商品資料裡 star 剛好是 true 才算。在商品的編輯畫面勾選，跟著商品同步到每一台。
+export function isStarred(product) {
+  return !!product && product.star === true;
+}
+
+// 「選商品」裡常用款一律排在最前面：有星號的在前、其餘在後，兩邊各自維持傳進來的先後。回傳新的陣列。
+export function starFirst(products) {
+  return products.filter(isStarred).concat(products.filter(function (p) { return !isStarred(p); }));
+}
+
 // 調整位置之後要存的順序：畫面上排好的（shownIds）在前，沒列在畫面上的接在後面、彼此先後不變。
 export function mergeOrder(shownIds, allIds) {
   const shown = Object.create(null);

@@ -662,3 +662,60 @@ test('手機：拖到一半「選商品」視窗被關掉：放棄這一次，�
   assert.equal(await page.locator('#arrangeBar').isVisible(), false);
   noErrors(page);
 });
+
+// ---------- 常用款（星號）和自己排的位置 ----------
+
+const star = (list, ids) => list.map((p) => (ids.indexOf(p.id) >= 0 ? Object.assign({}, p, { star: true }) : p));
+const setOrder = (page, order) => page.evaluate(async (o) => { const m = await import('./js/store.js'); await (await m.openStore()).setMeta('productOrder', o); }, order);
+
+test('常用款排在最前面，兩邊各自照排好的位置；沒排過就各自照品名', async () => {
+  const page = await h.open(TABLET, star(manyProducts(5), ['m2', 'm4']));
+  await waitIds(page, ['m2', 'm4', 'm1', 'm3', 'm5']);
+  await setOrder(page, ['m5', 'm4', 'm3', 'm2', 'm1']);
+  await page.reload();
+  await waitCount(page, '#pickerList .tile', 5);
+  await waitIds(page, ['m4', 'm2', 'm5', 'm3', 'm1']);
+  noErrors(page);
+});
+
+test('調整位置時有常用款：說明會寫「常用款固定排在最前面」；沒有常用款就不寫', async () => {
+  const none = await h.open(TABLET, manyProducts(3));
+  await startArrange(none);
+  assert.equal(await none.locator('#arrangeStarHint').isVisible(), false);
+
+  const page = await h.open(TABLET, star(manyProducts(3), ['m3']));
+  await startArrange(page);
+  await waitVisible(page, '#arrangeStarHint');
+  assert.match(await page.locator('#arrangeStarHint').textContent(), /常用款.*最前面/);
+  await waitIds(page, ['m3', 'm1', 'm2']);
+});
+
+test('調整位置時把沒有星號的拖到常用款前面：放開後常用款還是在最前面，被拖的那個排到其他商品的最前面', async () => {
+  const page = await h.open(TABLET, star(manyProducts(4), ['m1']));
+  await waitIds(page, ['m1', 'm2', 'm3', 'm4']);
+  await startArrange(page);
+  await mouseDrag(page, 'm4', 'm1');
+  await waitClean(page);
+  await waitIds(page, ['m1', 'm4', 'm2', 'm3']);
+  const saved = await dbMeta(page, 'productOrder');
+  assert.deepEqual(saved.filter((id) => id !== 'm1'), ['m4', 'm2', 'm3']);
+  await page.locator('#btnArrangeDone').click();
+  await waitIds(page, ['m1', 'm4', 'm2', 'm3']);
+  await page.reload();
+  await waitCount(page, '#pickerList .tile', 4);
+  await waitIds(page, ['m1', 'm4', 'm2', 'm3']);
+  noErrors(page);
+});
+
+test('調整位置時搬動常用款彼此的先後：照搬的結果；把常用款拖到其他商品後面，放開後它回到常用款那一區', async () => {
+  const page = await h.open(TABLET, star(manyProducts(4), ['m1', 'm2']));
+  await waitIds(page, ['m1', 'm2', 'm3', 'm4']);
+  await startArrange(page);
+  await mouseDrag(page, 'm2', 'm1');
+  await waitClean(page);
+  await waitIds(page, ['m2', 'm1', 'm3', 'm4']);
+  await mouseDrag(page, 'm2', 'm4');
+  await waitClean(page);
+  await waitIds(page, ['m1', 'm2', 'm3', 'm4']);
+  noErrors(page);
+});

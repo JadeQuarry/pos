@@ -1,6 +1,6 @@
 // 商品表單：新增與修改共用。收銀頁刷到沒建檔的條碼、商品頁新增與編輯都用它。
 
-import { validateProduct, findDuplicateBarcode, categoriesOf, makeInternalBarcode, uid } from './core.js';
+import { validateProduct, findDuplicateBarcode, categoriesOf, makeInternalBarcode, isStarred, uid } from './core.js';
 import { describePromo } from './promo.js';
 import { $, h, clear, toast, openDialog, closeDialog, confirmBox, isSubmitEnter } from './ui.js';
 
@@ -11,6 +11,7 @@ export function initProductForm(ctx) {
   const fPrice = $('#pfPrice');
   const fStock = $('#pfStock');
   const fCategory = $('#pfCategory');
+  const fStar = $('#pfStar');
   const fPromo = $('#pfPromo');
   const order = [fBarcode, fName, fPrice, fStock, fCategory];
 
@@ -86,6 +87,7 @@ export function initProductForm(ctx) {
     fStock.value = editing && editing.stock !== null && editing.stock !== undefined ? String(editing.stock) : '';
     stockAtOpen = fStock.value;
     fCategory.value = editing ? editing.category : '';
+    fStar.checked = isStarred(editing);
     $('#pfDelete').hidden = !editing;
     $('#pfSave').disabled = false;
     renderCategoryChips();
@@ -121,6 +123,9 @@ export function initProductForm(ctx) {
     const record = editing
       ? Object.assign({}, editing, checked.value, mark, { updatedAt: now })
       : Object.assign({ id: uid(), createdAt: now, updatedAt: now }, checked.value, mark);
+    // 常用款：打勾就記 star: true；沒勾就不留這一項（別台同步後也會跟著拿掉）。
+    if (fStar.checked) record.star = true;
+    else delete record.star;
     // 修改時沒動庫存欄位：保留資料庫裡現在的數量。多台共用時，表單開著的期間別台可能剛賣掉幾個，
     // 不能把打開表單當時的舊數字存回去。
     const keepStock = !!editing && fStock.value.trim() === stockAtOpen;

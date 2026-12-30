@@ -178,6 +178,14 @@ test('連結到一半（還沒有庫存基準）時結帳：照常直接扣庫�
   assert.equal(await stockOf(store, 'a'), 3);
 });
 
+test('常用款的星號：別台傳來的商品帶著星號，這台收下後也有；別台拿掉星號，這台跟著沒有', async () => {
+  const b = await fresh();
+  await b.applyRemote([productDoc(Object.assign({}, TOTE, { star: true, updatedAt: 200 }))]);
+  assert.equal((await productOf(b, 'a')).star, true);
+  await b.applyRemote([productDoc(Object.assign({}, TOTE, { updatedAt: 300 }))]);
+  assert.equal('star' in (await productOf(b, 'a')), false);
+});
+
 test('刪商品：留下刪除記號，上傳的是「已刪除」', async () => {
   const store = await linked();
   await store.deleteProduct('a', T + 9);
