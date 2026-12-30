@@ -26,10 +26,16 @@ function cartOf(pairs) {
   return cart;
 }
 
+// 這個檔測的是連結之後的同步規則，兩種小程式都要成立，所以整份會跑兩次：
+// 平常對新版小程式（一申請就當作擁有人已經打勾）；tests/sync-engine-legacy.test.mjs 設了 POS_CLOUD=legacy，
+// 對 1.3.2 的舊小程式再跑一次。申請、等待、核准、取消的流程在 tests/approve-engine.test.mjs。
+const LEGACY = process.env.POS_CLOUD === 'legacy';
+const ONLY_LEGACY = LEGACY ? {} : { skip: '只有舊版小程式才有這個行為' };
+
 // 一個測試世界：一個假雲端、一個大家共用的時鐘。
 function world() {
   const clock = { now: T };
-  const cloud = createCloud({ key: KEY, now: () => clock.now });
+  const cloud = createCloud(LEGACY ? { key: KEY, now: () => clock.now, legacy: true } : { key: KEY, now: () => clock.now, approve: 'auto' });
   return { clock, cloud };
 }
 
@@ -121,11 +127,14 @@ test('第一台連結：原有的商品、交易、優惠、設定全部上傳�
   assert.equal(result.pending, 0);
   assert.deepEqual(result.device, { no: 1, code: 'A' });
   assert.equal(a.sync.linked(), true);
-  assert.equal(a.sync.linkCode(), CODE);
+  assert.equal(await a.sync.shareCode(), CODE);
+  assert.equal(a.sync.linkCode(), LEGACY ? CODE : '', '新版小程式的連結碼不留在這台');
   assert.equal(a.sync.status().lastSyncAt, T);
   // 2 商品＋2 庫存＋1 優惠＋2 交易＋2 設定
   assert.equal(w.cloud.rows.length, 9);
-  assert.deepEqual(a.config(), { dep: DEP, key: KEY, deviceId: a.config().deviceId, no: 1, code: 'A', fresh: false });
+  assert.deepEqual(a.config(), LEGACY
+    ? { dep: DEP, key: KEY, deviceId: a.config().deviceId, no: 1, code: 'A', fresh: false }
+    : { v: 2, dep: DEP, deviceId: a.config().deviceId, secret: a.config().secret, no: 1, code: 'A', fresh: false });
 
   const b = await device(w);
   const linked = await b.sync.link(CODE, { mode: 'merge' });
@@ -142,8 +151,9 @@ test('連結碼不對、鑰匙不對、連不上：連結失敗並說明原因�
   const a = await device(w);
   // 錯誤帶代碼（code），畫面用它決定要怎麼說明
   await assert.rejects(() => a.sync.link('亂打的', { mode: 'merge' }), (e) => e.code === 'format' && /連結碼不對/.test(e.message));
-  await assert.rejects(() => a.sync.link(formatLinkCode({ dep: DEP, key: 'wrongwrongwrongwrong' }), { mode: 'merge' }), (e) => e.code === 'key' && /鑰匙/.test(e.message));
-  await assert.rejects(() => a.sync.cloudInfo(formatLinkCode({ dep: DEP, key: 'wrongwrongwrongwrong' })), (e) => e.code === 'key');
+  const wrong = formatLinkCode({ dep: DEP, key: 'wrongwrongwrongwrong' });
+  await assert.rejects(() => a.sync.link(wrong, { mode: 'merge' }), (e) => (LEGACY ? e.code === 'key' && /鑰匙/.test(e.message) : e.code === 'invite' && /連結碼不對/.test(e.message)));
+  await assert.rejects(() => a.sync.cloudInfo(wrong), (e) => e.code === (LEGACY ? 'key' : 'invite'));
   a.online = false;
   await assert.rejects(() => a.sync.link(CODE, { mode: 'merge' }), (e) => e.code === 'network' && /連不上雲端/.test(e.message));
   await assert.rejects(() => a.sync.cloudInfo(CODE), (e) => e.code === 'network');
@@ -335,7 +345,7 @@ test('start：沒連結過的裝置什麼都不做', async () => {
   assert.equal(a.posts, 0);
 });
 
-test('鑰匙被重設：狀態變成失敗並說明要重新連結，資料不動，也不再自動重試', async () => {
+test('鑰匙被重設：狀態變成失敗並說明要重新連結，資料不動，也不再自動重試', ONLY_LEGACY, async () => {
   const w = world();
   const { a } = await linkedPair(w);
   await a.sale([[TOTE, 1]], T + 1000);
@@ -350,7 +360,7 @@ test('鑰匙被重設：狀態變成失敗並說明要重新連結，資料不�
   assert.equal(a.sync.linked(), true);
 });
 
-test('雲端不認得這台（裝置名單被清掉）：自動重新登記後繼續同步', async () => {
+test('雲端不認得這台（裝置名單被清掉）：自動重新登記後繼續同步', ONLY_LEGACY, async () => {
   const w = world();
   const { a, b } = await linkedPair(w);
   w.cloud.devices.length = 0;
@@ -377,7 +387,9 @@ test('解除連結後結帳不再標成待上傳；重新連結後，這段期�
   assert.equal(a.sync.linked(), false);
   assert.equal(a.sync.status().state, 'off');
   assert.equal(a.store.getSync(), null);
-  assert.deepEqual(a.config(), { deviceId: id });
+  // 解除連結後只留這台的身分（新版小程式多留裝置密碼與是哪一支小程式，連回來才是同一台）。
+  assert.equal(a.config().deviceId, id);
+  assert.deepEqual(Object.keys(a.config()).sort(), LEGACY ? ['deviceId'] : ['deviceId', 'dep', 'secret'].sort());
   const s = await a.sale([[TOTE, 2]], T + 1000);
   assert.equal(s.no, '20261229-0002');
   assert.equal(await a.store.countDirty(), 0);
@@ -406,7 +418,8 @@ test('unlink 的 forget：連這台的識別碼也丟掉（清除全部資料時
   await c.sync.cloudInfo(CODE);
   const id = c.config().deviceId;
   await c.sync.unlink();
-  assert.deepEqual(c.config(), { deviceId: id });
+  assert.equal(c.config().deviceId, id);
+  assert.equal(c.sync.linked(), false);
   await c.sync.unlink({ forget: true });
   assert.equal(c.config(), null);
   assert.equal(b.sync.linked(), true);
@@ -556,10 +569,12 @@ test('連結到一半斷線：這台算是已連結，之後自動接著做完�
   const b = await device(w);
   const own = { id: 'z', barcode: '', name: '這台自己的', category: '', price: 50, stock: 3, createdAt: 5, updatedAt: 5 };
   await b.store.putProduct(own);
-  // 第 1 次是登記裝置，第 2 次開始下載時斷線
+  // 新版小程式：第 1 次是申請（馬上核准），第 2 次開始下載時斷線。
+  // 舊版小程式：先試新版的申請（被拒絕）、再照舊的方式登記，所以是第 3 次開始下載。
+  const cut = LEGACY ? 3 : 2;
   let count = 0;
   const realHandle = w.cloud.handle;
-  w.cloud.handle = (req) => { count += 1; if (count === 2) throw new Error('斷線'); return realHandle(req); };
+  w.cloud.handle = (req) => { count += 1; if (count === cut) throw new Error('斷線'); return realHandle(req); };
   const result = await b.sync.link(CODE, { mode: 'merge' });
   assert.equal(result.state, 'error');
   assert.equal(b.sync.linked(), true);
