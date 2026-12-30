@@ -14,6 +14,8 @@ import {
 const STORE_NAMES = ['products', 'sales', 'meta'];
 
 // 各台共用的設定；其餘設定（音效、自動對焦、定位）各台自己管。
+// shopName（店名）從 1.4.4 起畫面上不再顯示、也沒有地方可以改；留在這裡是因為還沒更新的裝置可能送來，
+// 收下放著就好，不要當成看不懂的資料。
 const SHARED_SETTINGS = ['activePromo', 'shopName', 'productOrder'];
 
 // 「選商品」的排列順序（productOrder）：商品編號的清單。別台傳來的要長這樣才收。

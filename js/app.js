@@ -18,7 +18,8 @@ import { initMore } from './view-more.js';
 import { initPromos } from './view-promos.js';
 import { initSync } from './view-sync.js';
 
-const DEFAULT_SHOP_NAME = 'POS 收銀';
+// 左上角與分頁標題：已經取了裝置名稱（申請連結時取的）就顯示它，否則顯示這個。
+const DEFAULT_TITLE = 'POS 收銀';
 
 // 多台共用的連結設定（小程式位置、這台的裝置密碼與編號；申請時的連結碼）只放在這裡，不進資料庫與備份檔。
 const SYNC_STORAGE_KEY = 'pos-sync';
@@ -134,7 +135,6 @@ async function main() {
     activePromoId: null,   // 目前開著哪一個優惠（一次只開一個）
     tab: 'checkout',
     settings: {
-      shopName: await store.getMeta('shopName', ''),
       sound: await store.getMeta('sound', true),
       autoFocus: await store.getMeta('autoFocus', false),
       // 記錄位置預設開啟（1.4.3 起）：沒動過開關的裝置是開的；自己關掉過的（存的是 false）維持關閉。
@@ -233,7 +233,6 @@ async function main() {
 
     // 整份資料可能都變了（剛連結、剛收到別台的資料）：全部重新讀取。
     reloadAll: async function () {
-      state.settings.shopName = await store.getMeta('shopName', '');
       await ctx.reloadProducts();
       await ctx.reloadPromos();
       applySettings();
@@ -253,9 +252,16 @@ async function main() {
     $('#top').classList.toggle('chips-2', both);
   }
 
+  // 左上角與分頁標題顯示這台的裝置名稱（1.4.4 起；以前顯示的店名已經拿掉）。
+  // 名稱是申請連結時取的，核准之後以擁有人在試算表那一格寫的為準；沒有名稱（沒連結）就顯示「POS 收銀」。
+  function renderTitle() {
+    const name = sync.access().name;
+    $('#appTitle').textContent = name || DEFAULT_TITLE;
+    document.title = name ? name + '｜POS 收銀' : DEFAULT_TITLE;
+  }
+
   function applySettings() {
-    $('#shopName').textContent = state.settings.shopName || DEFAULT_SHOP_NAME;
-    document.title = state.settings.shopName ? state.settings.shopName + '｜POS 收銀' : DEFAULT_SHOP_NAME;
+    renderTitle();
     setSound(state.settings.sound);
     views.checkout.applyAutoFocus(state.settings.autoFocus);
     applyGps();
@@ -362,15 +368,12 @@ async function main() {
   views.sync = initSync(ctx);
   ctx.on('backup', refreshBackupDot);
   ctx.on('linked', refreshBackupDot);
+  // 申請、核准、解除連結、擁有人改了名稱：同步的狀態一有變動，左上角的裝置名稱就跟著更新。
+  sync.onStatus(renderTitle);
 
   // 別台的資料套用進來之後，把受影響的畫面重新讀一次。
   sync.onRemote(async function (changes) {
     try {
-      if (changes.settings) {
-        state.settings.shopName = await store.getMeta('shopName', '');
-        applySettings();
-        if (state.tab === 'more' && document.activeElement !== $('#setShopName')) $('#setShopName').value = state.settings.shopName || '';
-      }
       // 別台重排了商品位置：清單要照新的順序重畫。
       const reordered = changes.settings && JSON.stringify(await readProductOrder()) !== JSON.stringify(state.productOrder);
       if (changes.products || reordered) await ctx.reloadProducts();

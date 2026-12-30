@@ -5,7 +5,7 @@ import {
   productsCsv, salesDetailCsv, salesListCsv, dailySummaryCsv,
   resolveRange, exportFileName, backupFileName, buildBackup, validateBackup
 } from './csv.js';
-import { $, $all, toast, confirmBox, downloadFile, isSubmitEnter } from './ui.js';
+import { $, $all, toast, confirmBox, downloadFile } from './ui.js';
 import { APP_VERSION } from './version.js';
 
 const CSV_MIME = 'text/csv';
@@ -201,18 +201,6 @@ export function initMore(ctx) {
 
   // ---------- 設定 ----------
 
-  async function saveShopName() {
-    const name = $('#setShopName').value.trim();
-    await store.setMeta('shopName', name);
-    settings.shopName = name;
-    $('#setShopName').value = name;
-    ctx.applySettings();
-    toast(name ? '已儲存店名' : '已清除店名');
-  }
-  $('#btnShopSave').addEventListener('click', saveShopName);
-  $('#setShopName').addEventListener('keydown', function (e) {
-    if (isSubmitEnter(e)) { e.preventDefault(); saveShopName(); }
-  });
 
   $('#setSound').addEventListener('change', async function () {
     settings.sound = $('#setSound').checked;
@@ -285,7 +273,6 @@ export function initMore(ctx) {
   });
 
   function show() {
-    $('#setShopName').value = settings.shopName || '';
     $('#setSound').checked = !!settings.sound;
     $('#setAutoFocus').checked = !!settings.autoFocus;
     $('#setGps').checked = !!settings.gps;

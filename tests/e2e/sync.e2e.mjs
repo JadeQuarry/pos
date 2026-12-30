@@ -436,7 +436,7 @@ test('一台結帳，另一台同步後紀錄頁有這筆、庫存一致；單�
   noErrors(b);
 });
 
-test('一台開啟優惠、改店名，另一台同步後收銀頁套用同一個優惠、頁首換成新店名', async () => {
+test('一台開啟優惠，另一台同步後收銀頁套用同一個優惠', async () => {
   const cloud = newCloud();
   const a = await h.open(PHONE, [marked(TOTE, 'p1'), POUCH], { cloud });
   await seedPromos(a, [B2G1], null);
@@ -448,13 +448,10 @@ test('一台開啟優惠、改店名，另一台同步後收銀頁套用同一�
 
   await openTab(a, 'more');
   await a.locator('#promoList .promo-row .promo-on').check();
-  await a.locator('#setShopName').fill('小店鋪');
-  await a.locator('#btnShopSave').click();
   await waitChip(a, '已同步');
   await syncNow(a);
 
   await syncNow(b);
-  await waitText(b, '#shopName', '小店鋪');
   await openTab(b, 'checkout');
   await waitVisible(b, '#cartPromo');
   await waitText(b, '#cartPromoName', '買二送一');
@@ -1176,6 +1173,181 @@ test('名稱 20 個字在寬 360 的手機上：「多台共用」不被撐開�
   const name = await rect('#syncDeviceName');
   assert.ok(name.left >= sheet.left && name.right <= sheet.right, '名稱超出那一塊：' + JSON.stringify({ name, sheet }));
   assert.equal(await a.evaluate(() => { const el = document.querySelector('#syncDeviceName'); return el.scrollWidth > el.clientWidth; }), false, '名稱沒有被切掉');
+  noErrors(a);
+});
+
+// ---------- 左上角顯示這台的裝置名稱（1.4.4 起；以前顯示的是店名）----------
+
+async function titleOf(page) {
+  return { head: await textOf(page, '#appTitle'), tab: await page.title() };
+}
+
+test('左上角顯示這台的裝置名稱：沒連結是「POS 收銀」；申請時取了名字就顯示；核准、重新整理後照舊；解除連結回到「POS 收銀」', async () => {
+  const cloud = manualCloud();
+  const a = await h.open(PHONE, [TOTE], { cloud });
+  assert.deepEqual(await titleOf(a), { head: 'POS 收銀', tab: 'POS 收銀' });
+
+  const check = await applyAndWait(a, '櫃台平板');
+  await waitText(a, '#appTitle', '櫃台平板');
+  tickByCheck(cloud, check);
+  await a.locator('#btnSyncLinkGo').click();
+  await waitHidden(a, '#dlgSyncLink');
+  await waitChip(a, '已同步');
+  assert.deepEqual(await titleOf(a), { head: '櫃台平板', tab: '櫃台平板｜POS 收銀' });
+
+  await a.reload();
+  await ready(a);
+  await waitText(a, '#appTitle', '櫃台平板');
+  assert.equal(await a.title(), '櫃台平板｜POS 收銀');
+
+  await openTab(a, 'more');
+  await a.locator('#btnSyncUnlink').click();
+  await waitVisible(a, '#dlgConfirm');
+  await a.locator('#btnConfirmOk').click();
+  await waitToast(a, '已解除連結');
+  await waitText(a, '#appTitle', 'POS 收銀');
+  assert.equal(await a.title(), 'POS 收銀');
+  noErrors(a);
+});
+
+test('擁有人在試算表改了裝置名稱：同步之後，左上角與分頁標題跟著換', async () => {
+  const cloud = manualCloud();
+  const a = await linkedAs(cloud, '櫃台平板');
+  await waitText(a, '#appTitle', '櫃台平板');
+  cloud.rename((await rowOfPage(cloud, a)).id, '大廳收銀');
+  await syncNow(a);
+  await waitText(a, '#appTitle', '大廳收銀');
+  assert.equal(await a.title(), '大廳收銀｜POS 收銀');
+  noErrors(a);
+});
+
+test('店名不再使用：設定裡沒有店名；這台以前存的、別台（舊版）傳來的店名都不會顯示', async () => {
+  const cloud = manualCloud();
+  const a = await linkedAs(cloud, '櫃台平板');
+  assert.equal(await a.locator('#setShopName').count(), 0);
+  assert.equal(await a.locator('#btnShopSave').count(), 0);
+
+  // 另一台還是舊版：它把店名存起來、傳上雲端。
+  const b = await h.open(PHONE, [], { cloud });
+  const check = await applyAndWait(b, '倉庫手機');
+  tickByCheck(cloud, check);
+  await b.locator('#btnSyncLinkGo').click();
+  await waitHidden(b, '#dlgSyncLink');
+  await waitChip(b, '已同步');
+  // 用第二台的身分直接對雲端送一份「店名」（1.4.3 以前的版本改店名時會送這個）。
+  const me = await b.evaluate(() => { const v = JSON.parse(localStorage.getItem('pos-sync')); return { id: v.deviceId, secret: v.secret }; });
+  const sent = cloud.handle({ v: 2, app: 'pos', op: 'sync', since: 0, limit: 1, device: me, docs: [{ k: 'setting', i: 'shopName', a: Date.now(), v: { value: '舊版設的店名' } }] });
+  assert.equal(sent.ok, true, JSON.stringify(sent));
+  assert.ok(cloud.rows.some((r) => r[3] === 'setting' && r[4] === 'shopName'), '店名應該已經在雲端（模擬舊版的裝置）');
+
+  await syncNow(a);
+  assert.deepEqual(await titleOf(a), { head: '櫃台平板', tab: '櫃台平板｜POS 收銀' });
+  await syncNow(b);
+  await b.reload();
+  await ready(b);
+  assert.deepEqual(await titleOf(b), { head: '倉庫手機', tab: '倉庫手機｜POS 收銀' });
+  // 收下來的店名只是放著，畫面上哪裡都不會出現。
+  for (const page of [a, b]) {
+    await openTab(page, 'more');
+    assert.equal(await page.evaluate(() => document.body.textContent.indexOf('舊版設的店名')), -1);
+  }
+  noErrors(a);
+  noErrors(b);
+});
+
+test('裝置名稱 20 個字、寬 360 的手機、定位與同步兩個標示都在：名稱縮成「…」，標示和今日金額都留在畫面內', async () => {
+  const cloud = manualCloud();
+  const long = '一二三四五六七八九十一二三四五六七八九十';
+  const a = await linkedAs(cloud, long, { width: 360, height: 640 });
+  await openTab(a, 'checkout');
+  await waitText(a, '#appTitle', long);
+  await waitVisible(a, '#gpsChip');
+  await waitVisible(a, '#syncChip');
+  assert.equal(await a.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false, '頁面不能橫向捲動');
+  for (const selector of ['#gpsChip', '#syncChip', '#todayChip']) {
+    const box = await a.locator(selector).boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= 360, selector + ' 超出畫面：' + JSON.stringify(box));
+  }
+  const title = await a.evaluate(() => { const el = document.querySelector('#appTitle'); const r = el.getBoundingClientRect(); return { cut: el.scrollWidth > el.clientWidth, width: r.width, height: r.height }; });
+  assert.equal(title.cut, true, '名稱太長時要縮短顯示');
+  assert.ok(title.width >= 60, '名稱至少要看得到開頭幾個字：' + JSON.stringify(title));
+  assert.ok(title.height < 40, '名稱只佔一行：' + JSON.stringify(title));
+  noErrors(a);
+});
+
+// ---------- 紀錄頁的清單直接顯示結帳裝置（1.4.4）----------
+
+// 紀錄頁清單上，單號是 no 的那一列寫的結帳裝置；沒有寫回 null。
+async function rowDeviceOf(page, no) {
+  await openTab(page, 'sales');
+  const row = page.locator('#salesList .row', { hasText: no });
+  await row.waitFor({ timeout: 8000 });
+  const el = row.locator('.row-device');
+  return (await el.count()) === 0 ? null : el.textContent();
+}
+
+test('紀錄頁的清單直接顯示結帳裝置：自己結的、別台結的各寫各的名稱；還沒連結時結的那一筆不顯示', async () => {
+  const cloud = manualCloud();
+  const a = await h.open(PHONE, [TOTE], { cloud });
+  const early = await sell(a, TOTE);
+  assert.equal(await rowDeviceOf(a, early), null);
+
+  const check = await applyAndWait(a, '櫃台平板');
+  tickByCheck(cloud, check);
+  await a.locator('#btnSyncLinkGo').click();
+  await waitHidden(a, '#dlgSyncLink');
+  await waitChip(a, '已同步');
+  const no = await sell(a, TOTE);
+  assert.equal(await rowDeviceOf(a, no), '櫃台平板');
+  assert.equal(await rowDeviceOf(a, early), null);
+  await syncNow(a);
+
+  const b = await h.open(PHONE, [], { cloud });
+  const check2 = await applyAndWait(b, '倉庫手機');
+  tickByCheck(cloud, check2);
+  await b.locator('#btnSyncLinkGo').click();
+  await waitHidden(b, '#dlgSyncLink');
+  await waitChip(b, '已同步');
+  assert.equal(await rowDeviceOf(b, no), '櫃台平板');
+  assert.equal(await rowDeviceOf(b, early), null);
+  const no2 = await sell(b, TOTE);
+  assert.equal(await rowDeviceOf(b, no2), '倉庫手機');
+  noErrors(a);
+  noErrors(b);
+});
+
+test('紀錄頁的清單在寬 360 的手機上、裝置名稱 20 個字、交易已作廢：金額完整、名稱換行不超出、不能橫向捲動', async () => {
+  const cloud = manualCloud();
+  const long = '一二三四五六七八九十一二三四五六七八九十';
+  const a = await linkedAs(cloud, long, { width: 360, height: 640 });
+  const no = await sell(a, TOTE);
+  await openTab(a, 'sales');
+  await a.locator('#salesList .row', { hasText: no }).click();
+  await waitVisible(a, '#dlgSale');
+  await a.locator('#btnSaleVoid').click();
+  await waitVisible(a, '#dlgConfirm');
+  await a.locator('#btnConfirmOk').click();
+  await a.waitForFunction(() => !!document.querySelector('#salesList .row.voided'), null, { timeout: 8000 });
+  if (await a.locator('#dlgSale').isVisible()) await a.locator('#btnSaleClose').click();
+  await waitHidden(a, '#dlgSale');
+  assert.equal(await rowDeviceOf(a, no), long);
+  const box = await a.evaluate(() => {
+    const rect = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
+    const row = document.querySelector('#salesList .row');
+    const price = row.querySelector('.row-price');
+    const device = row.querySelector('.row-device');
+    return {
+      sideways: document.documentElement.scrollWidth > window.innerWidth,
+      row: rect(row), price: rect(price), device: rect(device), text: rect(row.querySelector('.row-text')),
+      priceCut: price.scrollWidth > price.clientWidth,
+      deviceCut: device.scrollWidth > device.clientWidth
+    };
+  });
+  assert.equal(box.sideways, false, '頁面不能橫向捲動');
+  assert.ok(box.price.right <= 360 && box.price.left >= box.text.right, '金額要完整、不和左邊的字疊在一起：' + JSON.stringify(box));
+  assert.equal(box.priceCut, false);
+  assert.ok(box.device.left >= box.text.left - 1 && box.device.right <= box.text.right + 1, '裝置名稱超出文字那一塊：' + JSON.stringify(box));
+  assert.equal(box.deviceCut, false, '裝置名稱要完整看得到（換行）');
   noErrors(a);
 });
 

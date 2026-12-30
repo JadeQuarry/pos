@@ -82,7 +82,7 @@ html:not([data-ready]) #app { visibility: hidden; }
   padding: 10px 14px 8px;
 }
 
-#shopName {
+#appTitle {
   flex: 1;
   min-width: 0;
   font-size: 20px;
@@ -836,6 +836,8 @@ html:not([data-ready]) #app { visibility: hidden; }
 .row-meta { display: flex; flex-wrap: wrap; align-items: center; margin-top: 2px; color: var(--ink-soft); }
 .row-code { margin-right: 10px; font-size: 17px; }
 .row-cat { padding: 0 8px; border: 1px solid var(--rule); border-radius: 999px; font-size: 13px; }
+/* 紀錄頁：這一筆是哪一台結帳的。名稱長的時候自己換行，不把右邊的金額擠掉。 */
+.row-device { min-width: 0; margin-left: 8px; font-size: 13px; overflow-wrap: anywhere; }
 .row-figures { flex: none; margin-left: 12px; text-align: right; }
 .row-price { display: block; font-size: 25px; line-height: 1.2; }
 .row-stock { display: block; font-size: 13px; color: var(--ink-soft); }

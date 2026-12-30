@@ -370,18 +370,21 @@ test('剛開始使用、交易還不滿 7 天：不提醒備份', async () => {
 
 // ---------- 設定 ----------
 
-test('設定店名後顯示在頁首，重新整理仍在', async () => {
-  const page = await h.open(PHONE, ALL);
-  await waitText(page, '#shopName', 'POS 收銀');
-  await openMore(page);
-  await page.locator('#setShopName').fill('小店鋪');
-  await page.locator('#btnShopSave').click();
-  await waitText(page, '#shopName', '小店鋪');
+test('店名已經拿掉：設定裡沒有店名欄位；以前存過的店名不會顯示，沒連結的裝置左上角與分頁標題是「POS 收銀」', async () => {
+  const page = await h.open(PHONE, []);
+  await page.evaluate(async function () {
+    const m = await import('./js/store.js');
+    await (await m.openStore()).setMeta('shopName', '小店鋪');
+  });
   await page.reload();
   await ready(page);
-  await waitText(page, '#shopName', '小店鋪');
+  await waitText(page, '#appTitle', 'POS 收銀');
+  assert.equal(await page.title(), 'POS 收銀');
   await openMore(page);
-  assert.equal(await page.locator('#setShopName').inputValue(), '小店鋪');
+  assert.equal(await page.locator('#setShopName').count(), 0);
+  assert.equal(await page.locator('#btnShopSave').count(), 0);
+  assert.equal(await page.evaluate(() => document.querySelector('#view-more').textContent.indexOf('店名')), -1, '「更多」頁不該再出現「店名」');
+  noErrors(page);
 });
 
 test('提示音開關會記住', async () => {

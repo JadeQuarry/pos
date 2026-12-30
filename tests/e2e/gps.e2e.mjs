@@ -319,12 +319,8 @@ test('點頁首的定位標示會說明目前的狀態', async () => {
   assert.ok((await toastTexts(page)).some(t => t.indexOf('誤差約 12 公尺') >= 0));
 });
 
-test('小螢幕手機（360 寬）：頁首的店名、定位標示、今日金額排得下', async () => {
+test('小螢幕手機（360 寬）：頁首的標題、定位標示、今日金額排得下', async () => {
   const page = await h.open({ width: 360, height: 640 }, ALL, ALLOWED);
-  await page.evaluate(async function () {
-    const m = await import('./js/store.js');
-    await (await m.openStore()).setMeta('shopName', '很長很長很長的店名測試');
-  });
   await enableGps(page);
   await waitText(page, '#gpsChipText', '已定位');
   for (const selector of ['#gpsChip', '#todayChip']) {

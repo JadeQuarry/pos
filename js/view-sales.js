@@ -81,6 +81,9 @@ export function initSales(ctx) {
       ];
       if (discountOf(sale) > 0) meta.push(h('span', { class: 'row-promo', text: promoNameOf(sale) }));
       if (sale.voided) meta.push(h('span', { class: 'row-void', text: '作廢' }));
+      // 哪一台結帳的（1.4.4 起直接寫在清單上）；沒有記名稱的舊交易不寫。
+      const device = cleanDeviceName(sale.deviceName);
+      if (device !== '') meta.push(h('span', { class: 'row-device', text: device }));
       box.appendChild(h('li', { class: 'row' + (sale.voided ? ' voided' : ''), dataset: { id: sale.id } }, [
         h('button', { type: 'button', class: 'row-main' }, [
           h('span', { class: 'row-text' }, [
