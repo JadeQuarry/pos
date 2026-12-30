@@ -495,8 +495,24 @@ html:not([data-ready]) #app { visibility: hidden; }
   clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
 }
 .tile:active { background: var(--paper-shade); }
-/* 已選的商品牌：變成價格貼紙的黃色，右上角標出清單裡的數量；再點一次就取消。 */
-.tile { position: relative; }
+/* 已選的商品牌：變成價格貼紙的黃色，右上角標出清單裡的數量。點一下加 1 件，按住 1 秒取消。 */
+/* 長按時不要選到字，也不要跳出系統的選單。 */
+.tile { position: relative; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+/* 按住已選的商品：一層深色從左邊長到右邊，長滿就取消（長度 = 取消要按的時間 − 開始算「按住」的時間）。 */
+.tile.holding::before {
+  content: '';
+  position: absolute;
+  top: 0; right: 0; bottom: 0; left: 0;
+  background: var(--ink);
+  opacity: .3;
+  transform-origin: 0 50%;
+  animation: tile-hold .6s linear both;
+  pointer-events: none;
+}
+@keyframes tile-hold {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
 .tile.picked { background: var(--sticker); }
 .tile.picked:active { background: var(--sticker-press); }
 .tile.picked .tile-name { padding-right: 32px; }
@@ -972,6 +988,7 @@ html:not([data-ready]) #app { visibility: hidden; }
 
 @media (prefers-reduced-motion: reduce) {
   .line.flash { animation: none; }
+  .tile.holding::before { animation: none; }
 }
 
 /* 商品表單：還沒有優惠時的說明與「新增優惠」鍵 */

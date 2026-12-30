@@ -56,6 +56,8 @@ export async function startHarness() {
       };
       // 定位：geolocation 是假裝的所在位置；permissions 給 ['geolocation'] 才算使用者允許。
       if (opts.geolocation) settings.geolocation = opts.geolocation;
+      // 觸控螢幕（手機、POS 機）：給 hasTouch 才能送出手指的點按。
+      if (opts.hasTouch) settings.hasTouch = true;
       if (opts.permissions) settings.permissions = opts.permissions;
       const context = await browser.newContext(settings);
       contexts.push(context);

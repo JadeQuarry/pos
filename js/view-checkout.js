@@ -121,14 +121,15 @@ export function initCheckout(ctx) {
   }
 
   function add(product) {
-    cart = addProduct(cart, product);
     const key = 'p:' + product.id;
+    const isNew = !lineOf(key);
+    cart = addProduct(cart, product);
     // 記下加入當下的位置（沒開記錄位置或還沒定到位時不會記，也不會等）。
     cart = setLineLoc(cart, key, ctx.currentLoc());
     render(key);
     beep('ok');
-    // 手機的選商品視窗會蓋住清單，另外提示一下有加進去。
-    if (dlgPicker.open) toast('已加入「' + product.name + '」');
+    // 手機的選商品視窗會蓋住清單，另外提示一下有加進去。連點加數量時只提示第一下，其餘看右上角的數字。
+    if (dlgPicker.open && isNew) toast('已加入「' + product.name + '」');
     if (tracksStock(product)) {
       const line = lineOf(key);
       if (line && line.qty > product.stock) {
@@ -246,7 +247,7 @@ export function initCheckout(ctx) {
 
   // ---------- 選商品 ----------
 
-  // 已選的標示：清單裡有的商品，商品牌變成黃色、右上角標出數量；再點一次就取消。
+  // 已選的標示：清單裡有的商品，商品牌變成黃色、右上角標出數量。點一下加 1 件，按住 1 秒取消。
   // 清單每次有變（刷條碼、加減數量、移除、清空、結完帳）都會重新標一次。
   function markPicked() {
     const qtyById = {};
@@ -263,13 +264,11 @@ export function initCheckout(ctx) {
       const count = $('.tile-count', tile);
       if (qty > 0) {
         tile.classList.add('picked');
-        tile.setAttribute('aria-pressed', 'true');
-        tile.setAttribute('aria-label', $('.tile-name', tile).textContent + '，' + $('.tile-price', tile).textContent + '，已選 ' + qty + ' 件，再點一次取消');
+        tile.setAttribute('aria-label', $('.tile-name', tile).textContent + '，' + $('.tile-price', tile).textContent + '，已選 ' + qty + ' 件，點一下加 1 件，按住 1 秒取消');
         count.textContent = String(qty);
         count.hidden = false;
       } else {
         tile.classList.remove('picked');
-        tile.setAttribute('aria-pressed', 'false');
         tile.removeAttribute('aria-label');
         count.textContent = '';
         count.hidden = true;
@@ -295,13 +294,14 @@ export function initCheckout(ctx) {
 
     const list = $('#pickerList');
     const empty = $('#pickerEmpty');
+    clearPress();   // 商品牌要重畫了，還按著的那一下不算
     clear(list);
     const found = searchProducts(products, pickerSearch.value, pickerCat);
     found.slice(0, MAX_TILES).forEach(function (p) {
       const stock = tracksStock(p)
         ? h('span', { class: 'tile-stock' + (p.stock <= 0 ? ' out' : ''), text: p.stock > 0 ? '剩 ' + p.stock : '缺貨' })
         : null;
-      list.appendChild(h('button', { type: 'button', class: 'tile', 'aria-pressed': 'false', dataset: { id: p.id } }, [
+      list.appendChild(h('button', { type: 'button', class: 'tile', dataset: { id: p.id } }, [
         h('span', { class: 'tile-name', text: p.name }),
         h('span', { class: 'tile-foot' }, [h('span', { class: 'tile-price num', text: money(p.price) }), stock]),
         h('span', { class: 'tile-count num', hidden: true })
@@ -329,19 +329,93 @@ export function initCheckout(ctx) {
     renderPicker();
   });
 
-  $('#pickerList').addEventListener('click', function (e) {
-    const tile = e.target.closest('.tile');
-    if (!tile) return;
+  // 商品牌的點按：點一下（短按）加 1 件，連點就一直加；已選的商品按住滿 HOLD_MS 就取消，整項拿掉、數量歸 0。
+  // 按超過 TAP_MS 就不算「點一下」，放開不會加 1；已選的商品從這時候開始顯示倒數（CSS 的動畫長度是 HOLD_MS − TAP_MS）。
+  // TAP_MS 用 Android 預設的「長按」時間：超過這個時間，手機本來就不會再把它當成點一下。
+  const TAP_MS = 400;
+  const HOLD_MS = 1000;
+  const MOVE_PX = 10;
+  const pickerList = $('#pickerList');
+  let press = null;         // 按著、還有可能變成「取消」的那一下：{ tile, x, y, timer }
+  let downId = -1;          // 這一下是哪一根手指（或滑鼠）按的；別的手指的移動、放開都不管
+  let tapTimer = 0;
+  let tooLong = false;      // 這一下按得太久，放開不算「點一下」
+  let skipClickUntil = 0;   // 在這個時間之前到的 click 不算（按太久之後放開的那一下）
+
+  function productOfTile(tile) {
     const id = tile.getAttribute('data-id');
-    const product = ctx.state.products.filter(function (p) { return p.id === id; })[0];
-    if (!product) return;
-    const key = 'p:' + product.id;
-    if (!lineOf(key)) { add(product); return; }
-    // 已經選過：再點一次是取消，整項從清單移除（不管數量是多少）。
+    return ctx.state.products.filter(function (p) { return p.id === id; })[0] || null;
+  }
+
+  // 這一下不會變成「取消」了（放開、滑開、或商品牌重畫了）。
+  function clearPress() {
+    if (!press) return;
+    clearTimeout(press.timer);
+    press.tile.classList.remove('holding');
+    press = null;
+  }
+
+  // 上一下整個結束。回傳它是不是按得太久（不算「點一下」）。
+  function endPress() {
+    const wasLong = tooLong;
+    clearPress();
+    clearTimeout(tapTimer);
+    tooLong = false;
+    return wasLong;
+  }
+
+  function cancelPicked(tile) {
+    const key = 'p:' + tile.getAttribute('data-id');
+    const line = lineOf(key);
+    if (!line) return;
     cart = removeLine(cart, key);
     render();
+    if (navigator.vibrate) navigator.vibrate(30);
     // 手機的選商品視窗會蓋住清單，另外提示一下已經拿掉。
-    if (dlgPicker.open) toast('已取消「' + product.name + '」');
+    if (dlgPicker.open) toast('已取消「' + line.name + '」');
+  }
+
+  pickerList.addEventListener('pointerdown', function (e) {
+    if (e.isPrimary === false) return;   // 第二根手指不算，照第一根的
+    endPress();
+    skipClickUntil = 0;
+    downId = e.pointerId;
+    const tile = e.target.closest('.tile');
+    if (!tile || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const mine = press = { tile: tile, x: e.clientX, y: e.clientY, timer: 0 };
+    tapTimer = setTimeout(function () {
+      tooLong = true;
+      if (press === mine && tile.classList.contains('picked')) tile.classList.add('holding');
+    }, TAP_MS);
+    mine.timer = setTimeout(function () {
+      // 有出現倒數的才取消：按下去的時候還沒選、按到一半才被刷進來的不算。
+      const holding = tile.classList.contains('holding');
+      clearPress();
+      if (holding) cancelPicked(tile);
+    }, HOLD_MS);
+  });
+  // 手指滑開了（多半是在捲動清單）：不會取消。放開的位置可能在清單外面，所以聽整個視窗。
+  // 瀏覽器自己判定是在捲動時會送 pointercancel，一樣當成放開。
+  window.addEventListener('pointermove', function (e) {
+    if (!press || e.pointerId !== downId) return;
+    if (Math.abs(e.clientX - press.x) > MOVE_PX || Math.abs(e.clientY - press.y) > MOVE_PX) clearPress();
+  }, true);
+  function release(e) {
+    if (e.pointerId !== downId) return;
+    // 按太久之後放開，緊接著的那一下 click 不算；之後就恢復正常。
+    if (endPress()) skipClickUntil = Date.now() + 400;
+  }
+  window.addEventListener('pointerup', release, true);
+  window.addEventListener('pointercancel', release, true);
+  // 長按不要跳出系統選單。
+  pickerList.addEventListener('contextmenu', function (e) {
+    if (e.target.closest('.tile')) e.preventDefault();
+  });
+  pickerList.addEventListener('click', function (e) {
+    const tile = e.target.closest('.tile');
+    if (!tile || Date.now() < skipClickUntil) return;
+    const product = productOfTile(tile);
+    if (product) add(product);
   });
 
   $('#btnPick').addEventListener('click', function () { openDialog(dlgPicker); });
