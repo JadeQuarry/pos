@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCloud, gs } from './mock-cloud.mjs';
 import { deviceCode, isDoc, productDoc, saleDoc, tombDoc, settingDoc, stockDoc } from '../js/sync-core.js';
+import { uid } from '../js/core.js';
 
 const KEY = 'testkeyTESTKEY0123456789';
 const A = { id: 'deviceaaaa0001', secret: 'a'.repeat(43) };
@@ -48,6 +49,23 @@ test('格式不對的請求：版本、動作、裝置識別碼', () => {
   assert.deepEqual(c.handle({ v: 2, invite: KEY, op: 'join', device: { id: 'has space 0001', secret: A.secret } }), { ok: false, error: 'request' });
   assert.deepEqual(gs.handleRequest(null, { invite: KEY }), { ok: false, error: 'request' });
   assert.equal(c.devices.length, 0);
+});
+
+test('裝置識別碼的第一個字只收英文或數字（開頭是 - 或 _ 的不收：寫進試算表時 - 開頭可能被當成算式）', () => {
+  const c = cloud();
+  ['-deviceaaaa0001', '_deviceaaaa0001', '--------', '-12345678'].forEach((id) => {
+    ['join', 'hello', 'sync', 'invite'].forEach((op) => {
+      assert.deepEqual(c.handle({ v: 2, invite: KEY, op: op, device: { id: id, secret: A.secret } }), { ok: false, error: 'request' }, op + ' ' + id);
+    });
+  });
+  assert.equal(c.devices.length, 0, '一列都沒有寫');
+  // 中間有 - 或 _ 的照常（例如 device-aaaa0001）；長度的上下限和以前一樣（8 到 64 個字）。
+  assert.equal(c.handle({ v: 2, invite: KEY, op: 'join', device: { id: 'device-aaaa_0001', secret: A.secret }, name: '櫃台' }).ok, true);
+  assert.equal(c.handle({ v: 2, invite: KEY, op: 'join', device: { id: 'a2345678', secret: B.secret }, name: '八個字' }).ok, true);
+  assert.equal(c.handle({ v: 2, invite: KEY, op: 'join', device: { id: 'a' + '1'.repeat(63), secret: 'c'.repeat(43) }, name: '六十四個字' }).ok, true);
+  assert.equal(c.handle({ v: 2, invite: KEY, op: 'join', device: { id: 'a234567', secret: 'd'.repeat(43) }, name: '七個字' }).error, 'request');
+  assert.equal(c.handle({ v: 2, invite: KEY, op: 'join', device: { id: 'a' + '1'.repeat(64), secret: 'e'.repeat(43) }, name: '六十五個字' }).error, 'request');
+  assert.equal(c.devices.length, 3);
 });
 
 // ---------- 登記裝置 ----------
@@ -289,6 +307,54 @@ test('資料種類照 App 檢查：寄賣進銷存收 item／vendor／record，�
   assert.deepEqual(sync(pos, A, [item]), { ok: false, error: 'request' });
   assert.equal(gs.isDocShape(item), false, '沒指定種類清單時用 POS 的');
   assert.equal(gs.isDocShape(item, gs.APPS.stock.kinds), true);
+});
+
+// ---------- 資料的編號：開頭不能是會被試算表當成公式的字 ----------
+
+const RISKY = ['=', '+', '-', '@', "'"];
+
+test('資料編號開頭是 = + - @ \' 的不收（每一種資料、連「已刪除」的都一樣）；這些字在中間或結尾沒關係', () => {
+  RISKY.forEach((first) => {
+    const id = first + 'abc';
+    assert.equal(gs.isDocShape({ k: 'product', i: id, a: 1, v: {} }), false, 'product ' + id);
+    assert.equal(gs.isDocShape({ k: 'sale', i: id, a: 1, v: {}, s: '摘要' }), false, 'sale ' + id);
+    assert.equal(gs.isDocShape({ k: 'stock', i: id, a: 1, v: {} }), false, 'stock ' + id);
+    assert.equal(gs.isDocShape({ k: 'promo', i: id, a: 1, v: {} }), false, 'promo ' + id);
+    assert.equal(gs.isDocShape({ k: 'setting', i: id, a: 1, v: {} }), false, 'setting ' + id);
+    assert.equal(gs.isDocShape({ k: 'product', i: id, a: 1, d: 1 }), false, '已刪除 ' + id);
+    assert.equal(gs.isDocShape({ k: 'item', i: id, a: 1, v: {} }, gs.APPS.stock.kinds), false, '寄賣 ' + id);
+    assert.equal(gs.isDocShape({ k: 'product', i: first, a: 1, v: {} }), false, '只有那一個字');
+    // 不在開頭就沒關係。
+    assert.equal(gs.isDocShape({ k: 'product', i: 'a' + first + 'b', a: 1, v: {} }), true, '中間 ' + first);
+    assert.equal(gs.isDocShape({ k: 'product', i: 'ab' + first, a: 1, v: {} }), true, '結尾 ' + first);
+  });
+  // App 與商品表實際產生的編號（英數字）照常；開頭是空白、中文、底線的也照常（不會被當成公式）。
+  ['my9abc0001x1y2z3', 'g0123456789abcdef012', 'activePromo', ' 開頭是空白', '中文編號', '_x', '0'].forEach((id) => {
+    assert.equal(gs.isDocShape({ k: 'product', i: id, a: 1, v: {} }), true, id);
+  });
+});
+
+test('同步送來的資料裡有一份編號開頭是 =：整批都不收，一列都不寫', () => {
+  RISKY.forEach((first) => {
+    const c = cloud();
+    hello(c, A);
+    const bad = { k: 'product', i: first + 'SUM(1,2)', a: 5, v: { id: first + 'SUM(1,2)', name: '壞的' }, s: '壞的 $1' };
+    assert.deepEqual(sync(c, A, [productDoc(TOTE), bad]), { ok: false, error: 'request' }, first);
+    assert.deepEqual(sync(c, A, [bad]), { ok: false, error: 'request' }, first);
+    assert.deepEqual(sync(c, A, [{ k: 'product', i: first + 'x', a: 5, d: 1, s: '已刪除' }]), { ok: false, error: 'request' }, first + '（已刪除）');
+    assert.equal(c.rows.length, 0);
+    // 好的那一份單獨送就收。
+    assert.equal(sync(c, A, [productDoc(TOTE)]).ok, true);
+    assert.equal(c.rows.length, 1);
+  });
+});
+
+test('這一條規則只在小程式這一邊（它才會把編號寫進試算表）；App 自己的檢查沒有這一條，App 也不會產生這種編號', () => {
+  const odd = { k: 'product', i: '=x', a: 1, v: {} };
+  assert.equal(isDoc(odd), true, 'App 這一邊照舊');
+  assert.equal(gs.isDocShape(odd), false, '小程式不收');
+  // App 產生編號的方式：全部是小寫英文與數字。
+  for (let n = 0; n < 200; n++) assert.match(uid(), /^[0-9a-z]+$/);
 });
 
 // ---------- 和裝置端的規則一致 ----------

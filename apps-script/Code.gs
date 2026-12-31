@@ -73,6 +73,10 @@ function isDocShape(doc, kinds) {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return false;
   if ((kinds || APPS.pos.kinds).indexOf(doc.k) < 0) return false;
   if (typeof doc.i !== 'string' || doc.i === '') return false;
+  // 編號會原樣寫進試算表的「編號」欄。開頭是 = 的字會被試算表當成公式（設成純文字格式也擋不住），
+  // 而編號不能像摘要那樣補一個空白（要原樣對得上），所以開頭是這些字的直接不收。
+  // App 與商品表產生的編號都是英文與數字，不會遇到；會送這種編號來的只有被改過的程式。
+  if (RISKY_FIRST.indexOf(doc.i.charAt(0)) >= 0) return false;
   if (!isWhole(doc.a) || doc.a < 1) return false;
   if (doc.d !== undefined && doc.d !== 1) return false;
   if (doc.s !== undefined && typeof doc.s !== 'string') return false;
@@ -289,7 +293,8 @@ function handleRequest(req, env) {
   if (op !== 'join' && op !== 'hello' && op !== 'sync' && op !== 'invite') return refuse('request');
   var id = req.device && typeof req.device.id === 'string' ? req.device.id : '';
   var secret = req.device && typeof req.device.secret === 'string' ? req.device.secret : '';
-  if (!/^[A-Za-z0-9_-]{8,64}$/.test(id) || !/^[A-Za-z0-9_-]{40,64}$/.test(secret)) return refuse('request');
+  // 裝置識別碼會寫進裝置分頁：第一個字只收英文或數字（- 開頭的字，試算表可能當成算式）。App 產生的都是英數字開頭。
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/.test(id) || !/^[A-Za-z0-9_-]{40,64}$/.test(secret)) return refuse('request');
 
   var hash = env.hash(secret);
   var devices = env.devices();
