@@ -424,6 +424,16 @@ export function createSync(deps) {
     else if (st === 'revoked' || st === 'dup') schedule(IDLE_MS);
   }
 
+  // 計時器被取消之後，照現在的狀態把下一次排回去：沒卡住就馬上同步一次，卡住的照各自的間隔問。
+  function resume() {
+    if (!cfg) return;
+    if (accessState() === 'none') {
+      if (linked() && !running) schedule(0);
+    } else {
+      scheduleGate();
+    }
+  }
+
   // 每一次同步的回應都看一下：和雲端的時間差，以及這台現在的名稱。
   function noteTime(res) {
     if (typeof res.time === 'number') clockOff = Math.abs(res.time - now()) > CLOCK_LIMIT_MS;
@@ -736,7 +746,7 @@ export function createSync(deps) {
       if (!linked()) {
         // 申請過、還沒連結（等待核准、被取消…）：接著問。
         emit();
-        if (accessState() === 'waiting' || accessState() === 'revoked' || accessState() === 'dup') schedule(0);
+        if (accessState() === 'waiting' || accessState() === 'revoked') schedule(0);
         return;
       }
       // 上次收資料的時候還是舊版：從頭再收一次。資料是「比較新的才採用」，重收不會弄亂。
@@ -877,23 +887,26 @@ export function createSync(deps) {
       }
       cancel();
       let res;
+      let next;
       try {
+        // 等的那一下狀態可能變了（例如擁有人剛好把勾打回去，這台已經恢復）。
         if (!cfg || accessState() !== 'dup') throw new Error('這台現在不需要換新的身分');
         if (!renewing) renewing = { id: uid(), secret: makeSecret() };
-        const next = renewing;
+        next = renewing;
         const name = cfg.name || '';
         res = await guarded(function () {
           return send(link.dep, { v: 2, op: 'join', invite: link.key, device: Object.assign(identity(next.id, next.secret), { name: name }) });
         });
+        if (!cfg) throw new Error('這台已經解除連結');
       } catch (e) {
-        // 沒有換成：照原本的狀態繼續每分鐘問一次。
-        if (cfg) scheduleGate();
+        // 沒有換成：上面把計時器取消了，照現在的狀態把下一次排回去。
+        resume();
         throw e;
       }
       // 申請送到了：從這裡起這台就是新的身分。
       dropTicket(cfg.deviceId);
-      cfg.deviceId = renewing.id;
-      cfg.secret = renewing.secret;
+      cfg.deviceId = next.id;
+      cfg.secret = next.secret;
       cfg.invite = link.key;
       delete cfg.check;
       delete cfg.wait;

@@ -232,3 +232,45 @@ export function waitDelay(elapsedMs) {
 export function isTicket(text) {
   return typeof text === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(text);
 }
+
+// 同一支手機開好幾個畫面時，讓它們一次只有一個在連雲端：用瀏覽器的 Web Locks 排隊。
+// locks：navigator.locks（沒有就傳 undefined）；name：鎖的名稱；waitMs：最多排隊等多久。
+// 回傳 lock(fn)：輪到的時候執行 fn，回傳 fn 的結果。
+// 這個鎖只是為了排隊，它自己出狀況不能讓同步停擺：瀏覽器沒有這個功能、不讓用、等太久都輪不到
+// （佔著鎖的那個畫面可能被系統凍住了），就不排了，直接執行 fn。不管哪一種情況，fn 都只執行一次。
+export function lockWith(locks, name, waitMs) {
+  return function (fn) {
+    if (!locks || typeof locks.request !== 'function') return fn();
+    let entered = false;
+    let timer = null;
+    const options = {};
+    if (typeof AbortController === 'function') {
+      const stop = new AbortController();
+      options.signal = stop.signal;
+      timer = setTimeout(function () { if (!entered) stop.abort(); }, waitMs);
+    }
+    const done = function () {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+    };
+    let waiting;
+    try {
+      waiting = locks.request(name, options, function () {
+        entered = true;
+        done();
+        return fn();
+      });
+    } catch (e) {
+      done();
+      return fn();
+    }
+    return Promise.resolve(waiting).then(function (value) {
+      done();
+      return value;
+    }, function (e) {
+      done();
+      if (entered) throw e;   // 已經輪到了：這是 fn 自己的錯，原樣丟出去
+      return fn();            // 沒輪到（不讓用，或等太久被取消）：不排了
+    });
+  };
+}

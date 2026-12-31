@@ -420,6 +420,7 @@ test('換新的身分：連不上雲端就不動；之後再按一次，用的�
   await assert.rejects(() => a.sync.renew(CODE), (e) => e.code === 'network');
   assert.equal(a.sync.access().state, 'dup');
   assert.deepEqual(a.config(), old);
+  assert.deepEqual(a.timers.map((t) => t.ms), [60000], '照舊每分鐘問一次');
   // 雲端收到了、回應在路上不見：這台以為沒成功。
   a.online = true;
   w.cloud.loseNext(1);
@@ -497,11 +498,13 @@ test('已停用時解除連結、再用連結碼申請：這個身分不能用�
   const w = world({ picks: [1111, 2222] });
   const { a } = await clashed(w);
   const old = a.config().deviceId;
+  const oldSecret = a.config().secret;
   await a.sync.unlink();
   assert.equal(a.sync.linked(), false);
   const got = await a.sync.request(CODE, { name: '櫃台' });
   assert.deepEqual(got, { state: 'pending', check: '2222', rows: 0 });
   assert.notEqual(a.config().deviceId, old);
+  assert.notEqual(a.config().secret, oldSecret, '密碼也是新的');
   assert.equal(a.box.tickets, null, '舊身分的號碼牌丟掉了');
   assert.equal(w.cloud.devices.length, 2);
   assert.equal(w.cloud.devices[0].ok, false);
@@ -643,4 +646,162 @@ test('對照：同一個畫面裡不排隊的話（拿掉號碼牌的儲存格�
   a.release();
   await syncing;
   assert.equal(await sharing, CODE);
+});
+
+test('按下換新的身分時，擁有人剛好把勾打回去：這台已經恢復了，不用換；之後照常定時同步（計時器沒有不見）', async () => {
+  const w = world();
+  const { a } = await clashed(w);
+  w.cloud.approve(a.config().deviceId);
+  // 每分鐘問一次的那一次正在路上（回應被拖住），使用者這時按了「換新的身分重新申請」。
+  a.hold = true;
+  const polling = a.fire();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const renewing = a.sync.renew(CODE);
+  const failed = assert.rejects(renewing, /不需要/);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  a.hold = false;
+  a.release();
+  await polling;
+  await failed;
+  assert.equal(a.sync.access().state, 'none');
+  assert.equal(w.cloud.devices.length, 1, '沒有多申請一列');
+  assert.equal(a.timers.length, 1, '下一次同步有排上');
+  w.wait(MIN);
+  await a.fire();
+  assert.equal(a.sync.status().state, 'idle');
+  assert.equal(a.timers.length, 1);
+});
+
+// ---------- 補：邊角 ----------
+
+test('換號的那一次被雲端擋下來（剛封存過，世代不合）：新的號碼牌照樣存起來，馬上重試時帶的就是新的那一張', async () => {
+  const w = world();
+  const a = await device(w);
+  await linkUp(w, a);
+  w.cloud.archive(T0 - 1000);
+  w.wait(5 * MIN);
+  const writes = w.cloud.ticketWrites;
+  const before = a.sent.length;
+  await a.sync.syncNow();
+  assert.equal(a.sync.status().state, 'idle');
+  assert.deepEqual(a.sent.slice(before).map((body) => [body.op, body.device.t]), [['sync', TK(1)], ['sync', TK(2)]]);
+  assert.equal(w.cloud.ticketWrites, writes + 1, '雲端只換了一次（沒有因為手機沒存到而再補發）');
+  assert.equal(a.ticket(), TK(2));
+});
+
+test('換新的身分只丟掉舊身分的號碼牌，別的身分的不動', async () => {
+  const w = world();
+  const { a } = await clashed(w);
+  const old = a.config().deviceId;
+  a.box.tickets = Object.assign({ otherdevice0001: TK(50) }, a.box.tickets);
+  await a.sync.renew(CODE);
+  assert.deepEqual(a.box.tickets, { otherdevice0001: TK(50) });
+  assert.equal(a.box.tickets[old], undefined);
+});
+
+test('申請被移除之後再申請一次：請求裡一樣帶著號碼牌那一項（還沒有就是空的）', async () => {
+  const w = world();
+  const a = await device(w);
+  await a.sync.request(CODE, { name: '櫃台' });
+  w.cloud.remove(a.config().deviceId);
+  await a.sync.checkNow();
+  assert.equal(a.sync.access().state, 'lapsed');
+  await a.sync.reapply();
+  const last = a.sent[a.sent.length - 1];
+  assert.equal(last.op, 'join');
+  assert.equal(last.device.t, '');
+  assert.equal(a.sync.access().state, 'waiting');
+});
+
+test('用全新的身分再申請（reapply asNew）：舊身分的號碼牌丟掉', async () => {
+  const w = world();
+  const a = await device(w);
+  await a.sync.request(CODE, { name: '櫃台' });
+  const old = a.config().deviceId;
+  w.cloud.remove(old);
+  await a.sync.checkNow();
+  a.box.tickets = { [old]: TK(9) };
+  await a.sync.reapply({ asNew: true });
+  assert.notEqual(a.config().deviceId, old);
+  assert.equal(a.box.tickets, null);
+});
+
+test('已停用時解除連結再申請：換身分的那一次回應在路上不見，下次申請用的是同一組新身分（雲端不會多出好幾列）', async () => {
+  const w = world();
+  const { a } = await clashed(w);
+  const old = a.config().deviceId;
+  await a.sync.unlink();
+  let joins = 0;
+  a.after = (body, answer) => {
+    if (body.op === 'join' && ++joins === 2) throw new Error('回應遺失');
+    return answer;
+  };
+  await assert.rejects(() => a.sync.request(CODE, { name: '櫃台' }), (e) => e.code === 'network');
+  a.after = null;
+  assert.equal(w.cloud.devices.length, 2, '雲端已經收到新身分的申請');
+  const saved = a.config().deviceId;
+  assert.notEqual(saved, old, '新的身分已經存下來了');
+  const got = await a.sync.request(CODE, { name: '櫃台' });
+  assert.equal(got.state, 'pending');
+  assert.equal(a.config().deviceId, saved);
+  assert.equal(w.cloud.devices.length, 2);
+});
+
+test('已停用時按「重新檢查」：真的去問雲端；擁有人已經把勾打回去就恢復', async () => {
+  const w = world();
+  const { a } = await clashed(w);
+  const before = a.sent.length;
+  let acc = await a.sync.checkNow();
+  assert.equal(acc.state, 'dup');
+  assert.equal(a.sent.length, before + 1);
+  assert.equal(a.sent[before].op, 'hello');
+  w.cloud.approve(a.config().deviceId);
+  acc = await a.sync.checkNow();
+  assert.equal(acc.state, 'none');
+  assert.equal(a.sync.status().state, 'idle');
+});
+
+test('換新的身分那一次申請也和其他畫面排隊（走同一把鎖）', async () => {
+  const w = world();
+  let locked = 0;
+  const lock = (fn) => { locked += 1; return fn(); };
+  const a = await device(w, { lock: lock });
+  await a.store.putProducts([TOTE]);
+  await linkUp(w, a);
+  const b = await cloneOf(w, a);
+  await b.fire();
+  w.wait(5 * MIN);
+  await a.sync.syncNow();
+  await b.sync.syncNow();
+  await a.sync.syncNow();
+  assert.equal(a.sync.access().state, 'dup');
+  const before = locked;
+  const sent = a.sent.length;
+  await a.sync.renew(CODE);
+  assert.equal(a.sent.length, sent + 1);
+  assert.equal(locked, before + 1);
+});
+
+test('換過一次新身分之後又被停用（新的身分又被複製）：再換一次，用的是另一組新的', async () => {
+  const w = world();
+  const { a } = await clashed(w);
+  const first = a.config().deviceId;
+  await a.sync.renew(CODE);
+  const second = a.config().deviceId;
+  w.cloud.approve(second);
+  await a.fire();
+  assert.equal(a.sync.access().state, 'none');
+  // 新的身分又被複製到另一支手機。
+  const c = await cloneOf(w, a);
+  await c.fire();
+  w.wait(5 * MIN);
+  await a.sync.syncNow();
+  await c.sync.syncNow();
+  await a.sync.syncNow();
+  assert.equal(a.sync.access().state, 'dup');
+  await a.sync.renew(CODE);
+  const third = a.config().deviceId;
+  assert.equal(new Set([first, second, third]).size, 3);
+  assert.equal(w.cloud.devices.length, 3);
+  assert.deepEqual(w.cloud.devices.map((r) => r.id), [first, second, third]);
 });

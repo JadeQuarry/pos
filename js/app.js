@@ -3,7 +3,7 @@
 import { openStore } from './store.js';
 import { dayKey, indexByBarcode } from './core.js';
 import { createSync } from './sync.js';
-import { guessDeviceName, cloudNearlyFull } from './sync-core.js';
+import { guessDeviceName, cloudNearlyFull, lockWith } from './sync-core.js';
 import { dailySummary, backupDue } from './csv.js';
 import { priceCart, markedIdsFor } from './promo.js';
 import { createScanDetector, classifyKey, keyCharFromEvent } from './scanner.js';
@@ -66,13 +66,9 @@ const syncTickets = {
 };
 
 // 同一支手機開好幾個畫面時，讓它們一次只有一個在連雲端（瀏覽器的 Web Locks）。
-// 很舊的瀏覽器沒有這個功能：那就只在各自的畫面裡排隊。
-function syncLock(fn) {
-  if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
-    return navigator.locks.request('pos-sync', function () { return fn(); });
-  }
-  return fn();
-}
+// 很舊的瀏覽器沒有這個功能：那就只在各自的畫面裡排隊。最多排 40 秒（一次連線最久 25 秒），
+// 還輪不到就不等了：佔著鎖的那個畫面可能被系統凍住了，同步不能因此停擺。
+const syncLock = lockWith(typeof navigator !== 'undefined' ? navigator.locks : undefined, 'pos-sync', 40000);
 
 // 用「…/pos/#link=連結碼」開啟時，把網址裡的連結碼拿出來，並立刻從網址列拿掉（連結碼不留在網址與瀏覽紀錄的這一頁）。
 // 回傳原本的網址；不是這種網址就回傳空字串。

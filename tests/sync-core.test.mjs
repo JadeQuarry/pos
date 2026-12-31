@@ -291,3 +291,12 @@ test('cloudNearlyFull：雲端紀錄超過 3 萬列才算該提醒；剛好 3 �
   assert.equal(cloudNearlyFull(900000), true);
   [undefined, null, NaN, '30001', 30001.5, -1, Infinity].forEach((v) => assert.equal(cloudNearlyFull(v), false, String(v)));
 });
+
+// ---------- 號碼牌的樣子 ----------
+
+test('號碼牌的樣子：16 到 64 個英文、數字、底線、減號的文字才算', async () => {
+  const { isTicket } = await import('../js/sync-core.js');
+  ['a'.repeat(16), 'a'.repeat(64), 'ticket000000000001', 'A-b_C-d_E-f_0123', '0123456789abcdef0123456789abcdef'].forEach((t) => assert.equal(isTicket(t), true, t));
+  ['', 'a'.repeat(15), 'a'.repeat(65), 'has space in ticket', 'ticket/000000000001', '=ticket0000000001', '號碼牌號碼牌號碼牌號碼牌號碼牌號碼牌'].forEach((t) => assert.equal(isTicket(t), false, t));
+  [undefined, null, 5, true, {}, ['a'.repeat(16)], 1234567890123456].forEach((t) => assert.equal(isTicket(t), false, JSON.stringify(t)));
+});
