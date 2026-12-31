@@ -353,6 +353,7 @@ export function loadScript(options) {
     SpreadsheetApp: {
       getActiveSpreadsheet: () => book,
       getUi: () => uiApi,
+      flush: () => {},
       ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' },
       // 下拉選單的規則：只做「從某個範圍選」這一種。
       newDataValidation: () => {
