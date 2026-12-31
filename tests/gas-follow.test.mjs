@@ -285,7 +285,7 @@ test('被拒絕的請求（不認得的裝置、世代不合）不會留下記�
   assert.equal(rowOf(g, 'a')[COL.price], 350);
 });
 
-test('跟上的時候出錯：同步照常回應、資料照樣進 log；記號留著，下一次有裝置同步時補做', () => {
+test('跟上的時候出錯：同步照常回應、資料照樣進 log；留下記號，下一次有裝置送資料來（例如一筆交易）時補做', () => {
   const g = drawn();
   const rows = logRows(g).length;
   g.failAt('setValues:' + SHEET, 1);
@@ -298,27 +298,32 @@ test('跟上的時候出錯：同步照常回應、資料照樣進 log；記號�
   assert.equal(g.ui.errors.length, 1);
   assert.match(g.ui.errors[0], /^商品表自動跟上沒有完成（第 1 次）：/);
   assert.equal(g.lock.held, 0);
-  // 下一次（沒有東西要送的一般同步）：補做，記號清掉。
+  // 沒有東西要送的一般同步不會補做（那種請求每分鐘都有，不能每次都去讀記號）。
   assert.equal(poll(g).ok, true);
+  assert.equal(rowOf(g, 'a')[COL.price], 350);
+  assert.equal(g.props[FLAG], '1');
+  // 下一次有資料送來（一筆交易）：補做，記號清掉。
+  push(g, [saleDoc('s2', 6000)]);
   assert.equal(rowOf(g, 'a')[COL.price], 400);
   assert.equal(g.props[FLAG], undefined);
   assert.equal(g.ui.errors.length, 1);
 });
 
-test('連續失敗 3 次就先放棄，不會每分鐘一直試；之後有新的修改會再試，連同前面沒跟上的一起補上', () => {
+test('連續失敗 3 次就先放棄，不會一直試；之後有新的商品修改會再試，連同前面沒跟上的一起補上', () => {
   const g = drawn();
   g.failAt('setValues:' + SHEET, 1);
   push(g, [productDoc(later(TOTE, { price: 400 }))]);
   assert.equal(g.props[FLAG], '1');
   g.failAt('setValues:' + SHEET, 1);
-  poll(g);
+  push(g, [saleDoc('s2', 6000)]);
   assert.equal(g.props[FLAG], '2');
   g.failAt('setValues:' + SHEET, 1);
-  poll(g);
+  push(g, [saleDoc('s3', 6100)]);
   assert.equal(g.props[FLAG], undefined, '第 3 次失敗：放棄');
   assert.equal(g.ui.errors.length, 3);
+  assert.match(g.ui.errors[2], /^商品表自動跟上沒有完成（第 3 次）：/);
   const calls = JSON.stringify(g.sheets[SHEET].calls);
-  poll(g);
+  push(g, [saleDoc('s4', 6200)]);
   assert.equal(JSON.stringify(g.sheets[SHEET].calls), calls, '放棄之後不再試');
   assert.equal(rowOf(g, 'a')[COL.price], 350);
   push(g, [productDoc(later(CUP, { price: 10 }, 300))]);
@@ -336,9 +341,17 @@ test('這一次請求已經等了很久（前面有別台在同步）：先不�
   assert.equal(g.props[FLAG], '0');
   assert.deepEqual(g.ui.errors, []);
   g.lock.wait = 0;
-  poll(g);
+  push(g, [saleDoc('s2', 6000)]);
   assert.equal(rowOf(g, 'a')[COL.price], 400);
   assert.equal(g.props[FLAG], undefined);
+  // 只有交易、而且也等了很久：這一次還是不做，記號照舊留著（沒有多寫一次）。
+  const h = drawn();
+  h.lock.wait = 9000;
+  push(h, [productDoc(later(TOTE, { price: 400 }))]);
+  const before = h.propOps.length;
+  push(h, [saleDoc('s2', 6000)]);
+  assert.deepEqual(h.propOps.slice(before).filter((op) => op.indexOf(FLAG) >= 0), ['get:' + FLAG]);
+  assert.equal(h.props[FLAG], '0');
 });
 
 test('另一套 App（寄賣進銷存）的同步不會碰「商品」分頁', () => {
@@ -576,4 +589,29 @@ test('「常用」那一欄有一格不是勾選格了（例如從別的地方�
   assert.equal(sheet.cells[2][COL.star], false, '那一格變回沒打勾的勾選格');
   assert.equal(rowOf(g, 'b')[COL.star], true);
   assert.equal(rowOf(g, 'c')[COL.price], 5);
+});
+
+test('每分鐘一次、沒有送資料的一般同步：一次都不讀寫跟上用的記號（就算有記號留著）；只送交易時只讀一次', () => {
+  const g = drawn();
+  g.failAt('setValues:' + SHEET, 1);
+  push(g, [productDoc(later(TOTE, { price: 400 }))]);     // 留下記號
+  assert.equal(g.props[FLAG], '1');
+  let from = g.propOps.length;
+  for (let n = 0; n < 5; n++) assert.equal(poll(g).ok, true);
+  assert.deepEqual(g.propOps.slice(from).filter((op) => op.indexOf('FOLLOW') >= 0), []);
+  // 和還沒有這個功能的時候比：一般同步讀寫指令碼屬性的次數沒有變多。
+  const perPoll = (g.propOps.length - from) / 5;
+  const plain = ready();
+  from = plain.propOps.length;
+  poll(plain);
+  assert.equal(perPoll, plain.propOps.length - from);
+  // 沒有記號的時候只送交易：讀一次記號，沒有就結束，不寫。
+  const h = drawn();
+  from = h.propOps.length;
+  push(h, [saleDoc('s2', 6000)]);
+  assert.deepEqual(h.propOps.slice(from).filter((op) => op.indexOf('FOLLOW') >= 0), ['get:' + FLAG]);
+  // 送商品修改、一次就跟上：不讀記號，做完清一次。
+  from = h.propOps.length;
+  push(h, [productDoc(later(TOTE, { price: 400 }))]);
+  assert.deepEqual(h.propOps.slice(from).filter((op) => op.indexOf('FOLLOW') >= 0), ['delete:' + FLAG]);
 });

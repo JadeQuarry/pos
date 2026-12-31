@@ -243,6 +243,7 @@ export function loadScript(options) {
   const ui = { alerts: [], prompts: [], dialogs: [], menus: [], toasts: [], logs: [], errors: [], answers: (opts.answers || []).slice() };
   const lock = { busy: false, held: 0, wait: 0 };   // wait：每次等鎖花掉幾毫秒（模擬前面有別台在同步）
   const ops = [];           // 做過哪些會動到分頁結構的事（測試用來看順序）
+  const propOps = [];       // 讀寫過哪些指令碼屬性
   // 測試用：讓某一種動作在第 n 次呼叫時失敗一次（模擬 Google 那邊做到一半出錯）。
   const failing = {};
   const maybeFail = (key) => {
@@ -366,7 +367,12 @@ export function loadScript(options) {
         return builder;
       }
     },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (Object.prototype.hasOwnProperty.call(props, k) ? props[k] : null), setProperty: (k, v) => { if (opts.failProperty && opts.failProperty(k, v)) throw new Error('寫入指令碼屬性失敗（測試故意的）'); props[k] = String(v); }, deleteProperty: (k) => { delete props[k]; } }) },
+    // propOps：小程式讀寫過哪些指令碼屬性（'get:KEY'、'set:KEY'、'delete:KEY'）。Google 對讀寫次數有每日上限，測試用它來數。
+    PropertiesService: { getScriptProperties: () => ({
+      getProperty: (k) => { propOps.push('get:' + k); return Object.prototype.hasOwnProperty.call(props, k) ? props[k] : null; },
+      setProperty: (k, v) => { propOps.push('set:' + k); if (opts.failProperty && opts.failProperty(k, v)) throw new Error('寫入指令碼屬性失敗（測試故意的）'); props[k] = String(v); },
+      deleteProperty: (k) => { propOps.push('delete:' + k); delete props[k]; }
+    }) },
     LockService: { getScriptLock: () => ({ tryLock: () => { clock.skew += lock.wait; if (lock.busy) return false; lock.held += 1; return true; }, releaseLock: () => { lock.held -= 1; } }) },
     ContentService: {
       MimeType: { JSON: 'JSON', TEXT: 'TEXT' },
@@ -417,6 +423,7 @@ export function loadScript(options) {
     lock: lock,
     clock: clock,
     ops: ops,
+    propOps: propOps,
     totalCells: totalCells,
     // 讓 key 這種動作在第 nth 次呼叫時失敗一次。key：'deleteSheet'、'setName'、'setValues:分頁名稱'、'deleteColumns:分頁名稱'、'deleteRow:分頁名稱'。
     failAt: (key, nth) => { failing[key] = nth; },

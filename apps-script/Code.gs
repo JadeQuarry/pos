@@ -1819,10 +1819,13 @@ function sendProducts_(book, app, name, notes, state) {
 
 // ---------- 商品表：自動跟上各台的修改 ----------
 //
-// 裝置同步時送來商品或優惠的修改（含刪除）：加進 log 之後留一個記號（指令碼屬性 FOLLOW_pos），
-// 同一次請求、還在鎖裡，就把「商品」分頁改成現在的樣子（規則見 followPlan），做完把記號拿掉。
-// 這一步出任何錯都不影響同步。記號留著的話，下一次有裝置來同步時再試；連續失敗 FOLLOW_TRIES 次就先放棄
-// （之後有新的修改會再留記號，而且每一次都是整張表重新比對，前面沒跟上的會一起補上）。
+// 裝置同步時送來商品或優惠的修改（含刪除）：加進 log 之後，同一次請求、還在鎖裡，
+// 就把「商品」分頁改成現在的樣子（規則見 followPlan）。這一步出任何錯都不影響同步。
+// 沒做成（出錯，或這一次請求已經等太久）就留一個記號（指令碼屬性 FOLLOW_pos），下一次有裝置「送資料來」時再試
+// ——不管送的是什麼，例如一筆交易；連續失敗 FOLLOW_TRIES 次就先放棄。之後有新的商品修改一定會再做，
+// 而且每一次都是整張表重新比對，前面沒跟上的會一起補上。
+// 沒有送資料來的一般同步（每台每分鐘一次）完全不碰這一段，連記號都不讀：指令碼屬性一天能讀寫的次數有上限
+// （Google 給一般帳號的是五萬次），不能花在每分鐘都會來的請求上。
 // 「商品」分頁只由選單「重新整理」建立；沒有那個分頁就什麼都不做。
 
 var FOLLOW_TRIES = 3;
@@ -1832,12 +1835,17 @@ var FOLLOW_RUNS = 8;             // 要改的列分散成超過這麼多段，�
 function followAfter_(app, name, req, answer, env, started) {
   try {
     if (!app.products || !answer || answer.ok !== true || req.op !== 'sync') return;
+    if (!Array.isArray(req.docs) || req.docs.length === 0) return;
     var props = PropertiesService.getScriptProperties();
     var key = 'FOLLOW_' + name;
-    if (touchesProducts(req.docs)) props.setProperty(key, '0');
-    var waiting = props.getProperty(key);
+    // 這一次送來的有商品或優惠：一定要跟上。沒有的話（例如只有交易），看上一次有沒有留下「還沒做成」的記號。
+    var fresh = touchesProducts(req.docs);
+    var waiting = fresh ? '0' : props.getProperty(key);
     if (waiting === null) return;
-    if (Date.now() - started > FOLLOW_BUDGET_MS) return;
+    if (Date.now() - started > FOLLOW_BUDGET_MS) {
+      if (fresh) props.setProperty(key, '0');
+      return;
+    }
     try {
       var done = followProducts_(SpreadsheetApp.getActiveSpreadsheet(), app, env);
       props.deleteProperty(key);
