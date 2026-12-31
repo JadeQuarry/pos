@@ -585,18 +585,35 @@ html:not([data-ready]) #app { visibility: hidden; }
   word-break: break-word;
 }
 /* 常用款的星星：商品牌上放在左上角、品名第一行的開頭（品名第一行往右讓出位置）。
-   用形狀畫，不靠字型裡有沒有 ★。商品清單的星號鍵（.row-fav）用的是同一個形狀。 */
+   用形狀畫，不靠字型裡有沒有 ★。商品清單的星號鍵（.row-fav）用的是同一個形狀。
+   黃色的星、外面一圈深色細邊：外層是深色的星，裡面疊一顆七成大的黃色星。星的每一條邊到中心一樣遠，
+   所以整顆縮小就等於每一邊往內縮一樣寬，邊的粗細是均勻的。只用黃色的話在白底上太淡，
+   商品牌變成已選（黃底）時更會整顆看不見，所以一定要有這一圈深色。 */
 .tile-star {
   position: absolute;
-  top: 14px;
+  top: 12px;
   left: 12px;
-  width: 15px;
-  height: 15px;
+  width: 19px;
+  height: 19px;
   background: var(--ink);
   -webkit-clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
   clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
 }
-.tile.starred .tile-name { text-indent: 20px; }
+.tile-star::before {
+  content: "";
+  position: absolute;
+  top: 15%;
+  left: 15%;
+  width: 70%;
+  height: 70%;
+  background: var(--sticker);
+  -webkit-clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+  clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+}
+/* 已選的商品牌是黃底：黃色的星放上去只剩一圈邊，看起來像空心的 ☆（在商品清單那代表「不是常用款」），
+   所以這時候不疊黃色，整顆是深色的星。 */
+.tile.picked .tile-star::before { display: none; }
+.tile.starred .tile-name { text-indent: 24px; }
 .tile-foot { margin-top: auto; padding-top: 4px; display: flex; align-items: baseline; }
 .tile-price { font-size: 25px; }
 .tile-stock { margin-left: auto; font-size: 13px; color: var(--ink-soft); }
@@ -846,11 +863,12 @@ html:not([data-ready]) #app { visibility: hidden; }
 .row-main:active { background: var(--paper-shade); }
 /* 商品清單每一列最左邊的星號鍵：☆ 一般、★ 常用款，點一下切換。整顆鍵和那一列一樣高，手指好按。
    空心的星是「外面一顆星、中間挖掉一顆小的」；不認得這種寫法的舊瀏覽器會用上一行的實心星，
-   顏色比較淡，還是分得出來。 */
+   顏色比較淡，還是分得出來。★ 是黃色的星加一圈深色細邊，畫法和商品牌上的星星一樣（見 .tile-star）。 */
 #prodList .row { display: flex; align-items: stretch; }
 /* 左邊留 8px：用鍵盤移到星號鍵時，外框的光暈不會蓋到品名的第一個字。 */
 #prodList .row-main { flex: 1; min-width: 0; width: auto; padding-left: 8px; }
 .row-fav {
+  position: relative;
   flex: none;
   width: 48px;
   min-height: 64px;
@@ -864,8 +882,8 @@ html:not([data-ready]) #app { visibility: hidden; }
 .row-fav:active { background: var(--paper-shade); }
 .row-fav::before {
   content: "";
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   background: var(--ink-soft);
   -webkit-clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
   clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
@@ -876,6 +894,20 @@ html:not([data-ready]) #app { visibility: hidden; }
   background: var(--ink);
   -webkit-clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
   clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+}
+/* 疊在深色星正中間的黃色星：26px 的七成是 18.2px。 */
+.row-fav[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 18.2px;
+  height: 18.2px;
+  margin: -9.1px 0 0 -9.1px;
+  background: var(--sticker);
+  -webkit-clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+  clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+  pointer-events: none;
 }
 .row-text { flex: 1; min-width: 0; }
 .row-name { display: block; font-weight: 500; line-height: 1.35; word-break: break-word; }

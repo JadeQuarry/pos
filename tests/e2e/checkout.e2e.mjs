@@ -2,7 +2,8 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   startHarness, PHONE, TABLET, TOTE, POUCH, COASTER,
-  scan, imeScan, dbSales, dbProducts, textOf, waitText, waitCount, waitVisible, waitHidden, tapPad, toastTexts, noErrors
+  scan, imeScan, dbSales, dbProducts, textOf, waitText, waitCount, waitVisible, waitHidden, tapPad, toastTexts, noErrors,
+  pixelsOf, isStickerYellow, isInk
 } from './helpers.mjs';
 
 let h;
@@ -1396,6 +1397,30 @@ test('搜尋與選分類時，結果裡的常用款也排前面', async () => {
   await waitCount(page, '#pickerList .tile', 2);
   assert.deepEqual(await tileIds(page), [base[1], base[0]]);
   assert.deepEqual(await tileStars(page), [true, false]);
+});
+
+test('「選商品」：常用款的星星實際畫出來是黃色的，外面一圈深色細邊；商品牌變成已選（黃底）時星星整顆是深色的', async () => {
+  // 密度 2 的螢幕，看的是截圖裡一格一格的顏色。
+  const page = await h.open(PHONE, withStar(ALL, ['a']), { deviceScaleFactor: 2 });
+  await page.locator('#btnPick').click();
+  await waitVisible(page, '#dlgPicker');
+  await waitCount(page, '#pickerList .tile', 3);
+  const star = '#pickerList .tile[data-id="a"] .tile-star';
+  const seen = (img) => JSON.stringify({ size: img.width + '×' + img.height, middle: img.at(img.width >> 1, img.height >> 1), yellow: img.count(isStickerYellow), ink: img.count(isInk) });
+  const plain = pixelsOf(await page.locator(star).screenshot());
+  assert.ok(isStickerYellow(plain.at(plain.width >> 1, plain.height >> 1)), '星星的正中間要是黃色：' + seen(plain));
+  assert.ok(plain.count(isStickerYellow) >= 120, '星星的黃色要夠大片：' + seen(plain));
+  assert.ok(plain.count(isInk) >= 30, '星星外面要有一圈深色：' + seen(plain));
+  assert.ok(plain.count(isStickerYellow) > plain.count(isInk), '深色只是細邊，黃色要比深色多：' + seen(plain));
+  // 點一下選進清單：商品牌變成黃底。黃底上放黃色的星只剩一圈邊，看起來像空心的 ☆（在「商品」清單那是「不是常用款」），
+  // 所以已選的商品牌上，星星整顆是深色的。
+  await page.locator('#pickerList .tile[data-id="a"]').click();
+  await page.waitForFunction(() => document.querySelector('#pickerList .tile[data-id="a"]').classList.contains('picked'));
+  await page.mouse.move(206, 880);
+  const picked = pixelsOf(await page.locator(star).screenshot());
+  assert.ok(isInk(picked.at(picked.width >> 1, picked.height >> 1)), '已選的商品牌上，星星的正中間要是深色：' + seen(picked));
+  assert.ok(picked.count(isInk) >= 280, '已選的商品牌上，星星整顆是深色的：' + seen(picked));
+  noErrors(page);
 });
 
 test('平板（清單在左邊）也一樣：常用款在最前面、有星星', async () => {

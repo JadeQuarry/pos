@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { startServer } from '../../tools/serve.mjs';
 
@@ -58,6 +59,8 @@ export async function startHarness() {
       if (opts.geolocation) settings.geolocation = opts.geolocation;
       // 觸控螢幕（手機、POS 機）：給 hasTouch 才能送出手指的點按。
       if (opts.hasTouch) settings.hasTouch = true;
+      // 螢幕的密度（手機多半是 2～3）：要看實際畫出來的細線時才設。
+      if (opts.deviceScaleFactor) settings.deviceScaleFactor = opts.deviceScaleFactor;
       if (opts.permissions) settings.permissions = opts.permissions;
       const context = await browser.newContext(settings);
       contexts.push(context);
@@ -111,6 +114,76 @@ export async function routeCloud(target, cloud) {
     });
   });
 }
+
+// 把截圖（PNG：8 位元、RGB 或 RGBA、不交錯——Chrome 截出來的就是這種）解開，才能看「實際畫出來」是什麼顏色。
+// 回傳 { width, height, at(x, y) → [r, g, b], count(判斷函式, 範圍) → 有幾格符合 }。
+// 範圍不給就是整張；給 { x, y, width, height } 就只數那一塊（元素的位置不是整數時，截圖的邊緣會帶到隔壁的顏色）。
+export function pixelsOf(png) {
+  if (png.length < 8 || png.readUInt32BE(0) !== 0x89504e47) throw new Error('不是 PNG');
+  let at = 8;
+  let width = 0;
+  let height = 0;
+  let step = 0;
+  const parts = [];
+  while (at + 8 <= png.length) {
+    const size = png.readUInt32BE(at);
+    const name = png.toString('latin1', at + 4, at + 8);
+    const data = png.subarray(at + 8, at + 8 + size);
+    if (name === 'IHDR') {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      if (data[8] !== 8 || (data[9] !== 2 && data[9] !== 6) || data[12] !== 0) throw new Error('測試只看得懂 8 位元、不交錯的 RGB／RGBA 截圖');
+      step = data[9] === 6 ? 4 : 3;
+    } else if (name === 'IDAT') {
+      parts.push(data);
+    }
+    at += 12 + size;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(parts));
+  const stride = width * step;
+  const out = Buffer.alloc(height * stride);
+  for (let y = 0; y < height; y++) {
+    const from = y * (stride + 1);
+    const filter = raw[from];
+    for (let x = 0; x < stride; x++) {
+      const left = x >= step ? out[y * stride + x - step] : 0;
+      const up = y > 0 ? out[(y - 1) * stride + x] : 0;
+      const corner = x >= step && y > 0 ? out[(y - 1) * stride + x - step] : 0;
+      let guess = 0;
+      if (filter === 1) guess = left;
+      else if (filter === 2) guess = up;
+      else if (filter === 3) guess = (left + up) >> 1;
+      else if (filter === 4) {
+        const p = left + up - corner;
+        const dl = Math.abs(p - left);
+        const du = Math.abs(p - up);
+        const dc = Math.abs(p - corner);
+        guess = dl <= du && dl <= dc ? left : (du <= dc ? up : corner);
+      } else if (filter !== 0) throw new Error('截圖裡有看不懂的編碼方式：' + filter);
+      out[y * stride + x] = (raw[from + 1 + x] + guess) & 255;
+    }
+  }
+  const pick = (x, y) => [out[y * stride + x * step], out[y * stride + x * step + 1], out[y * stride + x * step + 2]];
+  return {
+    width: width,
+    height: height,
+    at: pick,
+    count: (test, area) => {
+      const box = area || { x: 0, y: 0, width: width, height: height };
+      let n = 0;
+      for (let y = Math.max(0, box.y); y < Math.min(height, box.y + box.height); y++) {
+        for (let x = Math.max(0, box.x); x < Math.min(width, box.x + box.width); x++) if (test(pick(x, y))) n += 1;
+      }
+      return n;
+    },
+    // 正中間邊長 size 的那一塊。
+    middle: (size) => ({ x: Math.round((width - size) / 2), y: Math.round((height - size) / 2), width: size, height: size })
+  };
+}
+// 顏色是不是價格貼紙的黃色（#FFD23F）、是不是紙上文字的深色（#16302A）、是不是紙的白色。容許一點點誤差。
+export const isStickerYellow = (c) => Math.abs(c[0] - 255) <= 10 && Math.abs(c[1] - 210) <= 12 && Math.abs(c[2] - 63) <= 16;
+export const isInk = (c) => Math.abs(c[0] - 22) <= 14 && Math.abs(c[1] - 48) <= 14 && Math.abs(c[2] - 42) <= 14;
+export const isPaper = (c) => c[0] >= 250 && c[1] >= 250 && c[2] >= 250;
 
 export async function ready(page) {
   await page.waitForFunction(function () { return document.documentElement.getAttribute('data-ready') === '1'; }, null, { timeout: 5000 });

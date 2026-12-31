@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
   startHarness, PHONE, TOTE, POUCH, COASTER, B2G1, marked, seedPromos,
-  scan, dbProducts, waitText, waitCount, waitVisible, waitHidden, noErrors
+  scan, dbProducts, waitText, waitCount, waitVisible, waitHidden, noErrors,
+  pixelsOf, isStickerYellow, isInk, isPaper
 } from './helpers.mjs';
 
 let h;
@@ -313,6 +314,36 @@ test('寬 360 的手機：星號鍵夠大好按（至少 44×44），和品名�
   assert.match(on.clip, /^polygon\(/);
   assert.match(off.clip, /^polygon\(evenodd/);
   assert.notEqual(on.clip, off.clip);
+  noErrors(page);
+});
+
+test('常用款的 ★ 實際畫出來是黃色的，外面一圈深色細邊；☆ 一點黃色都沒有', async () => {
+  // 密度 2 的螢幕（手機多半是 2～3），看的是截圖裡一格一格的顏色，不是樣式表怎麼寫。
+  const page = await h.open(PHONE, [TOTE, Object.assign({}, COASTER, { star: true })], { deviceScaleFactor: 2 });
+  await page.locator('#tabs [data-tab="products"]').click();
+  await waitVisible(page, '#view-products');
+  await waitCount(page, '#prodList .row-fav', 2);
+  const on = pixelsOf(await page.locator(fav(COASTER.name)).screenshot());
+  const off = pixelsOf(await page.locator(fav(TOTE.name)).screenshot());
+  // 星號在鍵的正中間，26px 見方；只數正中間 32px（密度 2 就是 64 格）見方的那一塊。
+  const yellow = (img) => img.count(isStickerYellow, img.middle(64));
+  const ink = (img) => img.count(isInk, img.middle(64));
+  const seen = (img) => JSON.stringify({ size: img.width + '×' + img.height, middle: img.at(img.width >> 1, img.height >> 1), yellow: yellow(img), ink: ink(img) });
+  // ★：正中間是黃色；黃色夠大片，看得出是一顆黃色的星。
+  assert.ok(isStickerYellow(on.at(on.width >> 1, on.height >> 1)), '★ 的正中間要是黃色：' + seen(on));
+  assert.ok(yellow(on) >= 250, '★ 的黃色要夠大片：' + seen(on));
+  // 外面有一圈深色（白底上才看得清楚），但只是細邊：黃色比深色多。
+  assert.ok(ink(on) >= 150, '★ 外面要有一圈深色：' + seen(on));
+  assert.ok(yellow(on) > ink(on), '深色只是細邊，黃色要比深色多：' + seen(on));
+  // ☆：空心，正中間是紙的白色，整顆沒有黃色。
+  assert.equal(off.count(isStickerYellow), 0, '☆ 不能有黃色：' + seen(off));
+  assert.ok(isPaper(off.at(off.width >> 1, off.height >> 1)), '☆ 的正中間是空的：' + seen(off));
+  // 點一下 ☆ 變成 ★：跟著變黃；再點一下變回來。
+  await page.locator(fav(TOTE.name)).click();
+  await page.waitForFunction((sel) => document.querySelector(sel).getAttribute('aria-pressed') === 'true', '#prodList .row[data-id="a"] .row-fav');
+  await page.mouse.move(300, 700);
+  const turned = pixelsOf(await page.locator(fav(TOTE.name)).screenshot());
+  assert.ok(isStickerYellow(turned.at(turned.width >> 1, turned.height >> 1)) && yellow(turned) >= 250, '點了之後要變成黃色的 ★：' + seen(turned));
   noErrors(page);
 });
 
