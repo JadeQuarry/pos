@@ -177,9 +177,106 @@ function shownNameOf(row) {
 }
 
 // 一列現在的狀態。打勾＝已核准；沒打勾但核准過＝已取消；其餘＝等待核准。
-function deviceStateOf(row) {
+// record 是這一台號碼牌的記錄：勾是小程式因為「重複使用」拿掉的，就是 dup（已停用）。
+function deviceStateOf(row, record) {
   if (row.ok === true) return 'approved';
+  if (record && record.dup) return 'dup';
   return row.okAt ? 'revoked' : 'pending';
+}
+
+// ---------- 號碼牌：一個裝置身分只給一支手機用 ----------
+//
+// 裝置的身分（識別碼＋裝置密碼）存在手機的瀏覽器裡，擋不住被整份複製到另一支手機。
+// 所以每個已核准的裝置再多帶一張「號碼牌」：小程式發的一串亂數，每隔 TICKET_MS 換一張。
+// 小程式對每個裝置記三樣（打亂後的樣子，不是號碼牌本身）：現在這一張 c、上一張 p、現在這一張發的時間 at。
+// 手機帶來的號碼牌：
+//   · 還沒有記錄（第一次，或擁有人把勾打回去之後）：帶什麼來都收，發一張新的。
+//   · 是現在這一張：通過；發出去滿 TICKET_MS 就換一張，原本那張變成上一張。
+//   · 是上一張：通過，再發一張新的，剛才發的那張作廢（上次的回應在路上不見了；兩支手機共用身分時，後到的那支也走這裡）。
+//   · 兩張都不是：有另一支手機用同一個身分換過號碼牌了。把勾拿掉、記成 { dup }、通知擁有人。
+// 兩支手機拿著同一張時：換號之後先來的拿到新的，後來的帶舊的來又換一張，先來的那支手上的就作廢了，下一次來就被發現。
+// 舊版 App（1.6.4 以前）不帶號碼牌：這一列還沒用過號碼牌就照舊；用過了就不收（不然拿掉就繞過去了）。
+// 完整的設計在 docs/2026-12-31-號碼牌設計.md。
+
+var TICKET_MS = 5 * 60 * 1000;                 // 號碼牌多久換一張
+var TICKET_RE = /^[A-Za-z0-9_-]{16,64}$/;      // 號碼牌的樣子
+var TICKET_MARK = 32;                          // 記錄裡留打亂後的前幾個字
+
+function ticketMark(ticket, env) {
+  return env.hash(ticket).slice(0, TICKET_MARK);
+}
+
+// 把存著的記錄整理成三種：null（沒有，或看不懂）、{ dup }（因為重複被停用）、{ c, p, at }。
+function ticketRecordOf(env, id) {
+  if (!env.ticketOf) return null;
+  var raw = env.ticketOf(id);
+  if (!raw || typeof raw !== 'object') return null;
+  if (raw.dup) return { dup: raw.dup };
+  if (typeof raw.c !== 'string' || raw.c === '') return null;
+  return { c: raw.c, p: typeof raw.p === 'string' ? raw.p : '', at: raw.at };
+}
+
+// 寫進「問題紀錄」的字。
+function ticketOwnerOf(row) {
+  return '代號 ' + (row.code || '—') + '「' + shownNameOf(row) + '」';
+}
+
+function updateProblemOf(row) {
+  return ticketOwnerOf(row) + '有一個畫面還在用舊版的 App，不能同步。把那台的 POS 關掉再打開就會更新。';
+}
+
+function dupProblemOf(row, sheetName) {
+  return ticketOwnerOf(row) + '：同一個身分同時有兩支手機在用，已經自動取消核准。處理方式寫在「' + sheetName + '」分頁那一列「核准」格子的提示裡。';
+}
+
+// 寫在那一列「核准」格子提示裡的字。when：發生的時間（給人看的寫法）。
+function dupNoteOf(row, when) {
+  return when + ' 這個裝置（代號 ' + (row.code || '—') + '）的身分同時有兩支手機在用，已經自動取消核准。兩支都不能同步，各自照常結帳。\n' +
+    '處理方式：留下來的那支手機，在 App 的「更多 → 多台共用」按「換新的身分重新申請」；核准新的那一列之後，把這一列刪掉。\n' +
+    '確定另一支已經不用了，也可以直接把這一列的勾打回去。';
+}
+
+// 核對一台已核准的裝置帶來的號碼牌。given：請求裡的號碼牌（undefined 是舊版 App，沒有帶）。
+// 回 { t }（通過；t 是新發的號碼牌，沒有換就是空字串）或 { error }（request 格式不對、update 要先更新 App、dup 被發現重複）。
+function ticketGate(row, record, given, env) {
+  if (!env.ticketOf) return { t: '' };
+  if (given === undefined) {
+    if (record && record.c) {
+      env.note('裝置要更新 App', updateProblemOf(row));
+      return { error: 'update' };
+    }
+    // 因為重複被停用、擁有人又把勾打回去：記錄清掉，照舊的方式讓它用。
+    if (record && record.dup) {
+      env.setTicket(row.id, null);
+      env.dupCleared(row);
+    }
+    return { t: '' };
+  }
+  if (typeof given !== 'string' || (given !== '' && !TICKET_RE.test(given))) return { error: 'request' };
+  var now = env.now();
+  var mark = given === '' ? '' : ticketMark(given, env);
+  var fresh;
+  if (!record || !record.c) {
+    fresh = env.newTicket();
+    env.setTicket(row.id, { c: ticketMark(fresh, env), p: mark, at: now });
+    if (record && record.dup) env.dupCleared(row);
+    return { t: fresh };
+  }
+  if (mark === record.c) {
+    if (now - record.at < TICKET_MS) return { t: '' };
+    fresh = env.newTicket();
+    env.setTicket(row.id, { c: ticketMark(fresh, env), p: record.c, at: now });
+    return { t: fresh };
+  }
+  if (mark === record.p) {
+    fresh = env.newTicket();
+    env.setTicket(row.id, { c: ticketMark(fresh, env), p: record.p, at: now });
+    return { t: fresh };
+  }
+  env.setDevice(row.id, { ok: false });
+  env.setTicket(row.id, { dup: now });
+  env.dupFound(row);
+  return { error: 'dup' };
 }
 
 // 四位數的核對碼，同一個分頁裡不重複。它不是密碼，只是讓擁有人對得上是哪一列。
@@ -231,9 +328,8 @@ function admit(row, env) {
   }
 }
 
-// 告訴裝置它現在的狀態。等待與已取消的裝置只拿得到自己的核對碼，沒有任何資料。
-function answerState(row, env) {
-  var state = deviceStateOf(row);
+// 告訴裝置它現在的狀態（state 已經算好）。等待、已取消、已停用的裝置只拿得到自己的核對碼，沒有任何資料。
+function answerState(row, env, state) {
   if (state !== 'approved') return { ok: true, state: state, check: row.check, time: env.now() };
   admit(row, env);
   return withEpoch({ ok: true, state: 'approved', device: { no: row.no, code: row.code }, name: shownNameOf(row), rev: env.lastRev(), time: env.now() }, env);
@@ -315,10 +411,32 @@ function handleRequest(req, env) {
   // 從這裡開始，憑的是裝置密碼，不看連結碼。
   if (!mine || !mine.hash) return refuse('device');
   if (mine.hash !== hash) return refuse('secret');
-  if (op === 'join' || op === 'hello') return answerState(mine, env);
 
-  var state = deviceStateOf(mine);
-  if (state !== 'approved') return refuse(state);   // pending 或 revoked
+  // 號碼牌：只核對已核准的裝置（規則在上面「號碼牌」那一段）。
+  var given = req.device.t;
+  var record = ticketRecordOf(env, id);
+  var state = deviceStateOf(mine, record);
+  var issued = '';
+  if (state === 'approved') {
+    var gate = ticketGate(mine, record, given, env);
+    if (gate.error === 'dup') state = 'dup';
+    else if (gate.error) return refuse(gate.error);
+    else issued = gate.t;
+  }
+  // 舊版 App 不認得「因為重複被停用」：對它說成已取消。
+  if (state === 'dup' && given === undefined) state = 'revoked';
+
+  var answer = serve(req, env, mine, state);
+  // 新發的號碼牌跟著這一次的回應走，不管這一次有沒有被拒絕：手機要拿得到。
+  if (issued !== '') answer.t = issued;
+  return answer;
+}
+
+// 身分與號碼牌都核對過之後：照動作回應。state 是這一台現在的狀態。
+function serve(req, env, mine, state) {
+  var op = req.op;
+  if (op === 'join' || op === 'hello') return answerState(mine, env, state);
+  if (state !== 'approved') return refuse(state);   // pending、revoked 或 dup
   admit(mine, env);
 
   if (op === 'invite') return { ok: true, invite: env.invite };
@@ -2358,6 +2476,7 @@ if (typeof module !== 'undefined') {
     planProducts: planProducts, pendingProducts: pendingProducts, orderProducts: orderProducts,
     PCOL: PCOL, changedOf: changedOf, followPlan: followPlan, touchesProducts: touchesProducts, headRangeA1: headRangeA1,
     planText: planText, sentText: sentText, errorsText: errorsText, readCatalog: readCatalog, appendDocs: appendDocs,
-    problemText: problemText, followWords: followWords, followLineOf: followLineOf, DEVICE_ID: DEVICE_ID, RISKY_FIRST: RISKY_FIRST
+    problemText: problemText, followWords: followWords, followLineOf: followLineOf, DEVICE_ID: DEVICE_ID, RISKY_FIRST: RISKY_FIRST,
+    TICKET_MS: TICKET_MS, dupNoteOf: dupNoteOf, dupProblemOf: dupProblemOf, updateProblemOf: updateProblemOf
   };
 }

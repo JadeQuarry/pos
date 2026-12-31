@@ -4,6 +4,9 @@
 // legacy: true 時跑的是 1.3.2 的小程式（tests/fixtures/Code-1.3.gs），用來測「小程式還沒更新」的情況。
 // script: '1.5' 時跑的是 1.5 的小程式（tests/fixtures/Code-1.5.gs，1.6.0 發布當時 Google 上的那一版，還不懂封存與世代），
 // 用來測「App 已經更新、小程式還沒更新」的情況。
+// 號碼牌（一個裝置只給一支手機用）：正式的小程式把記錄存在指令碼屬性，這裡存在 tickets；
+// 發出去的號碼牌依序是 ticket000000000001、ticket000000000002…，測試裡看得出是第幾張。
+// 小程式發現同一個身分有兩支手機在用時，會把那一列的勾拿掉並通知擁有人：通知記在 dups，寫進「問題紀錄」的記在 notes。
 
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -46,7 +49,13 @@ export function createCloud(options) {
     top: 0,            // 用過的最大裝置編號
     epoch: 0,          // 封存過幾次
     floor: 0,          // 最近一次封存的界線（毫秒）
-    held: {}           // 自動核准時，被 revoke() 取消的那幾台
+    held: {},          // 自動核准時，被 revoke() 取消的那幾台
+    tickets: {},       // 號碼牌的記錄：識別碼 → { c, p, at }（打亂後的現在這一張、上一張、發的時間）或 { dup }
+    ticketWrites: 0,   // 小程式寫了幾次號碼牌的記錄
+    nextTicket: 1,
+    dups: [],          // 小程式通知擁有人「這個裝置重複使用」：{ id, code, name }
+    flagged: {},       // 那一列「核准」格子上現在有沒有提示：識別碼 → true
+    notes: []          // 小程式寫進「問題紀錄」的：{ where, text }
   };
   const now = opts.now || function () { return Date.now(); };
   const find = function (id) { return state.devices.find(function (d) { return d.id === id; }); };
@@ -102,8 +111,24 @@ export function createCloud(options) {
       const row = find(id);
       if (!row) throw new Error('沒有這一列：' + id);
       Object.assign(row, patch);
+      // 小程式自己把勾拿掉（發現重複使用）：自動核准的模式下也要算數，直到測試呼叫 approve()。
+      if (patch.ok === false) state.held[id] = true;
       state.writes.push({ id: id, patch: Object.assign({}, patch) });
     },
+    // 號碼牌的記錄與通知。
+    ticketOf: function (id) { return state.tickets[id] ? copy(state.tickets[id]) : null; },
+    setTicket: function (id, record) {
+      if (record) state.tickets[id] = copy(record);
+      else delete state.tickets[id];
+      state.ticketWrites += 1;
+    },
+    newTicket: function () { return 'ticket' + String(state.nextTicket++).padStart(12, '0'); },
+    dupFound: function (row) {
+      state.dups.push({ id: row.id, code: row.code, name: row.name });
+      state.flagged[row.id] = true;
+    },
+    dupCleared: function (row) { delete state.flagged[row.id]; },
+    note: function (where, text) { state.notes.push({ where: where, text: text }); },
     dropDevice: function (id) {
       const at = state.devices.findIndex(function (d) { return d.id === id; });
       if (at >= 0) state.devices.splice(at, 1);
@@ -143,6 +168,11 @@ export function createCloud(options) {
     devices: state.devices,
     calls: state.calls,
     writes: state.writes,
+    tickets: state.tickets,
+    dups: state.dups,
+    flagged: state.flagged,
+    notes: state.notes,
+    get ticketWrites() { return state.ticketWrites; },
     // 接下來 n 次：雲端照常處理，但回應遺失（模擬網路在回程斷掉）。
     loseNext: function (n) { state.lost = n; },
     // 換一組連結碼（舊版：重設鑰匙）。

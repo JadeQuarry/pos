@@ -86,7 +86,8 @@ test('同步處理時出錯：裝置照樣收到「雲端出錯了」；試算�
   assert.ok([before, after].indexOf(row[0]) >= 0, row[0] + ' 應該是 ' + before + ' 或 ' + after);
   assert.equal(row[1], 'POS 收銀');
   assert.equal(row[2], '同步');
-  assert.match(row[3], new RegExp('^Error: ' + FAKE + '：setValues:log（.*doPost:\\d+）$'));
+  // 出錯的位置最多寫 5 層；假的 Google 環境自己佔了兩層，所以這裡看得到的最外面一層是 handleRequest。
+  assert.match(row[3], new RegExp('^Error: ' + FAKE + '：setValues:log（.*append:\\d+ ← .*handleRequest:\\d+）$'));
   assert.equal(row[4], '1');
   assert.equal(row[5], row[0]);
   // 每一格都是純文字（原因如果是 = 開頭，才不會被當成公式）。
