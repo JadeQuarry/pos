@@ -338,14 +338,15 @@ export function loadScript(options) {
     toast: (message, title) => { ui.toasts.push(String(title || '') + '｜' + String(message)); }
   };
 
-  // Utilities.formatDate：只做小程式用到的兩種寫法。
+  // Utilities.formatDate：只做小程式用到的三種寫法。
   const formatDate = (date, zone, pattern) => {
     const parts = {};
-    new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
       .formatToParts(date).forEach((part) => { parts[part.type] = part.value; });
     const day = parts.year + '-' + parts.month + '-' + parts.day;
     if (pattern === 'yyyy-MM-dd') return day;
     if (pattern === 'yyyy-MM-dd HH:mm') return day + ' ' + parts.hour + ':' + parts.minute;
+    if (pattern === 'yyyy-MM-dd HH:mm:ss') return day + ' ' + parts.hour + ':' + parts.minute + ':' + parts.second;
     throw new Error('測試模型不認得這個時間寫法：' + pattern);
   };
 

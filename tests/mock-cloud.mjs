@@ -55,6 +55,8 @@ export function createCloud(options) {
     kinds: gs.APPS[opts.app || 'pos'].kinds,
     now: now,
     lastRev: function () { return state.rows.length; },
+    // log「時間」欄的寫法：年-月-日 時:分:秒。這個測試用的雲端把「當地」當成世界標準時間。
+    logTime: function (ms) { return new Date(ms).toISOString().slice(0, 19).replace('T', ' '); },
     append: function (rows) {
       rows.forEach(function (row) { state.rows.push(row.map(function (cell) { return String(cell); })); });
     },

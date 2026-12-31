@@ -35,6 +35,7 @@ var APPS = {
   }
 };
 var LOG_HEAD = ['rev', '時間', '裝置', '種類', '編號', '修改時間', '刪除', '摘要', '內容1', '內容2', '內容3', '內容4', '內容5'];
+var LOG_TIME = 'yyyy-MM-dd HH:mm:ss';      // 「時間」欄的寫法（照試算表的時區）
 // 裝置分頁的欄位。最左邊三欄是擁有人會看、會動的；最右邊兩欄是給程式用的。
 var DEVICE_HEAD_2 = ['核准', '核對碼', '裝置名稱', '代號', '申請時間', '核准時間', '最後連線', '編號', '裝置識別碼', '驗證（請勿修改）', '申請毫秒（請勿修改）'];
 var COL = { ok: 1, check: 2, name: 3, code: 4, askedAt: 5, okAt: 6, seenOn: 7, no: 8, id: 9, hash: 10, askedMs: 11 };
@@ -276,7 +277,7 @@ function joinDevice(req, env, devices, mine, id, hash) {
 // 沒有「改名」這個動作：裝置名稱在申請時填，之後只有擁有人能改（直接改試算表那一格）。
 // env 把某一套 App 的兩個分頁包起來：
 // { invite, kinds, now(), lastRev(), append(rows), read(since, limit),
-//   hash(text), pick(), stamp(ms), day(ms),
+//   hash(text), pick(), stamp(ms), day(ms), logTime(ms),
 //   devices(), addDevice(row), setDevice(id, patch), dropDevice(id), topNo(), setTopNo(n) }
 // 裝置分頁的一列：{ id, no, code, check, name, hash, ok, askedAt, askedMs, okAt, seenOn }
 function handleRequest(req, env) {
@@ -333,7 +334,7 @@ function handleRequest(req, env) {
 
   if (docs.length > 0) {
     var rev = env.lastRev();
-    var time = new Date(env.now()).toISOString();
+    var time = env.logTime(env.now());
     var rows = [];
     for (var k = 0; k < docs.length; k++) rows.push(docToRow(rev + k + 1, time, mine.code, docs[k]));
     env.append(rows);
@@ -544,7 +545,7 @@ function runArchive(env, floor, chunk, skipEmpty) {
     if (keep.length > 0) out.append(keep);
   }
   var extra = a.extraDocs();
-  var time = new Date(env.now()).toISOString();
+  var time = env.logTime(env.now());
   var more = [];
   for (n = 0; n < extra.length; n++) more.push(docToRow(kept + n + 1, time, '封存', extra[n]));
   if (more.length > 0) out.append(more);
@@ -1089,7 +1090,7 @@ function readCatalog(env, chunk) {
 function appendDocs(env, docs) {
   if (docs.length === 0) return [];
   var rev = env.lastRev();
-  var time = new Date(env.now()).toISOString();
+  var time = env.logTime(env.now());
   var rows = [];
   for (var n = 0; n < docs.length; n++) {
     if (!isDocShape(docs[n], env.kinds)) throw new Error('有一份資料的格式不對，這一次沒有送出');
@@ -1371,6 +1372,8 @@ function sheetEnv_(app, name) {
     pick: function () { return Math.floor(Math.random() * 10000); },
     // 給人看的時間，照這份試算表的時區寫。
     stamp: function (ms) { return Utilities.formatDate(new Date(ms), zone, 'yyyy-MM-dd HH:mm'); },
+    // 寫進 log「時間」欄的（資料送到這裡的時間）：一樣照試算表的時區，寫到秒。這一欄是給人看的，程式不會讀回來用。
+    logTime: function (ms) { return Utilities.formatDate(new Date(ms), zone, LOG_TIME); },
     day: function (ms) { return Utilities.formatDate(new Date(ms), zone, 'yyyy-MM-dd'); },
     devices: function () {
       var count = dev.getLastRow() - 1;

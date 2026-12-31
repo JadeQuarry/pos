@@ -181,6 +181,14 @@ test('內容長到五格都放不下：拒絕', () => {
   assert.equal(c.rows.length, 0);
 });
 
+test('log 的「時間」欄：用環境給的當地時間寫法（env.logTime），不是結尾有 Z 的世界標準時間', () => {
+  const c = createCloud({ key: KEY, now: () => 1798694520280, approve: 'auto' });   // 2026-12-31T05:22:00.280Z
+  hello(c, A);
+  assert.equal(sync(c, A, [productDoc(TOTE), productDoc(Object.assign({}, TOTE, { id: 'b' }))]).ok, true);
+  // 測試用的雲端把「當地」當成世界標準時間；寫法是「年-月-日 時:分:秒」。同一批的每一列時間一樣。
+  assert.deepEqual(c.rows.map((row) => row[1]), ['2026-12-31 05:22:00', '2026-12-31 05:22:00']);
+});
+
 test('docToRow 與 rowToDoc：來回一致（一般、刪除、沒有摘要）', () => {
   const time = '2026-12-29T04:00:00.000Z';
   const samples = [productDoc(TOTE), stockDoc('a', { base: null, baseAt: 5 }), tombDoc('promo', 'p1', 8), { k: 'setting', i: 'shopName', a: 3, v: { value: '=1+1' } }];

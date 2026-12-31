@@ -614,6 +614,8 @@ function fakeEnv(docs, now) {
     calls: calls,
     kinds: gs.APPS.pos.kinds,
     now: () => now || NOW,
+    // log「時間」欄的寫法（這裡把「當地」當成世界標準時間）。
+    logTime: (ms) => new Date(ms).toISOString().slice(0, 19).replace('T', ' '),
     lastRev: () => rows.length,
     append: (more) => { calls.push(more.length); more.forEach((r) => rows.push(r.map((cell) => String(cell)))); },
     read: (since, limit) => rows.slice(since, since + limit)
@@ -642,8 +644,8 @@ test('appendDocs：把計畫裡的資料加到 log 最後——流水號接著�
   assert.deepEqual(env.calls, [2], '一次寫完');
   assert.equal(env.rows.length, BASE.length + 2);
   assert.deepEqual(env.rows.slice(-2).map((r) => r.slice(0, 5)), [
-    [String(BASE.length + 1), '2026-12-31T01:02:03.000Z', '表', 'product', 'a'],
-    [String(BASE.length + 2), '2026-12-31T01:02:03.000Z', '表', 'product', 'new1']
+    [String(BASE.length + 1), '2026-12-31 01:02:03', '表', 'product', 'a'],
+    [String(BASE.length + 2), '2026-12-31 01:02:03', '表', 'product', 'new1']
   ]);
   const back = gs.rowToDoc(env.rows[env.rows.length - 2]);
   assert.equal(back.dev, '表');

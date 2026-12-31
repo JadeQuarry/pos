@@ -252,7 +252,7 @@ test('把修改送到各台：先列出這一次會改什麼，回答「是」�
   const added = logRows(g).slice(at);
   assert.equal(added.length, 3);
   assert.deepEqual(added.map((r) => [r[0], r[2], r[3]]), [[String(at + 1), '表', 'product'], [String(at + 2), '表', 'product'], [String(at + 3), '表', 'product']]);
-  assert.match(added[0][1], /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  assert.match(added[0][1], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/, '時間照試算表的時區寫（細節在 tests/gas-log-time.test.mjs）');
   // 裝置從上次的位置往下收：拿到三份商品。
   const got = sync(g, { since: at });
   assert.equal(got.ok, true);
