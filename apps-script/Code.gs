@@ -507,8 +507,11 @@ function newArchiver(floor) {
 
 // 封存：讀兩輪舊的 log，把要留的列寫進新的 log，最後補上庫存基準，再整個換過去。回傳統計。
 // env 除了 handleRequest 用的那些，還要有：epoch()、floor()、beginLog() → { append(rows) }、swapLog(新的 log, { epoch, floor })。
-// floor：界線（毫秒）。比上一次封存的界線早的話，沿用上一次的（界線不往回退）。chunk：一次讀寫幾列。
-function runArchive(env, floor, chunk) {
+// floor：界線（毫秒）。比上一次封存的界線早的話，沿用上一次的（界線不往回退）。chunk：一次讀寫幾列（不給就用預設的）。
+// skipEmpty 是 true 的話，沒有交易可以移出時什麼都不做——不開新的 log、不交換，世代與界線都不變——回傳的統計多一項 skipped；
+// 這時回傳的 floor 是這一次想用的界線（給畫面寫日期用），epoch 是原本的。選單的兩個動作都用這種：
+// 白換一次的話，每一台都要把整份 log 重新收一遍，還沒更新的裝置也會被擋在外面。
+function runArchive(env, floor, chunk, skipEmpty) {
   var size = chunk || ARCHIVE_CHUNK;
   var line = Math.max(floor, env.floor());
   var total = env.lastRev();
@@ -521,6 +524,9 @@ function runArchive(env, floor, chunk) {
     for (n = 0; n < rows.length; n++) a.scan(rows[n]);
   }
   a.settle();
+  if (skipEmpty && a.stats().salesMoved === 0) {
+    return { before: total, after: total, salesMoved: 0, salesKept: a.stats().salesKept, rebased: 0, epoch: env.epoch(), floor: line, skipped: true };
+  }
 
   var out = env.beginLog();
   var kept = 0;
@@ -548,92 +554,26 @@ function runArchive(env, floor, chunk) {
   return { before: total, after: kept + more.length, salesMoved: st.salesMoved, salesKept: st.salesKept, rebased: st.rebased, epoch: next.epoch, floor: line };
 }
 
-// ---------- 封存視窗的網頁 ----------
+// ---------- 封存的結果怎麼寫給擁有人看 ----------
 
-// 這個函式不在小程式裡執行：它的內容會原封不動放進封存視窗的網頁，在擁有人的瀏覽器裡跑。
-// 所以裡面只能用瀏覽器有的東西，加上 INFO（見 archiveDialogHtml）和 Google 給視窗的 google.script。
-function archiveDialogScript() {
-  var byId = function (id) { return document.getElementById(id); };
-  var busy = false;
-  var finished = false;
-  var group = function (n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); };
-
-  function refresh() {
-    byId('preview').disabled = busy || finished;
-    byId('go').disabled = busy || finished || !byId('done').checked;
-  }
-
-  function say(text, bad) {
-    var el = byId('msg');
-    el.textContent = text;
-    el.style.color = bad ? '#b3261e' : '';
-  }
-
-  function describe(r) {
-    if (r.dry) {
-      if (r.salesMoved === 0) {
-        return '試算結果：沒有 ' + r.day + ' 以前的交易可以移出，log 維持 ' + group(r.before) + ' 列。沒有動到任何資料。';
-      }
-      return '試算結果：' + r.day + ' 以前的交易 ' + group(r.salesMoved) + ' 筆會移出，留下 ' + group(r.salesKept) + ' 筆；log 會從 '
-        + group(r.before) + ' 列變成 ' + group(r.after) + ' 列。這只是試算，沒有動到任何資料。';
-    }
-    return '封存完成。' + r.day + ' 以前的交易 ' + group(r.salesMoved) + ' 筆已經移出，log 從 ' + group(r.before) + ' 列變成 ' + group(r.after)
-      + ' 列。各台下次同步會自動跟上；還沒更新到 1.6.0 的裝置要先更新 App 才能同步。';
-  }
-
-  function run(dry) {
-    if (busy || finished) return;
-    if (!dry && !byId('done').checked) return;
-    busy = true;
-    refresh();
-    say(dry ? '試算中…' : '封存中，請不要關掉這個視窗…');
-    google.script.run
-      .withSuccessHandler(function (r) {
-        busy = false;
-        if (!dry) finished = true;
-        say(describe(r));
-        refresh();
-      })
-      .withFailureHandler(function (e) {
-        busy = false;
-        say('沒有完成：' + (e && e.message ? e.message : String(e))
-          + (dry ? '' : '。資料不會因此壞掉：不是完全沒動，就是下一次裝置同步時自動接著做完。可以再試一次。'), true);
-        refresh();
-      })[dry ? 'archivePreview' : 'archiveNow'](byId('months').value);
-  }
-
-  byId('rows').textContent = group(INFO.rows);
-  byId('done').addEventListener('change', refresh);
-  byId('preview').addEventListener('click', function () { run(true); });
-  byId('go').addEventListener('click', function () { run(false); });
-  byId('close').addEventListener('click', function () { google.script.host.close(); });
-  refresh();
+// 數字加千分位：31234 → 31,234。
+function withCommas(n) {
+  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-// 封存視窗的網頁。info：{ id 這一份試算表的編號, rows log 目前幾列, months 預設保留幾個月 }。
-// 放進網頁的只有編號該有的那幾種字和整數；其他文字都是寫死的，或由上面的程式用 textContent 放進去。
-function archiveDialogHtml(info) {
-  var safe = {
-    id: /^[A-Za-z0-9_-]+$/.test(String(info.id)) ? String(info.id) : '',
-    rows: isWhole(info.rows) && info.rows >= 0 ? info.rows : 0,
-    months: keepMonthsOf(info.months) || KEEP_MONTHS
-  };
-  var button = 'font-size:14px;padding:6px 12px';
-  return '<div style="font-family:sans-serif;font-size:14px;line-height:1.6;color:#202124">'
-    + '<p style="margin:0 0 10px">log 目前有 <b id="rows"></b> 列。封存會把很久以前的交易移出這一份試算表；商品、庫存、優惠、設定都不動，各台下次同步會自動跟上。</p>'
-    + '<h3 style="margin:14px 0 4px;font-size:15px">① 先留一份副本</h3>'
-    + '<p style="margin:0 0 6px">移出的交易之後只在副本裡（原本就有它們的裝置上也還在）。按下面的連結會開一個新分頁，在那裡按「建立副本」，做好再回到這裡。</p>'
-    + '<p style="margin:0 0 6px"><a id="copy" href="https://docs.google.com/spreadsheets/d/' + safe.id + '/copy" target="_blank" rel="noopener">開啟「建立副本」</a></p>'
-    + '<p style="margin:0 0 6px"><label><input id="done" type="checkbox"> 副本已經做好了</label></p>'
-    + '<h3 style="margin:14px 0 4px;font-size:15px">② 封存</h3>'
-    + '<p style="margin:0 0 8px"><label>保留最近 <input id="months" type="number" min="1" max="' + KEEP_MONTHS_MAX + '" step="1" value="' + safe.months
-    + '" style="width:5em;font-size:14px"> 個月的交易</label></p>'
-    + '<p style="margin:0 0 8px"><button id="preview" type="button" style="' + button + '">先試算（不會動到資料）</button> '
-    + '<button id="go" type="button" style="' + button + '" disabled>開始封存</button></p>'
-    + '<p id="msg" role="status" aria-live="polite" style="min-height:4.8em;margin:8px 0"></p>'
-    + '<p style="margin:0"><button id="close" type="button" style="' + button + '">關閉</button></p>'
-    + '</div>'
-    + '<script>var INFO = ' + JSON.stringify(safe) + ';\n(' + archiveDialogScript.toString() + ')();</script>';
+// r：archive_ 回傳的統計——dry 是不是試算、day 從哪一天開始留、before／after 是 log 前後幾列、
+// salesMoved／salesKept 是交易移出與留下幾筆。日期一律寫成「比哪一天更早」：那一天當天的交易是留下的。
+function archiveText(r) {
+  if (r.salesMoved === 0) {
+    return (r.dry ? '試算結果：' : '') + '沒有比 ' + r.day + ' 更早的交易可以移出，' + (r.dry ? '' : '所以沒有封存，')
+      + 'log 維持 ' + withCommas(r.before) + ' 列。沒有動到任何資料。';
+  }
+  if (r.dry) {
+    return '試算結果：比 ' + r.day + ' 更早的交易 ' + withCommas(r.salesMoved) + ' 筆會移出，留下 ' + withCommas(r.salesKept) + ' 筆；log 會從 '
+      + withCommas(r.before) + ' 列變成 ' + withCommas(r.after) + ' 列。\n\n這只是試算，沒有動到任何資料。要真的封存，請從選單按「開始封存」。';
+  }
+  return '封存完成。比 ' + r.day + ' 更早的交易 ' + withCommas(r.salesMoved) + ' 筆已經移出，log 從 ' + withCommas(r.before) + ' 列變成 '
+    + withCommas(r.after) + ' 列。\n\n各台下次同步會自動跟上；還沒更新到 1.6.0 的裝置要先更新 App 才能同步。';
 }
 
 // ---------- 以下只在 Google Apps Script 裡執行 ----------
@@ -924,16 +864,28 @@ function setup() {
 }
 
 function onOpen() {
-  SpreadsheetApp.getUi().createMenu('POS 共用')
+  var ui = SpreadsheetApp.getUi();
+  ui.createMenu('POS 共用')
     .addItem('顯示連結碼', 'showLink')
     .addItem('裝置清單（核准新裝置）', 'showDevices')
     .addItem('更換部署網址', 'changeUrl')
     .addItem('換一組連結碼', 'resetKey')
-    .addItem('封存舊交易', 'showArchive')
+    .addSubMenu(ui.createMenu('封存舊交易')
+      .addItem('先試算（不會動到資料）', 'archiveTry')
+      .addItem('開始封存', 'archiveGo'))
     .addToUi();
 }
 
-// ---------- 封存舊交易：視窗與執行 ----------
+// ---------- 封存舊交易：選單的兩個動作 ----------
+//
+// 只用試算表內建的詢問視窗，整個動作由選單直接在小程式這一邊執行（和「更換部署網址」一樣）。
+// 不用自己做的視窗：那種視窗裡的按鈕要回頭呼叫小程式（google.script.run），擁有人的瀏覽器同時登入好幾個
+// Google 帳號時，Google 會把那一次呼叫算在另一個帳號頭上而拒絕（PERMISSION_DENIED；在真的試算表上遇過）。
+// 副本也要擁有人自己用 Google 的「檔案 → 建立副本」做——小程式只能動這一份試算表，
+// 沒有權限替你複製（試過，Google 會拒絕），也不打算多要權限。
+
+// 詢問視窗開著的時間，可能算在「一次執行最多跑幾分鐘」裡面。等超過這麼久就不往下做，把時間留給封存本身。
+var ASK_LIMIT_MS = 2 * 60 * 1000;
 
 // 算出界線：今天往前推 months 個月的那一天，凌晨零點的前一毫秒（照試算表的時區）。
 function archiveFloor_(book, nowMs, months) {
@@ -944,6 +896,7 @@ function archiveFloor_(book, nowMs, months) {
 }
 
 // 封存（dry 是 true 的話只試算：新的 log 照樣寫進暫存分頁，但最後不交換，把暫存分頁刪掉）。
+// 沒有交易可以移出的話什麼都不動（見 runArchive 的 skipEmpty），回傳的統計裡 salesMoved 是 0。
 function archive_(months, dry) {
   var keep = keepMonthsOf(months);
   if (!keep) throw new Error('要保留幾個月，請填 1 到 120 的整數');
@@ -957,7 +910,7 @@ function archive_(months, dry) {
     }
     var result;
     try {
-      result = runArchive(env, archiveFloor_(book, env.now(), keep));
+      result = runArchive(env, archiveFloor_(book, env.now(), keep), 0, true);
     } catch (err) {
       // 還沒到交換那一步就出錯：舊的 log 沒動，把寫到一半的暫存分頁清掉。已經留下交換記號的就不要碰，下次接著做。
       if (!PropertiesService.getScriptProperties().getProperty('SWAP_pos')) {
@@ -979,22 +932,58 @@ function archive_(months, dry) {
   }
 }
 
-// 視窗裡的兩顆鍵。
-function archivePreview(months) { return archive_(months, true); }
-function archiveNow(months) { return archive_(months, false); }
+// 錯誤訊息最後面的句號先拿掉（後面還要接一句話）。
+function plainMessage_(err) {
+  return String(err && err.message ? err.message : err).replace(/[。.\s]+$/, '');
+}
 
-// 選單「封存舊交易」：開視窗。副本要擁有人自己用 Google 的「建立副本」做——
-// 小程式只能動這一份試算表，沒有權限替你複製（試過，Google 會拒絕），也不打算多要權限。
-function showArchive() {
-  var book = SpreadsheetApp.getActiveSpreadsheet();
-  var log = book.getSheetByName(APPS.pos.log);
+// 兩個動作共用：問要保留幾個月 →（真的要封存的話）確認副本做好了 → 執行 → 跳出結果。
+function archiveAsk_(dry) {
+  var ui = SpreadsheetApp.getUi();
+  var title = dry ? '封存舊交易：先試算' : '封存舊交易：開始封存';
+  var log = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(APPS.pos.log);
   if (!log) {
-    SpreadsheetApp.getUi().alert('還沒執行 setup。請到「擴充功能 → Apps Script」執行 setup。');
+    ui.alert('還沒執行 setup。請到「擴充功能 → Apps Script」執行 setup。');
     return;
   }
-  var info = { id: String(book.getId()), rows: Math.max(0, log.getLastRow() - 1), months: KEEP_MONTHS };
-  SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(archiveDialogHtml(info)).setWidth(520).setHeight(560), '封存舊交易');
+  var started = Date.now();
+  var rows = Math.max(0, log.getLastRow() - 1);
+  var reply = ui.prompt(title, 'log 目前有 ' + withCommas(rows) + ' 列。封存會把很久以前的交易移出這一份試算表；商品、庫存、優惠、設定都不動，各台下次同步會自動跟上。'
+    + '\n\n要保留最近幾個月的交易？請填 1 到 ' + KEEP_MONTHS_MAX + ' 的整數；不填直接按「確定」就是 ' + KEEP_MONTHS + '。'
+    + (dry ? '\n\n試算只會告訴你會移出幾筆，不會動到資料。' : ''), ui.ButtonSet.OK_CANCEL);
+  if (reply.getSelectedButton() !== ui.Button.OK) return;
+  var typed = String(reply.getResponseText()).replace(/^\s+|\s+$/g, '');
+  var months = typed === '' ? KEEP_MONTHS : keepMonthsOf(typed);
+  if (!months) {
+    ui.alert(title, '「' + typed + '」不是 1 到 ' + KEEP_MONTHS_MAX + ' 的整數。這一次沒有執行，資料沒有動。', ui.ButtonSet.OK);
+    return;
+  }
+  if (!dry) {
+    var sure = ui.alert(title, '保留最近 ' + months + ' 個月的交易，更早的移出這一份試算表。'
+      + '\n\n移出的交易之後只在副本裡（原本就有它們的裝置上也還在），所以要先留一份副本：選單「檔案 → 建立副本」。那一份副本就是封存檔，之後不要刪。'
+      + '\n\n副本已經做好了嗎？按「是」開始封存，這個動作不能復原。還沒做好請按「否」，做好副本再來一次。', ui.ButtonSet.YES_NO);
+    if (sure !== ui.Button.YES) return;
+  }
+  if (Date.now() - started > ASK_LIMIT_MS) {
+    ui.alert(title, '等得比較久，為了保險這一次先不做。資料沒有動，請從選單再按一次。', ui.ButtonSet.OK);
+    return;
+  }
+  var result;
+  try {
+    result = archive_(months, dry);
+  } catch (err) {
+    // 原因也寫進執行紀錄（擁有人在 Apps Script 的「執行項目」看得到），查問題用。
+    console.error('封存沒有完成：' + (err && err.stack ? err.stack : String(err)));
+    ui.alert(title, '沒有完成：' + plainMessage_(err)
+      + (dry ? '。資料沒有動。' : '。資料不會因此壞掉：不是完全沒動，就是下一次裝置同步時自動接著做完。可以再試一次。'), ui.ButtonSet.OK);
+    return;
+  }
+  ui.alert(title, archiveText(result), ui.ButtonSet.OK);
 }
+
+// 選單「封存舊交易」底下的兩個動作。
+function archiveTry() { archiveAsk_(true); }
+function archiveGo() { archiveAsk_(false); }
 
 // 跳到 POS 的裝置分頁。核准、取消都在那裡做：打勾＝核准，把勾拿掉＝取消那一台。
 function showDevices() {
@@ -1075,6 +1064,6 @@ if (typeof module !== 'undefined') {
     APPS: APPS, handleRequest: handleRequest, docToRow: docToRow, rowToDoc: rowToDoc, deviceCodeOf: deviceCodeOf, isDocShape: isDocShape,
     deviceNameOf: deviceNameOf, deviceStateOf: deviceStateOf,
     KEEP_MONTHS: KEEP_MONTHS, keepMonthsOf: keepMonthsOf, monthsBefore: monthsBefore, newArchiver: newArchiver, runArchive: runArchive,
-    archiveDialogHtml: archiveDialogHtml
+    archiveText: archiveText
   };
 }

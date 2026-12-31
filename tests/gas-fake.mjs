@@ -133,7 +133,7 @@ function fakeSheet(name) {
   return sheet;
 }
 
-// 建立一個假的環境並載入 Code.gs。answers：使用者在提示視窗的回答（依序）。
+// 建立一個假的環境並載入 Code.gs。answers：使用者在詢問視窗的回答（依序；寫法見下面 alert 的說明）。
 export function loadScript(options) {
   const opts = options || {};
   const sheets = {};
@@ -150,19 +150,42 @@ export function loadScript(options) {
   };
   const totalCells = () => Object.keys(sheets).reduce((sum, key) => sum + sheets[key].maxRows * sheets[key].maxCols, 0);
 
-  const Button = { OK: 'OK', CANCEL: 'CANCEL' };
+  // 小程式看到的時鐘。skew：把「現在」往後撥幾毫秒（模擬詢問視窗開著、使用者過了很久才按）。
+  const clock = { skew: 0 };
+  class FakeDate extends Date {
+    constructor(...args) {
+      if (args.length === 0) super(Date.now() + clock.skew);
+      else super(...args);
+    }
+    static now() { return Date.now() + clock.skew; }
+  }
+  // 取出下一個回答。寫成 { answer: 值, waitMs: 毫秒 } 表示使用者過了這麼久才按。
+  const nextAnswer = () => {
+    let next = ui.answers.shift();
+    if (next && typeof next === 'object' && Object.prototype.hasOwnProperty.call(next, 'waitMs')) {
+      clock.skew += next.waitMs;
+      next = next.answer;
+    }
+    return next;
+  };
+
+  const Button = { OK: 'OK', CANCEL: 'CANCEL', YES: 'YES', NO: 'NO', CLOSE: 'CLOSE' };
   const uiApi = {
     Button: Button,
-    ButtonSet: { OK_CANCEL: 'OK_CANCEL' },
+    ButtonSet: { OK: 'OK', OK_CANCEL: 'OK_CANCEL', YES_NO: 'YES_NO', YES_NO_CANCEL: 'YES_NO_CANCEL' },
+    // 回答：只有「確定」的視窗不用回答；「確定／取消」的沒寫回答或 true 是確定；
+    // 「是／否」的要明確寫 true 才是「是」（沒寫就當成「否」）；寫 'close' 是按右上角的叉叉關掉。
     alert: function (a, b, c) {
       ui.alerts.push(b === undefined ? String(a) : String(a) + '｜' + String(b));
-      if (c === undefined) return Button.OK;
-      const next = ui.answers.shift();
+      if (c === undefined || c === 'OK') return Button.OK;
+      const next = nextAnswer();
+      if (next === 'close') return Button.CLOSE;
+      if (c === 'YES_NO' || c === 'YES_NO_CANCEL') return next === true ? Button.YES : Button.NO;
       return next === undefined || next === true ? Button.OK : Button.CANCEL;
     },
     prompt: function (title, message) {
       ui.prompts.push(String(title) + '｜' + String(message));
-      const next = ui.answers.shift();
+      const next = nextAnswer();
       return {
         getSelectedButton: () => (next === undefined || next === null ? Button.CANCEL : Button.OK),
         getResponseText: () => (next === undefined || next === null ? '' : String(next))
@@ -170,7 +193,14 @@ export function loadScript(options) {
     },
     showModalDialog: (output, title) => { ui.dialogs.push({ title: title, html: output.html }); },
     createMenu: (name) => {
-      const menu = { name: name, items: [], addItem(label, fn) { menu.items.push([label, fn]); return menu; }, addToUi() { ui.menus.push(menu); } };
+      const menu = {
+        name: name,
+        items: [],
+        addItem(label, fn) { menu.items.push([label, fn]); return menu; },
+        // 子選單記成 [名稱, 它的項目]。
+        addSubMenu(sub) { menu.items.push([sub.name, sub.items]); return menu; },
+        addToUi() { ui.menus.push(menu); }
+      };
       return menu;
     }
   };
@@ -187,6 +217,7 @@ export function loadScript(options) {
       if (totalCells() + 1000 * 26 > book.cellLimit) throw new Error('This action would increase the number of cells in the workbook above the limit.');
       sheets[name] = fakeSheet(name);
       sheets[name].book = book;
+      ops.push('insertSheet:' + name);
       return sheets[name];
     },
     deleteSheet: (sheet) => {
@@ -213,6 +244,7 @@ export function loadScript(options) {
   };
 
   const globals = {
+    Date: FakeDate,
     SpreadsheetApp: { getActiveSpreadsheet: () => book, getUi: () => uiApi, ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' } },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (Object.prototype.hasOwnProperty.call(props, k) ? props[k] : null), setProperty: (k, v) => { if (opts.failProperty && opts.failProperty(k, v)) throw new Error('寫入指令碼屬性失敗（測試故意的）'); props[k] = String(v); }, deleteProperty: (k) => { delete props[k]; } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => { if (lock.busy) return false; lock.held += 1; return true; }, releaseLock: () => { lock.held -= 1; } }) },
@@ -249,7 +281,7 @@ export function loadScript(options) {
   };
 
   const names = Object.keys(globals);
-  const run = new Function(names.join(','), SOURCE + '\nreturn { doPost: doPost, doGet: doGet, setup: setup, onOpen: onOpen, showLink: showLink, resetKey: resetKey, changeUrl: typeof changeUrl === "function" ? changeUrl : null, showDevices: typeof showDevices === "function" ? showDevices : null, showArchive: typeof showArchive === "function" ? showArchive : null, archiveNow: typeof archiveNow === "function" ? archiveNow : null, archivePreview: typeof archivePreview === "function" ? archivePreview : null };');
+  const run = new Function(names.join(','), SOURCE + '\nreturn { doPost: doPost, doGet: doGet, setup: setup, onOpen: onOpen, showLink: showLink, resetKey: resetKey, changeUrl: typeof changeUrl === "function" ? changeUrl : null, showDevices: typeof showDevices === "function" ? showDevices : null, archiveTry: typeof archiveTry === "function" ? archiveTry : null, archiveGo: typeof archiveGo === "function" ? archiveGo : null, archive_: typeof archive_ === "function" ? archive_ : null };');
   const api = run.apply(null, names.map((n) => globals[n]));
 
   return {
@@ -259,6 +291,7 @@ export function loadScript(options) {
     props: props,
     ui: ui,
     lock: lock,
+    clock: clock,
     ops: ops,
     totalCells: totalCells,
     // 讓 key 這種動作在第 nth 次呼叫時失敗一次。key：'deleteSheet'、'setName'、'setValues:分頁名稱'。

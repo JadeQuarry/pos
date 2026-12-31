@@ -53,6 +53,21 @@ test('monthsBefore：往前推幾個月的同一天；那個月沒有這一天�
   assert.equal(gs.monthsBefore('2026-07-31', 1), '2026-06-30');
 });
 
+test('archiveText：結果寫給擁有人看——試算、完成、沒有東西可以移出各一種說法；數字加千分位；日期用「比哪一天更早」', () => {
+  const big = { day: '2025-12-31', before: 40123, after: 20100, salesMoved: 15000, salesKept: 9000, rebased: 77, months: 12 };
+  assert.equal(gs.archiveText(Object.assign({ dry: true }, big)),
+    '試算結果：比 2025-12-31 更早的交易 15,000 筆會移出，留下 9,000 筆；log 會從 40,123 列變成 20,100 列。'
+    + '\n\n這只是試算，沒有動到任何資料。要真的封存，請從選單按「開始封存」。');
+  assert.equal(gs.archiveText(Object.assign({ dry: false }, big)),
+    '封存完成。比 2025-12-31 更早的交易 15,000 筆已經移出，log 從 40,123 列變成 20,100 列。'
+    + '\n\n各台下次同步會自動跟上；還沒更新到 1.6.0 的裝置要先更新 App 才能同步。');
+  const none = { day: '2025-12-31', before: 1273, after: 1273, salesMoved: 0, salesKept: 11, rebased: 0, months: 12, skipped: true };
+  assert.equal(gs.archiveText(Object.assign({ dry: true }, none)), '試算結果：沒有比 2025-12-31 更早的交易可以移出，log 維持 1,273 列。沒有動到任何資料。');
+  assert.equal(gs.archiveText(Object.assign({ dry: false }, none)), '沒有比 2025-12-31 更早的交易可以移出，所以沒有封存，log 維持 1,273 列。沒有動到任何資料。');
+  // 少於一千的不加逗號。
+  assert.match(gs.archiveText({ dry: true, day: '2026-01-01', before: 999, after: 100, salesMoved: 1, salesKept: 2 }), /交易 1 筆會移出，留下 2 筆；log 會從 999 列變成 100 列/);
+});
+
 test('keepMonthsOf：1 到 120 的整數才收（數字或打出來的字都可以），其他回 0', () => {
   assert.equal(gs.keepMonthsOf(12), 12);
   assert.equal(gs.keepMonthsOf('12'), 12);

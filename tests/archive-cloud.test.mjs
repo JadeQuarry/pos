@@ -120,6 +120,46 @@ test('封存兩次、界線往後推：第二次從上一次補的基準接著�
   assert.deepEqual(c.rows.map((r) => r[3]), ['product', 'stock', 'stock', 'stock']);
 });
 
+test('沒有東西可以移出時可以整個跳過（選單的兩個動作用這種）：log、世代、界線都不動，連新的 log 都不開；有東西可以移出就照常', () => {
+  const c = filled();
+  const env = c.archiveEnv();
+  let began = 0;
+  const watched = Object.assign({}, env, { beginLog: function () { began += 1; return env.beginLog(); } });
+  const before = JSON.stringify(c.rows);
+  const early = T0 - DAY;                                   // 界線在所有交易之前
+  assert.deepEqual(gs.runArchive(watched, early, 0, true), { before: 5, after: 5, salesMoved: 0, salesKept: 3, rebased: 0, epoch: 0, floor: early, skipped: true });
+  assert.equal(began, 0);
+  assert.equal(JSON.stringify(c.rows), before);
+  assert.equal(c.epoch, 0);
+  assert.equal(c.floor, 0);
+  assert.equal(sync(c, { epoch: 0 }).ok, true, '裝置用原本的世代照常同步');
+  // 有東西可以移出：照常封存，回傳的統計沒有 skipped。
+  const real = gs.runArchive(watched, F, 0, true);
+  assert.equal(real.salesMoved, 2);
+  assert.equal(Object.prototype.hasOwnProperty.call(real, 'skipped'), false);
+  assert.equal(began, 1);
+  assert.equal(c.epoch, 1);
+  assert.equal(c.floor, F);
+  // 封存過之後又沒有東西可以移出：世代、界線維持上一次的；回傳的界線是「這一次想用的」，給畫面寫日期用。
+  const later = F + DAY / 2;                                // 留下的那一筆是界線後一天賣的，還在這條新界線之後
+  const again = gs.runArchive(watched, later, 0, true);
+  assert.deepEqual(again, { before: 4, after: 4, salesMoved: 0, salesKept: 1, rebased: 0, epoch: 1, floor: later, skipped: true });
+  assert.equal(began, 1);
+  assert.equal(c.epoch, 1);
+  assert.equal(c.floor, F);
+});
+
+test('沒說要跳過的（原本的行為）：沒有東西可以移出也照樣換一次，世代加 1', () => {
+  const c = filled();
+  const result = gs.runArchive(c.archiveEnv(), T0 - DAY);
+  assert.equal(result.salesMoved, 0);
+  assert.equal(Object.prototype.hasOwnProperty.call(result, 'skipped'), false);
+  assert.equal(result.epoch, 1);
+  assert.equal(c.epoch, 1);
+  assert.equal(c.floor, T0 - DAY);
+  assert.equal(c.rows.length, 5);
+});
+
 test('一次讀寫的列數有上限：列數超過一批也照樣處理完（這裡用小批量驗證分批的邏輯）', () => {
   const c = cloud();
   const docs = [stockDoc('a', { base: 500, baseAt: T0 })];
