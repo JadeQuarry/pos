@@ -45,6 +45,7 @@ function fakeSheet(name) {
     },
     getLastRow: () => cells.length,
     getMaxRows: () => sheet.maxRows,
+    getFrozenRows: () => sheet.frozen,
     getMaxColumns: () => sheet.maxCols,
     // 刪掉最右邊的幾欄（測試模型只支援刪到最後一欄為止，而且那幾欄要是空的才不會掉資料）。
     deleteColumns: (start, count) => {
@@ -69,7 +70,7 @@ function fakeSheet(name) {
     setFrozenRows: (n) => { sheet.frozen = n; },
     getProtections: (type) => (type === 'RANGE' ? sheet.rangeProtections : sheet.protections),
     protect: () => {
-      const p = { warningOnly: false, description: '', setWarningOnly(v) { p.warningOnly = v; return p; }, setDescription(d) { p.description = d; return p; } };
+      const p = { warningOnly: false, description: '', isWarningOnly() { return p.warningOnly; }, setWarningOnly(v) { p.warningOnly = v; return p; }, setDescription(d) { p.description = d; return p; } };
       sheet.protections.push(p);
       return p;
     },
@@ -110,7 +111,7 @@ function fakeSheet(name) {
           return range;
         },
         protect: () => {
-          const p = { row: row, col: col, rows: rows, cols: cols, warningOnly: false, description: '', setWarningOnly(v) { p.warningOnly = v; return p; }, setDescription(d) { p.description = d; return p; } };
+          const p = { row: row, col: col, rows: rows, cols: cols, warningOnly: false, description: '', isWarningOnly() { return p.warningOnly; }, setWarningOnly(v) { p.warningOnly = v; return p; }, setDescription(d) { p.description = d; return p; } };
           sheet.rangeProtections.push(p);
           return p;
         },
@@ -134,6 +135,7 @@ function fakeSheet(name) {
 }
 
 // 建立一個假的環境並載入 Code.gs。answers：使用者在詢問視窗的回答（依序；寫法見下面 alert 的說明）。
+// extra：接在 Code.gs 後面一起載入的程式（例如演練用的暫時程式）；expose：extra 裡要拿出來呼叫的函式名稱。
 export function loadScript(options) {
   const opts = options || {};
   const sheets = {};
@@ -212,6 +214,7 @@ export function loadScript(options) {
     cellLimit: opts.cellLimit || Infinity,   // 整份試算表最多幾格（測「空間不夠」用）
     getId: () => 'FAKEspreadsheetID_0123456789-abcdefghij',
     getSheetByName: (name) => sheets[name] || null,
+    getSheets: () => Object.keys(sheets).map((key) => sheets[key]),
     insertSheet: (name) => {
       if (sheets[name]) throw new Error('已經有叫「' + name + '」的分頁');
       if (totalCells() + 1000 * 26 > book.cellLimit) throw new Error('This action would increase the number of cells in the workbook above the limit.');
@@ -281,7 +284,11 @@ export function loadScript(options) {
   };
 
   const names = Object.keys(globals);
-  const run = new Function(names.join(','), SOURCE + '\nreturn { doPost: doPost, doGet: doGet, setup: setup, onOpen: onOpen, showLink: showLink, resetKey: resetKey, changeUrl: typeof changeUrl === "function" ? changeUrl : null, showDevices: typeof showDevices === "function" ? showDevices : null, archiveTry: typeof archiveTry === "function" ? archiveTry : null, archiveGo: typeof archiveGo === "function" ? archiveGo : null, archive_: typeof archive_ === "function" ? archive_ : null };');
+  const more = (opts.expose || []).map((name) => {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error('expose 只收函式名稱');
+    return ', ' + name + ': ' + name;
+  }).join('');
+  const run = new Function(names.join(','), SOURCE + (opts.extra || '') + '\nreturn { doPost: doPost, doGet: doGet, setup: setup, onOpen: onOpen, showLink: showLink, resetKey: resetKey, changeUrl: typeof changeUrl === "function" ? changeUrl : null, showDevices: typeof showDevices === "function" ? showDevices : null, archiveTry: typeof archiveTry === "function" ? archiveTry : null, archiveGo: typeof archiveGo === "function" ? archiveGo : null, archive_: typeof archive_ === "function" ? archive_ : null' + more + ' };');
   const api = run.apply(null, names.map((n) => globals[n]));
 
   return {
