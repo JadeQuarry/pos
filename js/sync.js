@@ -4,9 +4,14 @@
 // 誰可以連（1.4.0 起）：連結碼只能用來「申請」。這台自己產生一組裝置密碼，申請之後要等擁有人
 // 在試算表打勾，才讀得到、寫得進資料。等待核准或被取消的期間照常結帳，資料留在這台，之後補傳。
 // 小程式還是舊版（1.3 以前）時照舊的方式連；它更新之後會要求換版，這台就自己改用新的方式。
+//
+// 號碼牌（1.7.0 起）：一個裝置身分只給一支手機用。核准之後雲端會發一張號碼牌，每隔幾分鐘換一張；
+// 這台每次連雲端都帶著最新的那一張。同一個身分有兩支手機在用時，雲端會發現並把這個裝置停用（dup）：
+// 兩支都不再同步，照常結帳，等擁有人處理；要留下來的那支用 renew() 換一組新的身分重新申請。
+// 號碼牌另外存一格（deps.tickets），不和連結設定放在一起；帶著身分的請求一次只送一個（見 guarded）。
 
 import { uid } from './core.js';
-import { parseLinkCode, formatLinkCode, endpointOf, PUSH_LIMIT, PULL_LIMIT, MAX_DOC_CHARS, newSecret, cleanName, waitDelay } from './sync-core.js';
+import { parseLinkCode, formatLinkCode, endpointOf, PUSH_LIMIT, PULL_LIMIT, MAX_DOC_CHARS, newSecret, cleanName, waitDelay, isTicket } from './sync-core.js';
 
 const RETRY_MS = [5000, 15000, 60000, 300000];   // 連續失敗時的重試間隔
 const IDLE_MS = 60000;                            // 平常每隔多久同步一次
@@ -26,7 +31,8 @@ const MESSAGES = {
   secret: '這台的身分和雲端記的不一樣',
   pending: '要等擁有人核准',
   epoch: '雲端的資料整理過（封存舊交易），這台還沒對上，等一下會再試',
-  revoked: '擁有人已經取消這台的連結'
+  revoked: '擁有人已經取消這台的連結',
+  dup: '這個裝置的身分有另一支手機在用，雲端已經把它停用'
 };
 
 function syncError(code, message) {
@@ -61,14 +67,17 @@ export function httpPost(dep, body) {
 const PULL_SCHEMA = 2;
 
 // deps：{ store, config: { get, set, clear }, post(dep, body), now(), setTimer(fn, ms), clearTimer(id), isOnline(), random(bytes),
-//         deviceName()（這台的預設名稱，例如「Android 手機」；舊裝置換到新方式時用） }
+//         deviceName()（這台的預設名稱，例如「Android 手機」；舊裝置換到新方式時用），
+//         tickets: { get, set, clear }（號碼牌的儲存格，內容是 { 裝置識別碼: 號碼牌 }；沒給就不帶號碼牌，和 1.6.4 以前一樣），
+//         lock(fn)（同一支手機開好幾個畫面時，讓它們一次只有一個在連雲端；沒給就只在這個畫面裡排隊） }
 // config 存的東西（只在這台裝置的 localStorage，不進資料庫、備份檔、CSV）：
 //   舊版小程式：{ dep, key, deviceId, no, code, fresh, name }（name：連結時取的名稱；1.4.1 以前連結的沒有）
 //   已連結：    { v: 2, dep, deviceId, secret, no, code, fresh, name }（name 是這台的名稱，以試算表上的為準）
 //   申請之後還沒連結：多 invite（連結碼裡那一串字）、name、check（核對碼），以及下面其中一個：
 //     wait: { at }（等待核准）、ok: { no, code, rows }（已核准，等使用者按完成）、
 //     revoked（被取消）、lapsed（申請被移除或過期）、removed（已連結的那一列被刪掉）、
-//     mismatch（身分對不上）、badInvite（換版時連結碼已經換過）、joining（申請還沒送到）
+//     mismatch（身分對不上）、badInvite（換版時連結碼已經換過）、joining（申請還沒送到）、
+//     dup（同一個身分有兩支手機在用，雲端把這個裝置停用了）
 //   解除連結後只留身分：{ deviceId, secret, dep }（舊版是 { deviceId }）
 export function createSync(deps) {
   const store = deps.store;
@@ -78,6 +87,8 @@ export function createSync(deps) {
   const setTimer = deps.setTimer || function (fn, ms) { return setTimeout(fn, ms); };
   const clearTimer = deps.clearTimer || function (id) { clearTimeout(id); };
   const isOnline = deps.isOnline || function () { return true; };
+  const tickets = deps.tickets || null;
+  const lock = deps.lock || function (fn) { return fn(); };
 
   let cfg = null;
   let state = 'off';
@@ -93,6 +104,8 @@ export function createSync(deps) {
   let failures = 0;
   let running = null;
   let gateFailures = 0;   // 問「核准了沒」連續失敗幾次
+  let lane = Promise.resolve();   // 帶著身分的請求在這個畫面裡排的隊
+  let renewing = null;    // 換新的身分時準備好的那一組（送出去卻沒收到回應時，下次用同一組，才對得上同一列）
   const statusListeners = [];
   const remoteListeners = [];
 
@@ -108,6 +121,7 @@ export function createSync(deps) {
     if (cfg.badInvite) return 'invite';
     if (cfg.removed) return 'removed';
     if (cfg.lapsed) return 'lapsed';
+    if (cfg.dup) return 'dup';
     if (cfg.revoked) return 'revoked';
     if (cfg.wait || cfg.joining) return 'waiting';
     if (cfg.ok) return 'granted';
@@ -137,8 +151,58 @@ export function createSync(deps) {
     return newSecret(fill);
   }
 
+  // ---------- 號碼牌 ----------
+
+  // 存著的號碼牌：{ 裝置識別碼: 號碼牌 }。讀不懂就當成沒有。
+  function allTickets() {
+    const all = tickets.get();
+    return all && typeof all === 'object' && !Array.isArray(all) ? all : {};
+  }
+
+  // 這個身分現在的號碼牌（每次要送出請求時才讀：另一個畫面可能剛換過）。沒有就是空字串。
+  function ticketOf(id) {
+    const t = allTickets()[id];
+    return isTicket(t) ? t : '';
+  }
+
+  // 雲端在回應裡發了新的號碼牌：馬上存起來（不管這一次的請求有沒有被拒絕）。
+  function keepTicket(body, res) {
+    if (!tickets || !res || !isTicket(res.t)) return;
+    const id = body && body.device && typeof body.device.id === 'string' ? body.device.id : '';
+    if (id === '') return;
+    const all = allTickets();
+    all[id] = res.t;
+    tickets.set(all);
+  }
+
+  // 這個身分不用了：把它的號碼牌丟掉。
+  function dropTicket(id) {
+    if (!tickets) return;
+    const all = allTickets();
+    delete all[id];
+    if (Object.keys(all).length === 0) tickets.clear();
+    else tickets.set(all);
+  }
+
+  // 帶著身分的請求一次只送一個：先在這個畫面裡排隊，再和其他畫面排隊（deps.lock）。
+  // fn 輪到的時候才執行，所以請求裡帶的一定是當下最新的號碼牌；回應回來、新的號碼牌存好之後才換下一個。
+  // 不這樣做的話，兩個請求的回應順序一顛倒，舊的號碼牌會蓋掉新的，下一次就被雲端當成兩支手機。
+  function guarded(fn) {
+    if (!tickets) return fn();
+    const turn = lane.then(function () { return lock(fn); });
+    lane = turn.then(function () { /* 輪到下一個 */ }, function () { /* 這一個失敗也換下一個 */ });
+    return turn;
+  }
+
+  // 請求裡代表這台的那一段。
+  function identity(id, secret) {
+    const d = { id: id, secret: secret };
+    if (tickets) d.t = ticketOf(id);
+    return d;
+  }
+
   function me() {
-    return { id: cfg.deviceId, secret: cfg.secret };
+    return identity(cfg.deviceId, cfg.secret);
   }
 
   // 這台的名稱在申請時填，之後這台自己不能改，只有擁有人能改（直接改試算表「裝置名稱」那一格）。
@@ -202,6 +266,7 @@ export function createSync(deps) {
     } catch (e) {
       throw syncError('network');
     }
+    keepTicket(body, res);
     if (!res || res.ok !== true) {
       const e = syncError(res && typeof res.error === 'string' && MESSAGES[res.error] ? res.error : 'server');
       if (res && res.need !== undefined) e.need = res.need;
@@ -221,7 +286,11 @@ export function createSync(deps) {
 
   async function callSync(extra) {
     // epoch：這台記的雲端世代（封存過幾次）。舊的小程式不認得這一項，會直接略過。
-    if (cfg.v === 2) return send(cfg.dep, Object.assign({ v: 2, op: 'sync', device: me(), epoch: cfg.epoch || 0 }, extra || {}));
+    if (cfg.v === 2) {
+      return guarded(function () {
+        return send(cfg.dep, Object.assign({ v: 2, op: 'sync', device: me(), epoch: cfg.epoch || 0 }, extra || {}));
+      });
+    }
     // 舊版小程式。雲端不認得這台（例如裝置名單被清掉）就重新登記一次再試。
     try {
       return await call('sync', extra);
@@ -242,6 +311,7 @@ export function createSync(deps) {
     delete cfg.removed;
     delete cfg.mismatch;
     delete cfg.badInvite;
+    delete cfg.dup;
     if (typeof res.check === 'string' && res.check !== '') cfg.check = res.check;
     if (res.state === 'approved') {
       delete cfg.wait;
@@ -257,6 +327,11 @@ export function createSync(deps) {
     } else if (res.state === 'revoked') {
       delete cfg.wait;
       cfg.revoked = true;
+    } else if (res.state === 'dup') {
+      // 同一個身分有兩支手機在用，雲端把這個裝置停用了。
+      delete cfg.wait;
+      delete cfg.revoked;
+      cfg.dup = true;
     } else {
       delete cfg.revoked;
       if (!cfg.wait) cfg.wait = { at: now() };
@@ -272,6 +347,10 @@ export function createSync(deps) {
     } else if (code === 'revoked') {
       delete cfg.wait;
       cfg.revoked = true;
+    } else if (code === 'dup') {
+      delete cfg.wait;
+      delete cfg.revoked;
+      cfg.dup = true;
     } else if (code === 'device') {
       // 這台的那一列不見了：已連結的＝被移除；還在申請的＝申請被移除或過期。
       delete cfg.wait;
@@ -294,7 +373,9 @@ export function createSync(deps) {
   async function joinNow() {
     let res;
     try {
-      res = await send(cfg.dep, { v: 2, op: 'join', invite: cfg.invite, device: { id: cfg.deviceId, secret: cfg.secret, name: cfg.name || '' } });
+      res = await guarded(function () {
+        return send(cfg.dep, { v: 2, op: 'join', invite: cfg.invite, device: Object.assign(me(), { name: cfg.name || '' }) });
+      });
     } catch (e) {
       if (e.code === 'invite') {
         delete cfg.joining;
@@ -330,17 +411,17 @@ export function createSync(deps) {
   // 問雲端「核准了沒」。
   async function pollOnce() {
     try {
-      applyState(await send(cfg.dep, { v: 2, op: 'hello', device: me() }));
+      applyState(await guarded(function () { return send(cfg.dep, { v: 2, op: 'hello', device: me() }); }));
     } catch (e) {
       if (!gateFrom(e.code)) throw e;
     }
   }
 
-  // 照現在的狀態排下一次要問的時間（等待中問得勤，被取消的每分鐘問一次；其他狀態等使用者處理）。
+  // 照現在的狀態排下一次要問的時間（等待中問得勤，被取消、被停用的每分鐘問一次；其他狀態等使用者處理）。
   function scheduleGate() {
     const st = accessState();
     if (st === 'waiting') schedule(cfg.joining ? RETRY_MS[0] : waitDelay(now() - cfg.wait.at));
-    else if (st === 'revoked') schedule(IDLE_MS);
+    else if (st === 'revoked' || st === 'dup') schedule(IDLE_MS);
   }
 
   // 每一次同步的回應都看一下：和雲端的時間差，以及這台現在的名稱。
@@ -547,7 +628,7 @@ export function createSync(deps) {
     if (!cfg) return Promise.resolve();
     if (running) return running;
     const st = accessState();
-    if (st === 'waiting' || st === 'revoked') {
+    if (st === 'waiting' || st === 'revoked' || st === 'dup') {
       cancel();
       return runGate();
     }
@@ -596,17 +677,30 @@ export function createSync(deps) {
     if (!link) throw syncError('format', '連結碼不對');
     if (linked()) throw new Error('這台已經連結了，要先解除連結');
     const saved = config.get() || {};
-    const deviceId = saved.deviceId || uid();
+    let deviceId = saved.deviceId || uid();
     // 裝置密碼只給原本那一支小程式用；連到另一支就重新產生。
-    const secret = saved.secret && saved.dep === link.dep ? saved.secret : makeSecret();
+    let secret = saved.secret && saved.dep === link.dep ? saved.secret : makeSecret();
     const name = cleanName(options && options.name) || (typeof saved.name === 'string' ? saved.name : '');
     cancel();
     cfg = null;
+    const join = function () {
+      return guarded(function () {
+        return send(link.dep, { v: 2, op: 'join', invite: link.key, device: Object.assign(identity(deviceId, secret), { name: name }) });
+      });
+    };
     // 先把身分存起來再申請：回應如果在半路不見，下次用同一組密碼再申請，才對得上同一列。
     config.set({ deviceId: deviceId, secret: secret, dep: link.dep });
     let res;
     try {
-      res = await send(link.dep, { v: 2, op: 'join', invite: link.key, device: { id: deviceId, secret: secret, name: name } });
+      res = await join();
+      if (res.state === 'dup') {
+        // 留在這台的身分因為重複使用被雲端停用了：不能再用，換一組新的去申請。
+        dropTicket(deviceId);
+        deviceId = uid();
+        secret = makeSecret();
+        config.set({ deviceId: deviceId, secret: secret, dep: link.dep });
+        res = await join();
+      }
     } catch (e) {
       // 小程式看不懂第 2 版（還沒更新）：照舊的方式登記。
       if (e.code === 'request' && e.need === undefined) {
@@ -642,7 +736,7 @@ export function createSync(deps) {
       if (!linked()) {
         // 申請過、還沒連結（等待核准、被取消…）：接著問。
         emit();
-        if (accessState() === 'waiting' || accessState() === 'revoked') schedule(0);
+        if (accessState() === 'waiting' || accessState() === 'revoked' || accessState() === 'dup') schedule(0);
         return;
       }
       // 上次收資料的時候還是舊版：從頭再收一次。資料是「比較新的才採用」，重收不會弄亂。
@@ -674,7 +768,7 @@ export function createSync(deps) {
     shareCode: async function () {
       if (!linked()) return '';
       if (cfg.v !== 2) return formatLinkCode({ dep: cfg.dep, key: cfg.key });
-      const res = await send(cfg.dep, { v: 2, op: 'invite', device: me() });
+      const res = await guarded(function () { return send(cfg.dep, { v: 2, op: 'invite', device: me() }); });
       return formatLinkCode({ dep: cfg.dep, key: res.invite });
     },
 
@@ -732,7 +826,7 @@ export function createSync(deps) {
     // 馬上問一次「核准了沒」（回到畫面、網路恢復、按「重新檢查」時）。做完回傳 access()。
     checkNow: function () {
       const st = accessState();
-      if (st !== 'waiting' && st !== 'revoked') return Promise.resolve(access());
+      if (st !== 'waiting' && st !== 'revoked' && st !== 'dup') return Promise.resolve(access());
       cancel();
       return run().then(access);
     },
@@ -753,6 +847,7 @@ export function createSync(deps) {
     reapply: async function (options) {
       if (!cfg || cfg.v !== 2 || !cfg.invite) throw syncError('invite');
       if (options && options.asNew) {
+        dropTicket(cfg.deviceId);
         cfg.deviceId = uid();
         cfg.secret = makeSecret();
       }
@@ -768,6 +863,55 @@ export function createSync(deps) {
       return access();
     },
 
+    // 這個裝置被雲端停用了（同一個身分有兩支手機在用）：這台換一組新的身分，用連結碼重新申請。
+    // 這台的商品、交易、還沒上傳的資料都留著，仍然算已連結；擁有人核准新的那一列之後拿到新的代號，接著同步。
+    // 連結碼不對、連不上雲端會丟出錯誤，這台維持原狀（還是已停用），可以再試。做完回傳 access()。
+    renew: async function (text) {
+      const link = parseLinkCode(text);
+      if (!link) throw syncError('format', '連結碼不對');
+      if (!cfg || cfg.v !== 2 || !linked() || accessState() !== 'dup') throw new Error('這台現在不需要換新的身分');
+      if (link.dep !== cfg.dep) throw syncError('format', '這組連結碼是另一份資料的。請用這台原本連結的那一份試算表的連結碼。');
+      cancel();
+      if (running) {
+        try { await running; } catch (ignore) { /* 做到哪裡算哪裡 */ }
+      }
+      cancel();
+      let res;
+      try {
+        if (!cfg || accessState() !== 'dup') throw new Error('這台現在不需要換新的身分');
+        if (!renewing) renewing = { id: uid(), secret: makeSecret() };
+        const next = renewing;
+        const name = cfg.name || '';
+        res = await guarded(function () {
+          return send(link.dep, { v: 2, op: 'join', invite: link.key, device: Object.assign(identity(next.id, next.secret), { name: name }) });
+        });
+      } catch (e) {
+        // 沒有換成：照原本的狀態繼續每分鐘問一次。
+        if (cfg) scheduleGate();
+        throw e;
+      }
+      // 申請送到了：從這裡起這台就是新的身分。
+      dropTicket(cfg.deviceId);
+      cfg.deviceId = renewing.id;
+      cfg.secret = renewing.secret;
+      cfg.invite = link.key;
+      delete cfg.check;
+      delete cfg.wait;
+      delete cfg.revoked;
+      renewing = null;
+      gateFailures = 0;
+      applyState(res);
+      if (accessState() === 'none' && linked()) {
+        // 馬上就核准了（平常不會，要等擁有人打勾）：接著同步。
+        emit();
+        await run();
+        return access();
+      }
+      scheduleGate();
+      emit();
+      return access();
+    },
+
     // 解除連結：這台的資料留著，不再同步。這台的識別碼也留著，之後連回來還是同一個代號。
     // options.forget：連識別碼也丟掉（清除全部資料時用——流水號歸零了，不能再沿用同一個代號）。
     unlink: async function (options) {
@@ -778,8 +922,13 @@ export function createSync(deps) {
       cancel();
       const keep = identityOf(cfg || config.get());
       cfg = null;
-      if (keep && !(options && options.forget)) config.set(keep);
-      else config.clear();
+      renewing = null;
+      if (keep && !(options && options.forget)) {
+        config.set(keep);
+      } else {
+        config.clear();
+        if (tickets) tickets.clear();
+      }
       store.setSync(null);
       await store.clearSyncState();
       state = 'off';

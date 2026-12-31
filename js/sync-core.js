@@ -224,3 +224,11 @@ export function waitDelay(elapsedMs) {
   if (!(elapsedMs >= 120000)) return 5000;
   return elapsedMs < 600000 ? 15000 : 60000;
 }
+
+// ---------- 號碼牌 ----------
+
+// 號碼牌的樣子（和小程式收的一樣）：16 到 64 個英文、數字、底線、減號。
+// 一個裝置身分只給一支手機用：規則在小程式（apps-script/Code.gs「號碼牌」那一段）。
+export function isTicket(text) {
+  return typeof text === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(text);
+}
