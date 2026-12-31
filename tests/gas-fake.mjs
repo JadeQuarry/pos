@@ -212,6 +212,8 @@ function fakeSheet(name) {
         },
         setWrap: () => range,
         getNote: () => sheet.notes[row + ',' + col] || '',
+        // 這個模型裡沒有公式（寫進去的都當成文字或數值），所以一律是空字串——和真的試算表上「不是公式的格子」一樣。
+        getFormula: () => '',
         setValues: (values) => {
           if (sheet.book) sheet.book.maybeFail('setValues:' + sheet.name);
           sheet.calls.setValues += 1;
