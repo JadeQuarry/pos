@@ -29,8 +29,27 @@ function fakeSheet(name) {
     notes: {},              // 註解：'列,欄' → 文字
     hidden: false,
     widths: {},
-    calls: { getValues: 0, setValues: 0, deleteRow: 0 },   // 這個分頁被讀、被寫、被刪列各幾次（測試用）
+    calls: { getValues: 0, setValues: 0, deleteRow: 0, setTabColor: 0, setNote: 0 },   // 這個分頁被讀、被寫、被刪列、改標籤顏色、寫註解各幾次（測試用）
     getName: () => sheet.name,
+    tabColor: null,         // 分頁標籤的顏色（null 是沒有設）
+    setTabColor: (color) => {
+      if (sheet.book) sheet.book.maybeFail('setTabColor:' + sheet.name);
+      sheet.calls.setTabColor += 1;
+      sheet.tabColor = color === null || color === undefined ? null : String(color);
+      return sheet;
+    },
+    getTabColor: () => sheet.tabColor,
+    // 一次刪掉連續幾列（從 row 開始往下 count 列）。
+    deleteRows: (row, count) => {
+      if (sheet.book) sheet.book.maybeFail('deleteRows:' + sheet.name);
+      if (row < 1 || count < 1 || row + count - 1 > sheet.maxRows) throw new Error(OUTSIDE);
+      for (let n = 0; n < count; n++) {
+        if (sheet.book) sheet.book.failingOff = true;
+        try { sheet.deleteRow(row); } finally { if (sheet.book) sheet.book.failingOff = false; }
+        sheet.calls.deleteRow -= 1;
+      }
+      return sheet;
+    },
     hideSheet: () => { sheet.hidden = true; return sheet; },
     isSheetHidden: () => sheet.hidden,
     setColumnWidth: (col, px) => { sheet.widths[col] = px; return sheet; },
@@ -185,7 +204,13 @@ function fakeSheet(name) {
           return rows === 1 && cols === 1 ? first : first + ':' + letters(col + cols - 1) + (row + rows - 1);
         },
         getNumberFormat: () => { const f = formatAt(row, col); return f === undefined ? '0.###############' : f; },
-        setNote: (text) => { each((r, c) => { sheet.notes[r + ',' + c] = String(text); }); return range; },
+        setNote: (text) => {
+          if (sheet.book) sheet.book.maybeFail('setNote:' + sheet.name);
+          sheet.calls.setNote += 1;
+          each((r, c) => { sheet.notes[r + ',' + c] = String(text); });
+          return range;
+        },
+        setWrap: () => range,
         getNote: () => sheet.notes[row + ',' + col] || '',
         setValues: (values) => {
           if (sheet.book) sheet.book.maybeFail('setValues:' + sheet.name);
@@ -248,10 +273,17 @@ export function loadScript(options) {
   const propOps = [];       // 讀寫過哪些指令碼屬性
   // 測試用：讓某一種動作在第 n 次呼叫時失敗一次（模擬 Google 那邊做到一半出錯）。
   const failing = {};
+  const failText = {};
   const maybeFail = (key) => {
+    if (book.failingOff) return;
     if (!Object.prototype.hasOwnProperty.call(failing, key)) return;
     failing[key] -= 1;
-    if (failing[key] === 0) { delete failing[key]; throw new Error('測試故意讓這一步失敗：' + key); }
+    if (failing[key] === 0) {
+      delete failing[key];
+      const text = failText[key];
+      delete failText[key];
+      throw new Error(text === undefined ? '測試故意讓這一步失敗：' + key : text);
+    }
   };
   const totalCells = () => Object.keys(sheets).reduce((sum, key) => sum + sheets[key].maxRows * sheets[key].maxCols, 0);
 
@@ -325,7 +357,10 @@ export function loadScript(options) {
     getId: () => 'FAKEspreadsheetID_0123456789-abcdefghij',
     getSheetByName: (name) => sheets[name] || null,
     getSheets: () => Object.keys(sheets).map((key) => sheets[key]),
-    insertSheet: (name) => {
+    getNumSheets: () => Object.keys(sheets).length,
+    insertSheet: (name, index) => {
+      maybeFail('insertSheet');
+      if (index !== undefined && (index < 0 || index > Object.keys(sheets).length)) throw new Error('分頁的位置超出範圍');
       if (sheets[name]) throw new Error('已經有叫「' + name + '」的分頁');
       if (totalCells() + 1000 * 26 > book.cellLimit) throw new Error('This action would increase the number of cells in the workbook above the limit.');
       sheets[name] = fakeSheet(name);
@@ -377,7 +412,7 @@ export function loadScript(options) {
     },
     // propOps：小程式讀寫過哪些指令碼屬性（'get:KEY'、'set:KEY'、'delete:KEY'）。Google 對讀寫次數有每日上限，測試用它來數。
     PropertiesService: { getScriptProperties: () => ({
-      getProperty: (k) => { propOps.push('get:' + k); return Object.prototype.hasOwnProperty.call(props, k) ? props[k] : null; },
+      getProperty: (k) => { maybeFail('getProperty:' + k); propOps.push('get:' + k); return Object.prototype.hasOwnProperty.call(props, k) ? props[k] : null; },
       setProperty: (k, v) => { propOps.push('set:' + k); if (opts.failProperty && opts.failProperty(k, v)) throw new Error('寫入指令碼屬性失敗（測試故意的）'); props[k] = String(v); },
       deleteProperty: (k) => { propOps.push('delete:' + k); delete props[k]; }
     }) },
@@ -436,7 +471,8 @@ export function loadScript(options) {
     propOps: propOps,
     totalCells: totalCells,
     // 讓 key 這種動作在第 nth 次呼叫時失敗一次。key：'deleteSheet'、'setName'、'setValues:分頁名稱'、'deleteColumns:分頁名稱'、'deleteRow:分頁名稱'。
-    failAt: (key, nth) => { failing[key] = nth; },
+    // 第三個參數：失敗時的訊息（沒給就是「測試故意讓這一步失敗：…」）。
+    failAt: (key, nth, text) => { failing[key] = nth; if (text !== undefined) failText[key] = text; },
     // 模擬裝置送來的一次請求，回傳解析後的 JSON。
     post: (body) => {
       const out = api.doPost({ postData: { contents: typeof body === 'string' ? body : JSON.stringify(body) } });

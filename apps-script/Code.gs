@@ -1219,6 +1219,58 @@ function headRangeA1(col, count) {
   return count === 1 ? letters(col) + '1' : letters(col) + '1:' + letters(col + count - 1) + '1';
 }
 
+// ---------- 問題紀錄：線上出錯時寫給擁有人看的字（不依賴 Google 的服務）----------
+//
+// 裝置同步是在 Google 那邊執行的；出錯時寫進「執行紀錄」的字，一般的專案在「執行項目」裡看不到
+// （那一列的「Cloud 記錄檔」是灰的）。所以另外寫一份在試算表的「問題紀錄」分頁，擁有人打開試算表就看得到。
+
+var PROBLEM_TEXT = 500;        // 原因最多寫這麼多字
+var PROBLEM_FRAMES = 5;        // 出錯的位置最多寫幾層
+var PROBLEM_HIDDEN = '〔已遮住〕';
+
+// 出錯的原因 → 寫進格子的一行字：訊息＋在程式的哪裡（函式:行號，從最裡面往外）。
+// hide：不能寫出來的字（連結碼、裝置密碼）；訊息裡如果有，整段換掉。太短的（不到 6 個字）不算，免得一般的字也被換掉。
+// 先遮再截斷：被截一半的連結碼才不會漏出去。
+function problemText(err, hide) {
+  var text;
+  if (err && typeof err === 'object' && err.message !== undefined) {
+    text = String(err.name || 'Error') + ': ' + String(err.message);
+    var frames = [];
+    var lines = typeof err.stack === 'string' ? err.stack.split('\n') : [];
+    for (var n = 0; n < lines.length && frames.length < PROBLEM_FRAMES; n++) {
+      var m = /^\s*at\s+(?:async\s+|new\s+)?([^\s(]+)\s+\(.*:(\d+):\d+\)\s*$/.exec(lines[n]);
+      if (m) frames.push(m[1] + ':' + m[2]);
+    }
+    if (frames.length > 0) text += '（' + frames.join(' ← ') + '）';
+  } else {
+    text = String(err);
+  }
+  text = text.replace(/\s*[\r\n]+\s*/g, ' ');
+  (hide || []).forEach(function (one) {
+    if (typeof one === 'string' && one.length >= 6) text = text.split(one).join(PROBLEM_HIDDEN);
+  });
+  if (text.length > PROBLEM_TEXT) text = text.slice(0, PROBLEM_TEXT - 1) + '…';
+  return text;
+}
+
+// 「商品」分頁自動跟上的結果，寫給人看：只寫有變的。
+function followWords(done) {
+  var parts = [];
+  if (done && done.sets > 0) parts.push('改 ' + done.sets + ' 列');
+  if (done && done.adds > 0) parts.push('加 ' + done.adds + ' 列');
+  if (done && done.drops > 0) parts.push('拿掉 ' + done.drops + ' 列');
+  if (done && done.list) parts.push('優惠名單有更新');
+  return parts.length > 0 ? parts.join('、') : '沒有要改的';
+}
+
+// 「品名」那一格的提示，最後一行如果是「上次自動跟上：…」，把那一行找出來（重畫分頁時要留著）。沒有就回空字串。
+var FOLLOW_LINE = '上次自動跟上：';
+function followLineOf(note) {
+  var lines = String(note === undefined || note === null ? '' : note).split('\n');
+  var last = lines[lines.length - 1];
+  return last.indexOf(FOLLOW_LINE) === 0 ? last : '';
+}
+
 // ---------- 以下只在 Google Apps Script 裡執行 ----------
 
 // 分頁的列數不夠就先往下加。新分頁只有 1000 列，直接寫到格子外面會出錯。
@@ -1454,11 +1506,78 @@ function doPost(e) {
     followAfter_(APPS[name], name, req, answer, env, started);
     return answer_(answer);
   } catch (err) {
-    // 原因寫進執行紀錄（只有擁有人在 Apps Script 的「執行項目」看得到），查問題用。不寫請求的內容。
+    // 原因寫進執行紀錄，也記到試算表的「問題紀錄」分頁（執行紀錄在一般的專案看不到）。查問題用，不寫請求的內容。
     console.error('同步請求處理失敗：' + (err && err.stack ? err.stack : String(err)));
+    noteProblem_(name, '同步', err, [req.invite, req.key, req.device && req.device.secret]);
     return answer_(refuse('server'));
   } finally {
     lock.releaseLock();
+  }
+}
+
+// ---------- 問題紀錄：寫進試算表（規則在上面「問題紀錄：線上出錯時寫給擁有人看的字」）----------
+
+var PROBLEM_SHEET = '問題紀錄';
+var PROBLEM_HEAD = ['時間', '哪一套', '哪裡出問題', '原因', '次數', '最近一次'];
+var PROBLEM_KEEP = 200;        // 最多留最近這麼多列，舊的先刪
+
+// 記一筆問題。name：哪一套 App（'pos'、'stock'）；where：哪裡出問題；err：丟出來的錯誤；hide：不能寫出來的字。
+// 平常沒有這個分頁，第一次出問題才建立（放在最後面）。同樣的問題連續發生只記一列：次數加一、「最近一次」更新。
+// 這裡做不成（例如試算表滿了）就算了，只寫執行紀錄；絕對不能影響回給裝置的內容，所以整段包起來。
+function noteProblem_(name, where, err, hide) {
+  try {
+    var book = SpreadsheetApp.getActiveSpreadsheet();
+    var now = Utilities.formatDate(new Date(), book.getSpreadsheetTimeZone(), LOG_TIME);
+    var label = Object.prototype.hasOwnProperty.call(APPS, name) ? APPS[name].name : String(name);
+    // 連結碼也遮住（裝置送來的那一份之外，這裡自己存的那一份）。讀不到就算了：出問題的可能正是指令碼屬性，還是要記得下來。
+    var secrets = (hide || []).slice();
+    try {
+      secrets.push(PropertiesService.getScriptProperties().getProperty('KEY'));
+    } catch (unread) {
+      secrets.push(null);
+    }
+    var text = problemText(err, secrets);
+    var width = PROBLEM_HEAD.length;
+    var sheet = book.getSheetByName(PROBLEM_SHEET);
+    if (!sheet) {
+      sheet = book.insertSheet(PROBLEM_SHEET, book.getNumSheets());
+      trimColumns_(sheet, width);
+      sheet.getRange(1, 1, sheet.getMaxRows(), width).setNumberFormat('@');
+      sheet.getRange(1, 1, 1, width).setValues([PROBLEM_HEAD]);
+      sheet.setFrozenRows(1);
+      sheet.setColumnWidth(1, 150);
+      sheet.setColumnWidth(2, 100);
+      sheet.setColumnWidth(3, 140);
+      sheet.setColumnWidth(4, 620);
+      sheet.setColumnWidth(5, 50);
+      sheet.setColumnWidth(6, 150);
+      sheet.getRange(1, 4, sheet.getMaxRows(), 1).setWrap(true);
+    } else if (sheet.getLastRow() === 0) {
+      // 被整頁清空了（連標題列）：當成要重新開始記，把標題列補回去。
+      ensureRows_(sheet, 2);
+      sheet.getRange(1, 1, 1, width).setNumberFormat('@').setValues([PROBLEM_HEAD]);
+    } else {
+      var head = sheet.getRange(1, 1, 1, width).getValues()[0];
+      for (var c = 0; c < width; c++) {
+        if (String(head[c]) !== PROBLEM_HEAD[c]) {
+          console.error('「問題紀錄」分頁不是這支小程式建立的樣子，這一次的問題沒有寫進去');
+          return;
+        }
+      }
+    }
+    var last = sheet.getLastRow();
+    if (last >= 2) {
+      var prev = sheet.getRange(last, 1, 1, width).getValues()[0];
+      if (String(prev[1]) === label && String(prev[2]) === where && String(prev[3]) === text) {
+        sheet.getRange(last, 5, 1, 2).setNumberFormat('@').setValues([[String((Number(prev[4]) || 1) + 1), now]]);
+        return;
+      }
+    }
+    ensureRows_(sheet, last + 1);
+    sheet.getRange(last + 1, 1, 1, width).setNumberFormat('@').setValues([[now, label, where, text, '1', now]]);
+    if (last > PROBLEM_KEEP) sheet.deleteRows(2, last - PROBLEM_KEEP);
+  } catch (again) {
+    console.error('問題紀錄寫不進去：' + (again && again.stack ? again.stack : String(again)));
   }
 }
 
@@ -1751,7 +1870,10 @@ function drawProducts_(sheet, products, catalog) {
   sheet.setColumnWidth(PCOL.star, 50);
   sheet.setColumnWidth(PCOL.promo, 200);
   sheet.setColumnWidth(PCOL.del, 50);
-  sheet.getRange(1, 1).setNote(PRODUCT_NOTE);
+  // 提示：說明之外，「上次自動跟上」那一行留著；沒跟上的提醒拿掉（這一頁現在是最新的了），標籤變回原來的顏色。
+  var kept = followLineOf(sheet.getRange(1, 1).getNote());
+  sheet.getRange(1, 1).setNote(PRODUCT_NOTE + (kept ? '\n\n' + kept : ''));
+  if (isFollowRed_(sheet)) sheet.setTabColor(null);
 }
 
 // 新商品的編號：g 加 19 個十六進位的字（App 自己產生的編號不會長這樣，不會撞在一起）。
@@ -1851,19 +1973,54 @@ function followAfter_(app, name, req, answer, env, started) {
       if (fresh) props.setProperty(key, '0');
       return;
     }
+    var book = SpreadsheetApp.getActiveSpreadsheet();
     try {
-      var done = followProducts_(SpreadsheetApp.getActiveSpreadsheet(), app, env);
+      var done = followProducts_(book, app, env);
       props.deleteProperty(key);
+      var changed = !!done && (done.sets > 0 || done.adds > 0 || done.drops > 0 || done.list);
       // 只寫數量，不寫商品的內容。
-      if (done && (done.sets > 0 || done.adds > 0 || done.drops > 0 || done.list)) console.log('商品表自動跟上：' + JSON.stringify(done));
+      if (changed) console.log('商品表自動跟上：' + JSON.stringify(done));
+      // 有改到東西、或這一次是把先前沒做成的補起來（或標籤還是紅的）：在分頁上寫「上次自動跟上」，標籤變回原來的顏色。
+      if (done) markFollow_(book, app, env, done, false, changed || Number(waiting) > 0);
     } catch (err) {
       var tries = (Number(waiting) || 0) + 1;
       console.error('商品表自動跟上沒有完成（第 ' + tries + ' 次）：' + (err && err.stack ? err.stack : String(err)));
       if (tries >= FOLLOW_TRIES) props.deleteProperty(key);
       else props.setProperty(key, String(tries));
+      noteProblem_(name, '商品表自動跟上', err, []);
+      markFollow_(book, app, env, null, true, true);
     }
   } catch (err) {
     console.error('商品表自動跟上沒有完成：' + (err && err.stack ? err.stack : String(err)));
+    noteProblem_(name, '商品表自動跟上', err, []);
+  }
+}
+
+// 把自動跟上的結果寫在「商品」分頁上，擁有人打開就看得到：
+// 做成了 → 「品名」那一格的提示最後一行寫「上次自動跟上：時間（改了什麼）」，分頁的標籤變回原來的顏色；
+// 沒做成 → 標籤變紅，提示最後一行寫提醒（原因在「問題紀錄」分頁）。
+// 這一步自己出錯不算「沒跟上」（表已經是對的了），所以包起來，只寫執行紀錄。
+// force：一定要寫（有改到東西、出錯、或補做成功）。沒有 force 的時候，只有標籤還是我們設的紅色才寫（表已經是最新的，把提醒拿掉）。
+// 擁有人自己把標籤設成別的顏色的話不去動它：只有我們設的那個紅色才會被改回來。
+var FOLLOW_RED = '#d93025';
+function isFollowRed_(sheet) {
+  return String(sheet.getTabColor() || '').toLowerCase() === FOLLOW_RED;
+}
+function markFollow_(book, app, env, done, bad, force) {
+  try {
+    var sheet = book.getSheetByName(app.products);
+    if (!sheet) return;
+    var red = isFollowRed_(sheet);
+    if (!force && !red) return;
+    var when = env.logTime(env.now());
+    var line = bad
+      ? '⚠ ' + when + ' 各台的修改沒有帶上來，這一頁可能不是最新的。請按「POS 共用 → 商品表 → 重新整理」；原因記在「' + PROBLEM_SHEET + '」分頁。'
+      : FOLLOW_LINE + when + '（' + followWords(done) + '）';
+    sheet.getRange(1, 1).setNote(PRODUCT_NOTE + '\n\n' + line);
+    if (bad) sheet.setTabColor(FOLLOW_RED);
+    else if (red) sheet.setTabColor(null);
+  } catch (err) {
+    console.error('「商品」分頁的狀態沒有寫上去：' + (err && err.stack ? err.stack : String(err)));
   }
 }
 
@@ -2186,6 +2343,7 @@ if (typeof module !== 'undefined') {
     PRODUCT_HEAD: PRODUCT_HEAD, priceOf: priceOf, cellText: cellText, newCatalog: newCatalog, productCells: productCells, readProductRow: readProductRow,
     planProducts: planProducts, pendingProducts: pendingProducts, orderProducts: orderProducts,
     PCOL: PCOL, changedOf: changedOf, followPlan: followPlan, touchesProducts: touchesProducts, headRangeA1: headRangeA1,
-    planText: planText, sentText: sentText, errorsText: errorsText, readCatalog: readCatalog, appendDocs: appendDocs
+    planText: planText, sentText: sentText, errorsText: errorsText, readCatalog: readCatalog, appendDocs: appendDocs,
+    problemText: problemText, followWords: followWords, followLineOf: followLineOf
   };
 }

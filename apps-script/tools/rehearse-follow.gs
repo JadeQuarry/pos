@@ -8,7 +8,10 @@ function tryFollowTmp() {
   var KEYS = ['SWAP_', 'EPOCH_', 'FLOOR_', 'TOP_', 'FOLLOW_'];
   var book = SpreadsheetApp.getActiveSpreadsheet();
   var props = PropertiesService.getScriptProperties();
-  var mine = [app.products, app.log, app.log + TEMP_SUFFIX, app.devices2, app.devices];
+  // 演練裡會故意讓它出錯；出錯時寫的「問題紀錄」也導到暫時的分頁，正式的那一個不碰。
+  var PROBLEMS = 'tmp-演練-問題紀錄';
+  var realProblems = PROBLEM_SHEET;
+  var mine = [app.products, app.log, app.log + TEMP_SUFFIX, app.devices2, app.devices, PROBLEMS];
   var names = function () { return book.getSheets().map(function (s) { return s.getName(); }); };
   var report = {};
   var beforeNames = names();
@@ -72,6 +75,7 @@ function tryFollowTmp() {
     throw new Error('表上找不到 ' + id);
   };
 
+  PROBLEM_SHEET = PROBLEMS;
   try {
     var product = function (id, name, barcode, category, price, at, more) {
       var v = { id: id, barcode: barcode, name: name, category: category, price: price, promoId: null, createdAt: 1000, updatedAt: at };
@@ -170,6 +174,7 @@ function tryFollowTmp() {
   } catch (err) {
     report.error = String(err && err.stack ? err.stack : err);
   } finally {
+    PROBLEM_SHEET = realProblems;
     // 收拾：暫時的分頁與屬性全部拿掉，再看正式的東西是不是原樣。
     var stuck = [];
     mine.forEach(function (n) {
