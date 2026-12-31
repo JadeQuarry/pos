@@ -94,7 +94,7 @@ export async function startHarness() {
 }
 
 // 多台共用：把送往 Google 的連線交給假雲端（tests/mock-cloud.mjs 的 createCloud）。
-// target 可以是頁面或瀏覽器環境。cloud.offline = true 時讓連線失敗；cloud.requests 記下每一次連線。
+// target 可以是頁面或瀏覽器環境。cloud.offline = true 時讓連線失敗；cloud.requests 記下每一次連線；cloud.hold 見下面。
 export async function routeCloud(target, cloud) {
   const context = typeof target.context === 'function' ? target.context() : target;
   cloud.requests = cloud.requests || [];
@@ -106,6 +106,8 @@ export async function routeCloud(target, cloud) {
     try { body = JSON.parse(request.postData() || ''); } catch (e) { body = null; }
     let result;
     try { result = cloud.handle(body); } catch (e) { await route.abort('failed'); return; }
+    // cloud.hold：測試給的 Promise。雲端已經處理完，回應先拖著，等它完成才送到（排出「回應還在路上」的情況）。
+    if (cloud.hold) await cloud.hold;
     await route.fulfill({
       status: 200,
       contentType: 'application/json; charset=utf-8',

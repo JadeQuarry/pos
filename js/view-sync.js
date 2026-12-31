@@ -668,6 +668,8 @@ export function initSync(ctx) {
     lastGate = acc.state;
     // 正在換新的身分：狀態會從「已停用」變成「等待核准」，結果由那一段自己說，這裡不重複提示。
     if (renewBusy) return;
+    // 「換新的身分」的視窗開著，這台卻已經不是停用了（擁有人把勾打回去、這台恢復了）：不用換了，視窗關掉。
+    if (dlgRenew.open && acc.state !== 'dup') closeDialog(dlgRenew);
     if (dlgLink.open && step === 'wait' && !busy) {
       if (acc.state === 'granted') { enterReady(acc.rows); return; }
       if (acc.state === 'waiting' || acc.state === 'revoked') { showWait(acc); return; }

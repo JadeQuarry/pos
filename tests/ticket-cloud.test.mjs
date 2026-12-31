@@ -147,7 +147,8 @@ test('第一張號碼牌的回應就不見了（手機還是空的）：再來�
   const res = hello(c, A, '');
   assert.equal(res.state, 'approved');
   assert.equal(res.t, T(2));
-  assert.deepEqual(c.tickets[A.id], { c: mark(T(2)), p: '', at: c.clock.at });
+  // 同一毫秒發的第二張：時間比第一張大 1（後發的一定比較大）。
+  assert.deepEqual(c.tickets[A.id], { c: mark(T(2)), p: '', at: c.clock.at + 1 });
   assert.equal(sync(c, A, T(2)).ok, true);
   assert.equal(c.dups.length, 0);
 });
@@ -179,7 +180,8 @@ test('兩支手機拿著同一張號碼牌：換號之後，先拿到新號碼�
   assert.equal(c.devices[0].ok, false, '勾被拿掉了');
   assert.deepEqual(c.dups, [{ id: A.id, code: 'A', name: '櫃台' }]);
   assert.equal(c.flagged[A.id], true);
-  assert.deepEqual(c.tickets[A.id], { dup: c.clock.at });
+  // 停用的記錄：什麼時候停用的，以及最後一張號碼牌發的時間（之後重新發的次序要比它大）。
+  assert.deepEqual(c.tickets[A.id], { dup: c.clock.at, at: c.clock.at - MIN });
   // 之後兩支都一樣：不能同步，問狀態得到「已停用」。
   [T(2), T(3), t1, ''].forEach((ticket) => {
     assert.deepEqual(sync(c, A, ticket), { ok: false, error: 'dup' }, ticket);
@@ -399,7 +401,7 @@ test('換號的那一次請求如果被拒絕（資料格式不對）：回應�
   const t1 = approved(c, A);
   c.wait(5 * MIN);
   const res = sync(c, A, t1, [{ k: 'nope', i: 'x', a: 1, v: {} }]);
-  assert.deepEqual(res, { ok: false, error: 'request', t: T(2) });
+  assert.deepEqual(res, { ok: false, error: 'request', t: T(2), tn: c.clock.at });
   assert.equal(sync(c, A, T(2)).ok, true);
   assert.equal(c.dups.length, 0);
 });
@@ -419,7 +421,7 @@ test('要連結碼（invite）也會換號，回應同時帶連結碼與新的�
   const c = cloud();
   const t1 = approved(c, A);
   c.wait(5 * MIN);
-  assert.deepEqual(invite(c, A, t1), { ok: true, invite: KEY, t: T(2) });
+  assert.deepEqual(invite(c, A, t1), { ok: true, invite: KEY, t: T(2), tn: c.clock.at });
 });
 
 test('記錄壞掉（被改成看不懂的樣子）：當成沒有記錄，帶什麼來都收、重新發', () => {
@@ -440,4 +442,97 @@ test('發的時間看不懂（不是數字）：當成該換了', () => {
   const t1 = approved(c, A);
   c.tickets[A.id].at = 'x';
   assert.equal(sync(c, A, t1).t, T(2));
+});
+
+// ---------- 發號的次序（tn） ----------
+// 同一支手機開兩個畫面時，兩個回應到的先後可能和發號的先後相反。手機要知道哪一張比較新，才不會讓舊的蓋掉新的。
+
+test('每一張號碼牌都附上發的時間（tn），和記錄裡的一樣；這一次沒有發，回應裡就沒有 tn', () => {
+  const c = cloud();
+  join(c, A, '');
+  c.approve(A.id);
+  const first = hello(c, A, '');
+  assert.equal(first.t, T(1));
+  assert.equal(first.tn, c.clock.at);
+  assert.equal(c.tickets[A.id].at, first.tn);
+  c.wait(MIN);
+  const same = sync(c, A, T(1));
+  assert.equal(same.ok, true);
+  assert.equal('t' in same, false);
+  assert.equal('tn' in same, false);
+  c.wait(5 * MIN);
+  const next = sync(c, A, T(1));
+  assert.equal(next.t, T(2));
+  assert.equal(next.tn, c.clock.at);
+  assert.ok(next.tn > first.tn);
+  // 被拒絕的那一次如果換了號，一樣附上。
+  c.wait(5 * MIN);
+  const refused = c.handle({ v: 2, op: 'sync', device: dev(A, T(2)), since: -1 });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.t, T(3));
+  assert.equal(refused.tn, c.clock.at);
+});
+
+test('舊版 App（不帶號碼牌）的回應裡沒有 tn', () => {
+  const c = cloud();
+  join(c, A);
+  c.approve(A.id);
+  assert.equal('tn' in hello(c, A), false);
+  assert.equal('tn' in sync(c, A), false);
+});
+
+test('同一個裝置後發的一定比先發的大：時鐘沒有往前（同一毫秒、或倒退一點）就往後挪 1 毫秒', () => {
+  const c = cloud();
+  approved(c, A);
+  const at1 = c.tickets[A.id].at;
+  // 回應不見，手機帶空的再來（上一張是空的）：同一毫秒又發一張。
+  const again = hello(c, A, '');
+  assert.equal(again.t, T(2));
+  assert.equal(again.tn, at1 + 1);
+  assert.equal(c.tickets[A.id].at, at1 + 1);
+  // 時鐘倒退 3 秒（不同的伺服器差一點）：還是比上一張大。
+  c.clock.at -= 3000;
+  const third = hello(c, A, '');
+  assert.equal(third.t, T(3));
+  assert.equal(third.tn, at1 + 2);
+  assert.equal(c.tickets[A.id].at, at1 + 2);
+  // 時鐘追上之後照時鐘。
+  c.clock.at += 60000;
+  const later = hello(c, A, '');
+  assert.equal(later.tn, c.clock.at);
+});
+
+test('記錄裡的時間比現在晚了 5 分鐘以上（壞掉了，或時鐘被調過）：不跟著它；帶現在這一張來就當成該換了，照現在的時間發', () => {
+  const c = cloud();
+  const t1 = approved(c, A);
+  c.tickets[A.id].at = c.clock.at + 5 * MIN;
+  const res = sync(c, A, t1);
+  assert.equal(res.t, T(2));
+  assert.equal(res.tn, c.clock.at);
+  assert.equal(c.tickets[A.id].at, c.clock.at);
+  // 晚不到 5 分鐘（伺服器之間的時鐘差一點）：不算壞掉，還沒到換號的時間。
+  c.tickets[A.id].at = c.clock.at + 5 * MIN - 1;
+  assert.equal('t' in sync(c, A, T(2)), false);
+  // 這時要補發（帶上一張來）：比記錄裡的再大 1。
+  const again = sync(c, A, t1);
+  assert.equal(again.t, T(3));
+  assert.equal(again.tn, c.clock.at + 5 * MIN);
+  assert.equal(c.dups.length, 0);
+});
+
+test('被發現重複、擁有人把勾打回去之後重新發的那一張，次序還是比停用前發的大（停用的記錄留著最後發的時間）', () => {
+  const c = cloud();
+  const t1 = approved(c, A);
+  c.wait(5 * MIN);
+  assert.equal(sync(c, A, t1).t, T(2));
+  const third = sync(c, A, t1);                       // 同一毫秒補發：比第二張大 1
+  assert.equal(third.t, T(3));
+  assert.equal(third.tn, c.clock.at + 1);
+  assert.deepEqual(sync(c, A, T(2)), { ok: false, error: 'dup' });
+  assert.deepEqual(c.tickets[A.id], { dup: c.clock.at, at: c.clock.at + 1 });
+  c.approve(A.id);
+  const back = hello(c, A, T(3));                     // 同一毫秒重新發
+  assert.equal(back.t, T(4));
+  assert.equal(back.tn, c.clock.at + 2);
+  assert.deepEqual(c.tickets[A.id], { c: mark(T(4)), p: mark(T(3)), at: c.clock.at + 2 });
 });

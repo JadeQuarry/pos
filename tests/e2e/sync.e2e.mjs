@@ -1540,9 +1540,13 @@ test('店名不再使用：設定裡沒有店名；這台以前存的、別台�
   await b.locator('#btnSyncLinkGo').click();
   await waitHidden(b, '#dlgSyncLink');
   await waitChip(b, '已同步');
-  // 用第二台的身分直接對雲端送一份「店名」（1.4.3 以前的版本改店名時會送這個）。
-  const me = await b.evaluate(() => { const v = JSON.parse(localStorage.getItem('pos-sync')); return { id: v.deviceId, secret: v.secret }; });
-  const sent = cloud.handle({ v: 2, app: 'pos', op: 'sync', since: 0, limit: 1, device: me, docs: [{ k: 'setting', i: 'shopName', a: Date.now(), v: { value: '舊版設的店名' } }] });
+  // 第三台是舊版的 App（1.4.3 以前改店名時會把店名送上雲端；那時候也還沒有號碼牌，所以請求裡不帶）。
+  // 不能借第二台的身分來送：第二台是新版，帶過號碼牌了，同一個身分再不帶號碼牌來，雲端不收（會說要先更新 App）。
+  const old = { id: 'olddevice0001-ABCDEF', secret: 'oldsecret0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ' };
+  const joined = cloud.handle({ v: 2, app: 'pos', op: 'join', invite: KEY, device: Object.assign({ name: '舊版手機' }, old) });
+  assert.equal(joined.ok, true, JSON.stringify(joined));
+  tickByCheck(cloud, joined.check);
+  const sent = cloud.handle({ v: 2, app: 'pos', op: 'sync', since: 0, limit: 1, device: old, docs: [{ k: 'setting', i: 'shopName', a: Date.now(), v: { value: '舊版設的店名' } }] });
   assert.equal(sent.ok, true, JSON.stringify(sent));
   assert.ok(cloud.rows.some((r) => r[3] === 'setting' && r[4] === 'shopName'), '店名應該已經在雲端（模擬舊版的裝置）');
 

@@ -193,9 +193,11 @@ function deviceStateOf(row, record) {
 //   · 還沒有記錄（第一次，或擁有人把勾打回去之後）：帶什麼來都收，發一張新的。
 //   · 是現在這一張：通過；發出去滿 TICKET_MS 就換一張，原本那張變成上一張。
 //   · 是上一張：通過，再發一張新的，剛才發的那張作廢（上次的回應在路上不見了；兩支手機共用身分時，後到的那支也走這裡）。
-//   · 兩張都不是：有另一支手機用同一個身分換過號碼牌了。把勾拿掉、記成 { dup }、通知擁有人。
+//   · 兩張都不是：有另一支手機用同一個身分換過號碼牌了。把勾拿掉、記成 { dup, at }、通知擁有人。
 // 兩支手機拿著同一張時：換號之後先來的拿到新的，後來的帶舊的來又換一張，先來的那支手上的就作廢了，下一次來就被發現。
 // 舊版 App（1.6.4 以前）不帶號碼牌：這一列還沒用過號碼牌就照舊；用過了就不收（不然拿掉就繞過去了）。
+// 每發一張，回應裡除了號碼牌（t）還附上發的時間（tn），同一個裝置後發的一定比較大：同一支手機開兩個畫面、
+// 回應到的先後和發號的先後相反時，手機靠它留下比較新的那一張（見 ticketTime）。
 // 完整的設計在 docs/2026-12-31-號碼牌設計.md。
 
 var TICKET_MS = 5 * 60 * 1000;                 // 號碼牌多久換一張
@@ -207,12 +209,12 @@ function ticketMark(ticket, env) {
   return env.hash(ticket).slice(0, TICKET_MARK);
 }
 
-// 把存著的記錄整理成三種：null（沒有，或看不懂）、{ dup }（因為重複被停用）、{ c, p, at }。
+// 把存著的記錄整理成三種：null（沒有，或看不懂）、{ dup, at }（因為重複被停用；at 是最後一張發的時間）、{ c, p, at }。
 function ticketRecordOf(env, id) {
   if (!env.ticketOf) return null;
   var raw = env.ticketOf(id);
   if (!raw || typeof raw !== 'object') return null;
-  if (raw.dup) return { dup: raw.dup };
+  if (raw.dup) return { dup: raw.dup, at: raw.at };
   if (typeof raw.c !== 'string' || raw.c === '') return null;
   return { c: raw.c, p: typeof raw.p === 'string' ? raw.p : '', at: raw.at };
 }
@@ -237,8 +239,17 @@ function dupNoteOf(row, when) {
     '確定另一支已經不用了，也可以直接把這一列的勾打回去。';
 }
 
+// 這一張號碼牌發的時間，同時是發號的次序（回應裡的 tn）：同一個裝置後發的一定比先發的大。
+// 同一支手機開兩個畫面時，兩個回應到的先後可能和發號的先後相反；手機靠這個數字留下比較新的那一張。
+// 時鐘沒有往前（同一毫秒，或不同的伺服器差一點）就比上一張大 1；記錄裡的時間離譜（比現在晚 TICKET_MS 以上）就不跟。
+function ticketTime(record, now) {
+  var last = record && typeof record.at === 'number' ? record.at : NaN;
+  return last >= now && last - now < TICKET_MS ? last + 1 : now;
+}
+
 // 核對一台已核准的裝置帶來的號碼牌。given：請求裡的號碼牌（undefined 是舊版 App，沒有帶）。
-// 回 { t }（通過；t 是新發的號碼牌，沒有換就是空字串）或 { error }（request 格式不對、update 要先更新 App、dup 被發現重複）。
+// 回 { t, at }（通過；t 是新發的號碼牌，沒有換就是空字串；at 是發的時間）
+// 或 { error }（request 格式不對、update 要先更新 App、dup 被發現重複）。
 function ticketGate(row, record, given, env) {
   if (!env.ticketOf) return { t: '' };
   if (given === undefined) {
@@ -255,27 +266,31 @@ function ticketGate(row, record, given, env) {
   }
   if (typeof given !== 'string' || (given !== '' && !TICKET_RE.test(given))) return { error: 'request' };
   var now = env.now();
+  var at = ticketTime(record, now);
   var mark = given === '' ? '' : ticketMark(given, env);
   var fresh;
   if (!record || !record.c) {
     fresh = env.newTicket();
-    env.setTicket(row.id, { c: ticketMark(fresh, env), p: mark, at: now });
+    env.setTicket(row.id, { c: ticketMark(fresh, env), p: mark, at: at });
     if (record && record.dup) env.dupCleared(row);
-    return { t: fresh };
+    return { t: fresh, at: at };
   }
   if (mark === record.c) {
-    if (now - record.at < TICKET_MS) return { t: '' };
+    // 發出去還不到 TICKET_MS：不換。發的時間看不懂、或比現在晚 TICKET_MS 以上（記錄壞掉了）：當成該換了。
+    var age = now - record.at;
+    if (age < TICKET_MS && age > -TICKET_MS) return { t: '' };
     fresh = env.newTicket();
-    env.setTicket(row.id, { c: ticketMark(fresh, env), p: record.c, at: now });
-    return { t: fresh };
+    env.setTicket(row.id, { c: ticketMark(fresh, env), p: record.c, at: at });
+    return { t: fresh, at: at };
   }
   if (mark === record.p) {
     fresh = env.newTicket();
-    env.setTicket(row.id, { c: ticketMark(fresh, env), p: record.p, at: now });
-    return { t: fresh };
+    env.setTicket(row.id, { c: ticketMark(fresh, env), p: record.p, at: at });
+    return { t: fresh, at: at };
   }
   env.setDevice(row.id, { ok: false });
-  env.setTicket(row.id, { dup: now });
+  // 停用的記錄留著最後一張發的時間：擁有人把勾打回去之後重新發的，次序還是比之前的大。
+  env.setTicket(row.id, { dup: now, at: record.at });
   env.dupFound(row);
   return { error: 'dup' };
 }
@@ -418,18 +433,25 @@ function handleRequest(req, env) {
   var record = ticketRecordOf(env, id);
   var state = deviceStateOf(mine, record);
   var issued = '';
+  var issuedAt = 0;
   if (state === 'approved') {
     var gate = ticketGate(mine, record, given, env);
     if (gate.error === 'dup') state = 'dup';
     else if (gate.error) return refuse(gate.error);
-    else issued = gate.t;
+    else {
+      issued = gate.t;
+      issuedAt = gate.at;
+    }
   }
   // 舊版 App 不認得「因為重複被停用」：對它說成已取消。
   if (state === 'dup' && given === undefined) state = 'revoked';
 
   var answer = serve(req, env, mine, state);
-  // 新發的號碼牌跟著這一次的回應走，不管這一次有沒有被拒絕：手機要拿得到。
-  if (issued !== '') answer.t = issued;
+  // 新發的號碼牌跟著這一次的回應走，不管這一次有沒有被拒絕：手機要拿得到。tn 是發的時間（見 ticketTime）。
+  if (issued !== '') {
+    answer.t = issued;
+    answer.tn = issuedAt;
+  }
   return answer;
 }
 

@@ -50,7 +50,7 @@ export function createCloud(options) {
     epoch: 0,          // 封存過幾次
     floor: 0,          // 最近一次封存的界線（毫秒）
     held: {},          // 自動核准時，被 revoke() 取消的那幾台
-    tickets: {},       // 號碼牌的記錄：識別碼 → { c, p, at }（打亂後的現在這一張、上一張、發的時間）或 { dup }
+    tickets: {},       // 號碼牌的記錄：識別碼 → { c, p, at }（打亂後的現在這一張、上一張、發的時間）或 { dup, at }（停用的時間、最後一張發的時間）
     ticketWrites: 0,   // 小程式寫了幾次號碼牌的記錄
     nextTicket: 1,
     dups: [],          // 小程式通知擁有人「這個裝置重複使用」：{ id, code, name }

@@ -116,7 +116,7 @@ async function clashed(picks) {
   const cloud = createCloud({ key: KEY, now: () => Date.now(), picks: picks || [1111, 2222] });
   const a = await firstPhone(cloud);
   const id = await a.evaluate(() => JSON.parse(localStorage.getItem('pos-sync')).deviceId);
-  const first = await a.evaluate((key) => JSON.parse(localStorage.getItem('pos-sync-ticket'))[key], id);
+  const first = await a.evaluate((key) => JSON.parse(localStorage.getItem('pos-sync-ticket'))[key].t, id);
   assert.match(first, /^ticket\d{12}$/);
   const b = await cloneOf(cloud, a);
   assert.equal(cloud.dups.length, 0, '還沒換號，分不出來');
@@ -257,6 +257,56 @@ test('擁有人把勾打回去：先檢查的那支恢復同步；另一支還�
   noErrors(b);
 });
 
+test('「換新的身分」的視窗開著時，擁有人把勾打回去：這台一問到就自己恢復，視窗跟著關掉（不用換了），連結碼不留在欄位裡', async () => {
+  const { cloud, a, id } = await clashed([1111, 5555]);
+  const rows = cloud.devices.length;
+  await openTab(a, 'more');
+  await a.locator('#btnSyncRenew').click();
+  await waitVisible(a, '#dlgSyncRenew');
+  await a.locator('#syncRenewCode').fill(CODE);
+  cloud.approve(id);
+  await clearToasts(a);
+  // 回到 App、網路恢復時會馬上問一次雲端（平常是每分鐘問一次）。
+  await a.evaluate(() => { window.dispatchEvent(new Event('online')); });
+  await waitHidden(a, '#dlgSyncRenew');
+  await waitToast(a, '恢復同步');
+  await waitChip(a, '已同步');
+  assert.equal(await a.locator('#syncRenewCode').inputValue(), '');
+  assert.equal(await a.evaluate(() => JSON.parse(localStorage.getItem('pos-sync')).deviceId), id, '還是原本的身分');
+  assert.equal(cloud.devices.length, rows, '試算表沒有多出一列');
+  noErrors(a);
+});
+
+test('按下「申請」的那一刻擁有人剛好把勾打回去（這台正在問雲端，回應還在路上）：不換了，視窗關掉並說明，只提示一次', async () => {
+  const { cloud, a, id } = await clashed([1111, 6666]);
+  const rows = cloud.devices.length;
+  await openTab(a, 'more');
+  await a.locator('#btnSyncRenew').click();
+  await waitVisible(a, '#dlgSyncRenew');
+  await a.locator('#syncRenewCode').fill(CODE);
+  cloud.approve(id);
+  let release;
+  cloud.hold = new Promise((resolve) => { release = resolve; });
+  const asked = cloud.requests.length;
+  await a.evaluate(() => { window.dispatchEvent(new Event('online')); });
+  for (let n = 0; n < 80 && cloud.requests.length === asked; n++) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(cloud.requests.length, asked + 1, '這台正在問雲端');
+  await clearToasts(a);
+  await a.locator('#btnSyncRenewGo').click();
+  await a.waitForFunction(() => document.querySelector('#syncRenewNote').textContent.indexOf('申請中') >= 0, null, { timeout: 8000 });
+  cloud.hold = null;
+  release();
+  await waitHidden(a, '#dlgSyncRenew');
+  await waitToast(a, '不用換新的身分');
+  await waitChip(a, '已同步');
+  assert.equal((await toastTexts(a)).length, 1, JSON.stringify(await toastTexts(a)));
+  assert.equal(await a.locator('#syncRenewCode').inputValue(), '');
+  assert.equal(await a.evaluate(() => JSON.parse(localStorage.getItem('pos-sync')).deviceId), id, '還是原本的身分');
+  assert.equal(cloud.devices.length, rows, '沒有送出新的申請');
+  assert.equal(await a.locator('#btnSyncRenew').isVisible(), false);
+  noErrors(a);
+});
+
 test('同一個瀏覽器開兩個分頁（同一支手機的兩個畫面）：輪流同步、換了好幾次號碼牌，都不會被當成兩支手機', async () => {
   const cloud = createCloud({ key: KEY, now: () => Date.now(), picks: [1111] });
   const one = await firstPhone(cloud);
@@ -276,7 +326,7 @@ test('同一個瀏覽器開兩個分頁（同一支手機的兩個畫面）：�
     cloud.tickets[id].at -= 5 * MIN;
     await syncNow(two);
     await syncNow(one);
-    seen[await one.evaluate((key) => JSON.parse(localStorage.getItem('pos-sync-ticket'))[key], id)] = true;
+    seen[await one.evaluate((key) => JSON.parse(localStorage.getItem('pos-sync-ticket'))[key].t, id)] = true;
   }
   assert.equal(Object.keys(seen).length, 3, '號碼牌真的一直在換');
   assert.equal(cloud.dups.length, 0);

@@ -80,13 +80,27 @@ async function device(w, opts) {
   if (o.lock) deps.lock = o.lock;
   d.sync = createSync(deps);
   d.config = () => box.saved;
-  d.ticket = () => (box.tickets && box.saved ? box.tickets[box.saved.deviceId] : undefined);
+  // 這台現在存著的號碼牌（存的是 { t: 號碼牌, n: 發號的次序 }）。
+  d.ticket = () => {
+    const kept = box.tickets && box.saved ? box.tickets[box.saved.deviceId] : undefined;
+    return kept && typeof kept === 'object' ? kept.t : kept;
+  };
   d.fire = async () => { const t = timers.shift(); assert.ok(t, '沒有排定的動作'); await t.fn(); };
   d.sale = (pairs, time) => store.createSale({ cart: cartOf(pairs), payMethod: '現金', paid: 100000, time: time });
   // 這台送出去的最後一個請求帶的號碼牌。
   d.lastT = () => d.sent[d.sent.length - 1].device.t;
   return d;
 }
+
+// 等到這台再送出 more 個請求（從 from 個算起）。要先看到請求真的送出去了，才談得上「它的回應被拖住」；
+// 不用固定等幾毫秒，電腦忙的時候才不會等不到。
+async function sentMore(d, from, more) {
+  const want = from + (more === undefined ? 1 : more);
+  for (let n = 0; n < 1000 && d.sent.length < want; n++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.ok(d.sent.length >= want, '等不到請求送出：要 ' + want + ' 個，目前 ' + d.sent.length + ' 個');
+}
+// 再多等一下，讓「不該送出去的」有機會露出來（排隊中的請求這時不應該送出）。
+const grace = () => new Promise((resolve) => setTimeout(resolve, 30));
 
 // 申請 → 擁有人打勾 → 完成連結。
 async function linkUp(w, d, name) {
@@ -134,7 +148,8 @@ test('連結後拿到號碼牌：存在另外一格（不在連結設定裡）�
   await linkUp(w, a);
   const id = a.config().deviceId;
   assert.equal(a.ticket(), TK(1));
-  assert.deepEqual(a.box.tickets, { [id]: TK(1) });
+  // 存的是號碼牌和它的次序（雲端發的時間）：之後靠次序分辨哪一張比較新。
+  assert.deepEqual(a.box.tickets, { [id]: { t: TK(1), n: T0 } });
   assert.equal(JSON.stringify(a.box.saved).indexOf('ticket'), -1, '連結設定裡沒有號碼牌');
   // 申請時還沒有號碼牌：帶空的；核准後第一次問就拿到，之後都帶著。
   assert.equal(a.sent[0].op, 'join');
@@ -219,13 +234,13 @@ test('存著的號碼牌壞掉了（不是字、樣子不對）：當成沒有�
   const a = await device(w);
   await linkUp(w, a);
   const id = a.config().deviceId;
-  for (const broken of [{ [id]: 5 }, { [id]: 'bad ticket' }, 'text', [TK(1)], { other: TK(1) }]) {
+  for (const broken of [{ [id]: 5 }, { [id]: 'bad ticket' }, { [id]: { t: 'bad ticket', n: 1 } }, { [id]: { n: 1 } }, { [id]: null }, 'text', [TK(1)], { other: TK(1) }]) {
     a.box.tickets = broken;
     await a.sync.syncNow();
     assert.equal(a.lastT(), '', JSON.stringify(broken));
     // 只發過第一張的時候，帶空的來雲端會補發一張：存得回去，這台照常同步。
     assert.equal(a.sync.status().state, 'idle');
-    assert.match(a.box.tickets[id], /^ticket\d{12}$/);
+    assert.match(a.box.tickets[id].t, /^ticket\d{12}$/);
   }
   assert.equal(w.cloud.dups.length, 0);
 });
@@ -482,7 +497,7 @@ test('解除連結再連回來（沒有被停用）：身分與號碼牌都留�
   await a.sync.syncNow();
   const id = a.config().deviceId;
   await a.sync.unlink();
-  assert.deepEqual(a.box.tickets, { [id]: TK(2) }, '號碼牌留著');
+  assert.deepEqual(a.box.tickets, { [id]: { t: TK(2), n: T0 + 5 * MIN } }, '號碼牌留著');
   w.wait(20 * MIN);
   const got = await a.sync.request(CODE, { name: '櫃台' });
   assert.equal(got.state, 'approved');
@@ -571,9 +586,11 @@ test('兩個畫面同時送出、回應的順序顛倒：有鎖就排隊，不�
   w.wait(5 * MIN);
   // 第一個畫面的回應被拖住；第二個畫面這時也要同步。
   one.hold = true;
+  const sentOne = one.sent.length;
   const first = one.sync.syncNow();
   const second = two.sync.syncNow();
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await sentMore(one, sentOne);
+  await grace();
   assert.equal(two.sent.filter((body) => body.op === 'sync').length, 1, '第二個畫面還在排隊（只有剛開啟時那一次）');
   one.hold = false;
   one.release();
@@ -586,23 +603,183 @@ test('兩個畫面同時送出、回應的順序顛倒：有鎖就排隊，不�
   assert.equal(two.sync.access().state, 'none');
 });
 
-test('對照：同樣的情況沒有鎖，第一個畫面會把比較舊的號碼牌存回去，下一次就被當成兩支手機（所以要有鎖）', async () => {
-  const w = world();
+// 萬一鎖沒有作用（瀏覽器沒有這個功能，或拿著鎖的畫面卡住太久、另一個畫面等不到就先做了）：
+// 兩個回應到的先後可能和雲端發號的先後相反。靠雲端附上的次序（tn）留下比較新的那一張。
+
+// 沒有鎖的兩個畫面，停在要換號的時候。
+async function twoScreens(w) {
   const one = await device(w);
   await linkUp(w, one);
   const two = await device(w, { box: one.box, idb: one.idb });
   await two.sync.start();
   await two.fire();
   w.wait(5 * MIN);
+  return { one, two };
+}
+
+test('沒有鎖、兩個畫面的回應順序顛倒：比較舊的那一張晚到，不會蓋掉比較新的；之後兩個畫面都照常', async () => {
+  const w = world();
+  const { one, two } = await twoScreens(w);
   one.hold = true;
+  const sentOne = one.sent.length;
+  const first = one.sync.syncNow();       // 雲端先處理這一個：發第 2 張，回應被拖住
+  await sentMore(one, sentOne);
+  await two.sync.syncNow();               // 第二個畫面帶同一張（已經變成上一張）：雲端再發第 3 張，先到
+  assert.equal(one.ticket(), TK(3));
+  one.hold = false;
+  one.release();
+  await first;                            // 第 2 張晚到：比存著的舊，不存
+  assert.equal(one.ticket(), TK(3));
+  await one.sync.syncNow();
+  await two.sync.syncNow();
+  assert.equal(one.lastT(), TK(3));
+  assert.equal(w.cloud.dups.length, 0);
+  assert.equal(one.sync.access().state, 'none');
+  assert.equal(two.sync.access().state, 'none');
+});
+
+test('沒有鎖、兩個回應照發號的先後到：後到的比較新，就算它帶去的不是現在存著的那一張，也要存', async () => {
+  const w = world();
+  const { one, two } = await twoScreens(w);
+  one.hold = true;
+  two.hold = true;
+  const sentOne = one.sent.length;
+  const sentTwo = two.sent.length;
+  const first = one.sync.syncNow();       // 雲端：發第 2 張
+  await sentMore(one, sentOne);
+  const second = two.sync.syncNow();      // 雲端：再發第 3 張
+  await sentMore(two, sentTwo);
+  assert.equal(two.lastT(), TK(1), '第二個畫面送出時，第一個的回應還沒到：帶的還是第 1 張');
+  one.hold = false;
+  one.release();
+  await first;
+  assert.equal(one.ticket(), TK(2));
+  two.hold = false;
+  two.release();
+  await second;
+  assert.equal(one.ticket(), TK(3));
+  await one.sync.syncNow();
+  await two.sync.syncNow();
+  assert.equal(w.cloud.dups.length, 0);
+});
+
+test('對照：沒有鎖的話，另一個畫面的回應還在路上時這個畫面又送一次，帶的是已經被換掉的那一張，就被當成兩支手機（所以還是要有鎖）', async () => {
+  const w = world();
+  const { one, two } = await twoScreens(w);
+  one.hold = true;
+  two.hold = true;
+  const sentOne = one.sent.length;
+  const sentTwo = two.sent.length;
+  const first = one.sync.syncNow();       // 雲端：發第 2 張
+  await sentMore(one, sentOne);
+  const second = two.sync.syncNow();      // 雲端：再發第 3 張（第 2 張作廢），回應還在路上
+  await sentMore(two, sentTwo);
+  one.hold = false;
+  one.release();
+  await first;                            // 這個畫面存了第 2 張
+  await one.sync.syncNow();               // 又送一次：帶的是第 2 張
+  assert.equal(one.lastT(), TK(2));
+  assert.equal(w.cloud.dups.length, 1);
+  two.hold = false;
+  two.release();
+  await second;
+});
+
+test('雲端發的次序比存著的小、但這一次帶去的就是存著的那一張：照收（雲端那邊重新開始發的時候，不會卡在舊的那一張）', async () => {
+  const w = world();
+  const a = await device(w);
+  await linkUp(w, a);
+  const id = a.config().deviceId;
+  a.box.tickets = { [id]: { t: TK(1), n: T0 + 1000 * 24 * 60 * MIN } };
+  w.wait(5 * MIN);
+  await a.sync.syncNow();
+  assert.deepEqual(a.box.tickets[id], { t: TK(2), n: T0 + 5 * MIN });
+  await a.sync.syncNow();
+  assert.equal(a.lastT(), TK(2));
+  assert.equal(w.cloud.dups.length, 0);
+});
+
+test('回應裡沒有次序：照舊直接存（當成不知道次序）', async () => {
+  const w = world();
+  const { one, two } = await twoScreens(w);
+  const id = one.config().deviceId;
+  // 第一個畫面的回應（第 2 張）沒有次序、而且晚到：照以前的做法直接存（這就是沒有次序時的老問題）。
+  one.hold = true;
+  one.after = (body, answer) => { const res = Object.assign({}, answer); delete res.tn; return res; };
+  const sentOne = one.sent.length;
   const first = one.sync.syncNow();
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await sentMore(one, sentOne);
   await two.sync.syncNow();
   one.hold = false;
   one.release();
   await first;
-  await one.sync.syncNow();
-  assert.equal(w.cloud.dups.length, 1);
+  assert.deepEqual(one.box.tickets[id], { t: TK(2), n: null });
+});
+
+test('回應在路上時存著的那一張被（另一個畫面）換過了：照次序決定——比存著的大才存；有一邊不知道次序就直接存', async () => {
+  const w = world();
+  const a = await device(w);
+  await linkUp(w, a);
+  const id = a.config().deviceId;
+  // 送出時帶第 1 張；回應在路上時，把存著的換成 stored；回應裡的號碼牌與次序改成 patch。回傳最後存著的。
+  async function arrive(stored, patch) {
+    a.box.tickets = { [id]: { t: TK(1), n: null } };
+    a.hold = true;
+    a.after = (body, answer) => Object.assign({}, answer, patch);
+    const before = a.sent.length;
+    const going = a.sync.syncNow();
+    await sentMore(a, before);
+    assert.equal(a.lastT(), TK(1));
+    a.box.tickets = { [id]: copy(stored) };
+    a.hold = false;
+    a.release();
+    await going;
+    return a.box.tickets[id];
+  }
+  const kept = { t: TK(9), n: 100 };
+  assert.deepEqual(await arrive(kept, { t: TK(40), tn: 101 }), { t: TK(40), n: 101 }, '比存著的大：存');
+  assert.deepEqual(await arrive(kept, { t: TK(41), tn: 100 }), kept, '一樣大：不存');
+  assert.deepEqual(await arrive(kept, { t: TK(42), tn: 99 }), kept, '比存著的小：不存');
+  assert.deepEqual(await arrive({ t: TK(9), n: null }, { t: TK(43), tn: 5 }), { t: TK(43), n: 5 }, '存著的不知道次序：存');
+  assert.deepEqual(await arrive(TK(9), { t: TK(44), tn: 5 }), { t: TK(44), n: 5 }, '存著的是一串字（不知道次序）：存');
+  assert.deepEqual(await arrive({ t: TK(9), n: 'soon' }, { t: TK(46), tn: 5 }), { t: TK(46), n: 5 }, '存著的次序不是數字（當成不知道）：存');
+  for (const odd of ['9999999999999', null, NaN, Infinity, {}]) {
+    assert.deepEqual(await arrive(kept, { t: TK(45), tn: odd }), { t: TK(45), n: null }, '回應的次序不是數字：存 ' + String(odd));
+  }
+  assert.equal(w.cloud.dups.length, 0);
+});
+
+test('存著的是只有號碼牌、沒有次序的寫法（一串字）：照樣認得、照樣帶；換號之後存成有次序的寫法', async () => {
+  const w = world();
+  const a = await device(w);
+  await linkUp(w, a);
+  const id = a.config().deviceId;
+  a.box.tickets = { [id]: TK(1) };
+  await a.sync.syncNow();
+  assert.equal(a.lastT(), TK(1));
+  assert.deepEqual(a.box.tickets, { [id]: TK(1) }, '沒有換號就不動它');
+  w.wait(5 * MIN);
+  await a.sync.syncNow();
+  assert.deepEqual(a.box.tickets, { [id]: { t: TK(2), n: T0 + 5 * MIN } });
+  assert.equal(w.cloud.dups.length, 0);
+});
+
+test('存著的那一筆樣子不對（號碼牌不是字、次序不是數字）：號碼牌不對就當成沒有；次序不對就當成不知道次序', async () => {
+  const w = world();
+  const a = await device(w);
+  await linkUp(w, a);
+  const id = a.config().deviceId;
+  a.box.tickets = { [id]: { t: 5, n: 1 } };
+  await a.sync.syncNow();
+  assert.equal(a.lastT(), '');
+  assert.equal(a.ticket(), TK(2), '雲端補發的存回去了');
+  a.box.tickets = { [id]: { t: TK(2), n: 'soon' } };
+  await a.sync.syncNow();
+  assert.equal(a.lastT(), TK(2));
+  w.wait(6 * MIN);
+  await a.sync.syncNow();
+  assert.deepEqual(a.box.tickets[id], { t: TK(3), n: T0 + 6 * MIN });
+  assert.equal(w.cloud.dups.length, 0);
 });
 
 test('同一個畫面裡，「連結新裝置」和同步同時進行：一個一個送，不會被當成兩支手機（不靠瀏覽器的鎖）', async () => {
@@ -614,7 +791,8 @@ test('同一個畫面裡，「連結新裝置」和同步同時進行：一個�
   a.hold = true;
   const syncing = a.sync.syncNow();
   const sharing = a.sync.shareCode();
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await sentMore(a, before);
+  await grace();
   // 兩個都要連雲端，但是只有一個送出去了（它的回應被拖住），另一個在排隊。
   assert.equal(a.sent.length, before + 1);
   const firstOp = a.sent[before].op;
@@ -640,7 +818,7 @@ test('對照：同一個畫面裡不排隊的話（拿掉號碼牌的儲存格�
   a.hold = true;
   const syncing = a.sync.syncNow();
   const sharing = a.sync.shareCode();
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await sentMore(a, before, 2);
   assert.equal(a.sent.length, before + 2);
   a.hold = false;
   a.release();
@@ -654,11 +832,13 @@ test('按下換新的身分時，擁有人剛好把勾打回去：這台已經�
   w.cloud.approve(a.config().deviceId);
   // 每分鐘問一次的那一次正在路上（回應被拖住），使用者這時按了「換新的身分重新申請」。
   a.hold = true;
+  const before = a.sent.length;
   const polling = a.fire();
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await sentMore(a, before);
   const renewing = a.sync.renew(CODE);
   const failed = assert.rejects(renewing, /不需要/);
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await grace();
+  assert.equal(a.sent.length, before + 1, '換新身分的申請沒有送出去（在等那一次問完）');
   a.hold = false;
   a.release();
   await polling;

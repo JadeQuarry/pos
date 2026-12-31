@@ -158,7 +158,7 @@ test('同一個身分有兩支手機：勾被拿掉、屬性記成停用、那�
   assert.equal(ticked(g, D1), false, '勾被拿掉');
   assert.equal(g.sheets.log.cells.length, logRows);
   const record = recordOf(g, D1);
-  assert.deepEqual(Object.keys(record), ['dup']);
+  assert.deepEqual(Object.keys(record), ['dup', 'at']);
   assert.ok(Math.abs(record.dup - Date.now()) < 5000);
   // 提示寫在那一列的「核准」格子。
   const note = noteOf(g, D1);
@@ -233,7 +233,7 @@ test('寫提示失敗（或問題紀錄寫不進去）也不影響：勾照樣�
   g.failAt('setNote:' + DEV, 1);
   assert.deepEqual(clash(g), { ok: false, error: 'dup' });
   assert.equal(ticked(g, D1), false);
-  assert.deepEqual(Object.keys(recordOf(g, D1)), ['dup']);
+  assert.deepEqual(Object.keys(recordOf(g, D1)), ['dup', 'at']);
   assert.equal(noteOf(g, D1), undefined);
   assert.equal(problems(g).length, 1, '問題紀錄還是有寫');
   assert.equal(g.lock.held, 0);

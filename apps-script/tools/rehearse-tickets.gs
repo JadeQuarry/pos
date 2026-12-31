@@ -85,12 +85,14 @@ function tryTicketsTmp() {
       mark: !!r1 && r1.c === env.hash(String(t1)).slice(0, TICKET_MARK),
       prevEmpty: !!r1 && r1.p === '',
       fresh: !!r1 && Math.abs(r1.at - Date.now()) < 60000,
-      hidesTicket: !!raw1 && raw1.indexOf(String(t1)) < 0
+      hidesTicket: !!raw1 && raw1.indexOf(String(t1)) < 0,
+      // 回應裡附的次序（tn）就是記錄裡發的時間。
+      numbered: !!r1 && typeof first.tn === 'number' && first.tn === r1.at
     };
 
     // 3. 帶同一張再來（還沒到換號的時間）：通過、不發新的、記錄不動。
     var same = sync(t1);
-    report.same = { ok: same.ok === true, issued: 't' in same, writes: props.getProperty(key) === raw1 ? 0 : 1 };
+    report.same = { ok: same.ok === true, issued: 't' in same, numbered: 'tn' in same, writes: props.getProperty(key) === raw1 ? 0 : 1 };
 
     // 4. 把記錄裡的時間往前改 5 分鐘（等於時間到了）：換一張，原本那張變成上一張。
     r1.at -= TICKET_MS;
@@ -98,12 +100,17 @@ function tryTicketsTmp() {
     var rotated = sync(t1);
     var t2 = rotated.t;
     var r2 = record();
-    report.rotated = { ok: rotated.ok === true, issued: isTicket(t2), differs: t2 !== t1, prevIsOld: !!r2 && r2.p === r1.c };
+    // later：後發的次序一定比記錄裡上一張的大（手機靠這個留下比較新的那一張）。
+    // 這一步的上一張時間是上面往前改過的，所以和第一張比只能說「不會比較小」（同一毫秒做完時會一樣大）。
+    report.rotated = {
+      ok: rotated.ok === true, issued: isTicket(t2), differs: t2 !== t1, prevIsOld: !!r2 && r2.p === r1.c,
+      later: !!r2 && rotated.tn === r2.at && rotated.tn > r1.at && rotated.tn >= first.tn
+    };
 
     // 5. 另一支手機帶著上一張來：補發一張，第二張作廢。
     var again = sync(t1);
     var t3 = again.t;
-    report.again = { ok: again.ok === true, issued: isTicket(t3), differs: t3 !== t2 && t3 !== t1 };
+    report.again = { ok: again.ok === true, issued: isTicket(t3), differs: t3 !== t2 && t3 !== t1, later: again.tn > rotated.tn };
 
     // 6. 第一支帶著作廢的第二張來：被發現。勾拿掉、記成停用、那一格有提示、問題紀錄多一列。
     var found = sync(t2);
@@ -125,7 +132,7 @@ function tryTicketsTmp() {
     cell.setValue(true);
     var back = hello(t3);
     var t4 = back.t;
-    report.back = { state: back.state, issued: isTicket(t4) && t4 !== t3, noteCleared: cell.getNote() === '', record: keysOf(record()) };
+    report.back = { state: back.state, issued: isTicket(t4) && t4 !== t3, later: back.tn > again.tn, noteCleared: cell.getNote() === '', record: keysOf(record()) };
 
     // 9. 用過號碼牌之後，舊版 App 不帶號碼牌來同步：不收，問題紀錄寫一筆。
     var old = sync(undefined);

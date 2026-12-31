@@ -9,6 +9,7 @@
 // 這台每次連雲端都帶著最新的那一張。同一個身分有兩支手機在用時，雲端會發現並把這個裝置停用（dup）：
 // 兩支都不再同步，照常結帳，等擁有人處理；要留下來的那支用 renew() 換一組新的身分重新申請。
 // 號碼牌另外存一格（deps.tickets），不和連結設定放在一起；帶著身分的請求一次只送一個（見 guarded）。
+// 雲端每發一張都附上次序（tn）：萬一兩個畫面的回應到的先後顛倒，照次序留比較新的那一張（見 keepTicket）。
 
 import { uid } from './core.js';
 import { parseLinkCode, formatLinkCode, endpointOf, PUSH_LIMIT, PULL_LIMIT, MAX_DOC_CHARS, newSecret, cleanName, waitDelay, isTicket } from './sync-core.js';
@@ -68,7 +69,7 @@ const PULL_SCHEMA = 2;
 
 // deps：{ store, config: { get, set, clear }, post(dep, body), now(), setTimer(fn, ms), clearTimer(id), isOnline(), random(bytes),
 //         deviceName()（這台的預設名稱，例如「Android 手機」；舊裝置換到新方式時用），
-//         tickets: { get, set, clear }（號碼牌的儲存格，內容是 { 裝置識別碼: 號碼牌 }；沒給就不帶號碼牌，和 1.6.4 以前一樣），
+//         tickets: { get, set, clear }（號碼牌的儲存格，內容是 { 裝置識別碼: { t: 號碼牌, n: 次序 } }；沒給就不帶號碼牌，和 1.6.4 以前一樣），
 //         lock(fn)（同一支手機開好幾個畫面時，讓它們一次只有一個在連雲端；沒給就只在這個畫面裡排隊） }
 // config 存的東西（只在這台裝置的 localStorage，不進資料庫、備份檔、CSV）：
 //   舊版小程式：{ dep, key, deviceId, no, code, fresh, name }（name：連結時取的名稱；1.4.1 以前連結的沒有）
@@ -153,25 +154,45 @@ export function createSync(deps) {
 
   // ---------- 號碼牌 ----------
 
-  // 存著的號碼牌：{ 裝置識別碼: 號碼牌 }。讀不懂就當成沒有。
+  // 存著的號碼牌：{ 裝置識別碼: { t: 號碼牌, n: 發號的次序 } }。讀不懂就當成沒有。
   function allTickets() {
     const all = tickets.get();
     return all && typeof all === 'object' && !Array.isArray(all) ? all : {};
   }
 
-  // 這個身分現在的號碼牌（每次要送出請求時才讀：另一個畫面可能剛換過）。沒有就是空字串。
-  function ticketOf(id) {
-    const t = allTickets()[id];
-    return isTicket(t) ? t : '';
+  // 雲端附在號碼牌上的次序（發的時間）。不是數字就當成不知道（null）。
+  function orderOf(n) {
+    return typeof n === 'number' && isFinite(n) ? n : null;
   }
 
-  // 雲端在回應裡發了新的號碼牌：馬上存起來（不管這一次的請求有沒有被拒絕）。
+  // 存著的那一筆整理成 { t, n }：號碼牌（樣子不對就是空字串）和它的次序（不知道就是 null）。
+  // 只存一串字的寫法也認得，當成不知道次序。
+  function entryOf(value) {
+    if (typeof value === 'string') return { t: isTicket(value) ? value : '', n: null };
+    if (!value || typeof value !== 'object') return { t: '', n: null };
+    return { t: isTicket(value.t) ? value.t : '', n: orderOf(value.n) };
+  }
+
+  // 這個身分現在的號碼牌（每次要送出請求時才讀：另一個畫面可能剛換過）。沒有就是空字串。
+  function ticketOf(id) {
+    return entryOf(allTickets()[id]).t;
+  }
+
+  // 雲端在回應裡發了新的號碼牌：存起來（不管這一次的請求有沒有被拒絕）。
+  // 回應到的先後不一定是雲端發號的先後（另一個畫面的回應可能晚到），所以不是「後到的就存」：
+  //   · 這一次帶去的就是現在存著的那一張：雲端是看了它才發的，一定比它新，存。
+  //   · 存著的已經被別的回應換過了：照雲端附的次序（tn），比存著的大才存。
+  //   · 有一邊不知道次序（回應沒有附，或存著的沒有記）：照舊直接存。
   function keepTicket(body, res) {
     if (!tickets || !res || !isTicket(res.t)) return;
     const id = body && body.device && typeof body.device.id === 'string' ? body.device.id : '';
     if (id === '') return;
     const all = allTickets();
-    all[id] = res.t;
+    const had = entryOf(all[id]);
+    const sent = typeof body.device.t === 'string' ? body.device.t : '';
+    const n = orderOf(res.tn);
+    if (sent !== had.t && n !== null && had.n !== null && !(n > had.n)) return;
+    all[id] = { t: res.t, n: n };
     tickets.set(all);
   }
 
@@ -186,7 +207,8 @@ export function createSync(deps) {
 
   // 帶著身分的請求一次只送一個：先在這個畫面裡排隊，再和其他畫面排隊（deps.lock）。
   // fn 輪到的時候才執行，所以請求裡帶的一定是當下最新的號碼牌；回應回來、新的號碼牌存好之後才換下一個。
-  // 不這樣做的話，兩個請求的回應順序一顛倒，舊的號碼牌會蓋掉新的，下一次就被雲端當成兩支手機。
+  // 不這樣做的話，另一個請求的回應還在路上時，這一個可能帶著已經被換掉的號碼牌送出去，被雲端當成兩支手機。
+  // （回應到的先後顛倒、舊的蓋掉新的這一種，另外有次序擋著：見 keepTicket。）
   function guarded(fn) {
     if (!tickets) return fn();
     const turn = lane.then(function () { return lock(fn); });
