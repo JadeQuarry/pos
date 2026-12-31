@@ -1010,7 +1010,8 @@ html:not([data-ready]) #app { visibility: hidden; }
 
 .help details { border-top: 1px dashed var(--rule); }
 .help summary { padding: 12px 0; font-weight: 500; cursor: pointer; }
-.help ul { margin: 0 0 12px; padding-left: 22px; font-size: 16px; }
+.help ul, .help ol { margin: 0 0 12px; padding-left: 22px; font-size: 16px; }
+.help ol { padding-left: 26px; }
 .help li { margin-bottom: 6px; }
 
 /* ---------- 優惠 ---------- */

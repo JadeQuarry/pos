@@ -464,6 +464,33 @@ test('使用說明裡有優惠與 GPS 的說明', async () => {
   assert.ok(summaries.some(s => s.indexOf('GPS') >= 0), summaries.join('｜'));
 });
 
+test('使用說明裡有「在試算表改商品（商品表）」與「封存舊交易」：點開看得到編號的步驟，手機上不會被撐寬', async () => {
+  const page = await h.open(PHONE, []);
+  await openMore(page);
+  for (const [title, count] of [['在試算表改商品（商品表）', 4], ['封存舊交易', 4]]) {
+    const part = page.locator('.help details').filter({ has: page.locator('summary', { hasText: new RegExp('^' + title.replace(/[（）]/g, '\\$&') + '$') }) });
+    assert.equal(await part.count(), 1, title);
+    assert.equal(await part.locator('ol > li').first().isVisible(), false, '還沒點開時是收起來的');
+    await part.locator('summary').click();
+    await part.locator('ol > li').first().waitFor({ state: 'visible' });
+    assert.equal(await part.locator('ol > li').count(), count, title + ' 的步驟數');
+    // 編號看得到（清單有往內縮，數字不會被切在畫面外）、字和其他說明一樣大。
+    const box = await part.locator('ol > li').first().evaluate((li) => {
+      const list = li.parentElement;
+      const other = list.parentElement.querySelector('ul > li');
+      return { type: getComputedStyle(list).listStyleType, pad: parseFloat(getComputedStyle(list).paddingLeft), size: getComputedStyle(li).fontSize, otherSize: getComputedStyle(other).fontSize, left: li.getBoundingClientRect().left };
+    });
+    assert.equal(box.type, 'decimal');
+    assert.ok(box.pad >= 22, '編號有位置放：' + box.pad);
+    assert.equal(box.size, box.otherSize);
+    assert.ok(box.left >= 22);
+  }
+  // 兩段都點開之後，整頁沒有橫向捲動。
+  const wide = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
+  assert.ok(wide.scroll <= wide.client, '沒有被撐寬：' + JSON.stringify(wide));
+  noErrors(page);
+});
+
 test('顯示版本與資料保存狀態', async () => {
   const page = await h.open(PHONE, ALL);
   await openMore(page);

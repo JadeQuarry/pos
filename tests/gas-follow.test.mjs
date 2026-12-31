@@ -360,10 +360,12 @@ test('另一套 App（寄賣進銷存）的同步不會碰「商品」分頁', (
   assert.equal(ask(g, Object.assign({ op: 'join', invite: g.props.KEY, device: D2, name: '倉庫' }, stock)).ok, true);
   g.sheets['裝置-寄賣'].cells.find((r, n) => n > 0 && r[8] === D2.id)[0] = true;
   const calls = JSON.stringify(g.sheets[SHEET].calls);
+  const from = g.propOps.length;
   const item = { k: 'item', i: 'i1', a: 100, s: '品項', v: { id: 'i1', name: '品項' } };
   assert.equal(ask(g, Object.assign({ op: 'sync', device: D2, since: 0, docs: [item] }, stock)).ok, true);
   assert.equal(JSON.stringify(g.sheets[SHEET].calls), calls);
   assert.equal(g.props.FOLLOW_stock, undefined);
+  assert.deepEqual(g.propOps.slice(from).filter((op) => op.indexOf('FOLLOW') >= 0), [], '那一套沒有商品表，連記號都不讀');
 });
 
 test('有沒有「商品」分頁，回給裝置的內容都一樣（跟上是回應算好之後才做的）', () => {

@@ -52,5 +52,5 @@ test('版本號三個地方一致：js/version.js、sw.js、package.json', async
   const fromPackage = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8')).version;
   assert.equal(fromSw, fromVersion);
   assert.equal(fromPackage, fromVersion);
-  assert.equal(fromVersion, '1.6.2');
+  assert.equal(fromVersion, '1.6.3');
 });

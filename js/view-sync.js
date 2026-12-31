@@ -88,7 +88,8 @@ export function describeCloudFull(rows) {
   if (!cloudNearlyFull(rows)) return '';
   return '雲端紀錄已經累積 ' + rowsText(rows) + '，超過 ' + rowsText(CLOUD_ROWS_WARN) + '了。' +
     '再累積下去，存資料的試算表會滿，到時各台之間不能互通（各台的資料不會不見）。' +
-    '請通知擁有人封存舊交易：在電腦上打開那份試算表，從選單「POS 共用 → 封存舊交易」處理；' +
+    '請通知擁有人封存舊交易：在電腦上打開那份試算表，從選單「POS 共用 → 封存舊交易」處理，' +
+    '步驟在「更多 → 使用說明」的「封存舊交易」；' +
     '選單裡沒有這一項的話，要先把 Google 上的小程式更新到新版。';
 }
 
