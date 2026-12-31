@@ -166,16 +166,21 @@ export function initCheckout(ctx) {
     }
   });
 
+  // 清空之前先問一次。清單下面的「清空」和手機「選商品」視窗裡的「清空」問的是同一句。
+  function askClear() {
+    return confirmBox({ title: '清空清單？', message: '清單上的品項會全部移除。', okText: '清空', danger: true });
+  }
+
   $('#btnClear').addEventListener('click', async function () {
     if (cart.lines.length === 0) return;
-    const yes = await confirmBox({ title: '清空清單？', message: '清單上的品項會全部移除。', okText: '清空', danger: true });
-    if (yes) { cart = emptyCart(); render(); }
+    if (await askClear()) { cart = emptyCart(); render(); }
   });
 
   // 手機的「選商品」視窗蓋住了清單：在視窗裡也能把整張清單清掉（刷條碼、自訂品項加的也算）。
-  // 和上面那一顆不同的是不先問，按了就清（使用者選的：要快；誤按就重選）。
-  $('#btnPickerClear').addEventListener('click', function () {
+  // 和上面那一顆一樣先問一次（1.7.1 是不問直接清；這顆就在「完成」旁邊容易按錯，1.7.2 改成先問）。
+  $('#btnPickerClear').addEventListener('click', async function () {
     if (cart.lines.length === 0) return;
+    if (!(await askClear())) return;
     cart = emptyCart();
     render();
     // 這顆鍵清完就收起來了：焦點放回視窗本身，和剛打開時一樣。

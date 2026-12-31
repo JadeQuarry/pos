@@ -1092,12 +1092,24 @@ test('「已選幾項」算的是整張清單：同一個商品刷兩次是 1 �
 
 // ---------- 選商品：清空 ----------
 // 手機的「選商品」視窗蓋住了清單，原本要清空得先按「完成」回去。視窗上方另外放一顆「清空」：
-// 清的是整張清單（和收銀頁那顆一樣），但是不先問，按了就清。
+// 清的是整張清單，和收銀頁那顆一樣先問一次（1.7.1 是不問直接清；它就在「完成」旁邊，1.7.2 改成先問）。
+
+// 在「選商品」視窗按「清空」，等確認的視窗出現。
+async function askPickerClear(page) {
+  await page.locator('#btnPickerClear').click();
+  await waitVisible(page, '#dlgConfirm');
+}
+// 按「清空」並在確認的視窗按「清空」。
+async function pickerClear(page) {
+  await askPickerClear(page);
+  await page.locator('#btnConfirmOk').click();
+  await waitHidden(page, '#dlgConfirm');
+}
 
 const clearToastsNow = (page) => page.evaluate(() => Array.from(document.querySelectorAll('#toasts .toast')).forEach((t) => t.remove()));
 const hasToast = (page, part) => page.waitForFunction((p) => Array.from(document.querySelectorAll('#toasts .toast')).some((t) => t.textContent.indexOf(p) >= 0), part, { timeout: 8000 });
 
-test('手機的「選商品」視窗：有選東西時「完成」左邊出現「清空」；按了不會問，直接清掉，牌上的數字與「已選」都消失，視窗還開著可以接著選', async () => {
+test('手機的「選商品」視窗：有選東西時「完成」左邊出現「清空」；按了先問一次，取消就不動，確認才清掉；清完牌上的數字與「已選」都消失，視窗還開著可以接著選', async () => {
   const page = await h.open(PHONE, ALL);
   await page.locator('#btnPick').click();
   await waitVisible(page, '#dlgPicker');
@@ -1109,11 +1121,35 @@ test('手機的「選商品」視窗：有選東西時「完成」左邊出現�
   assert.equal(await page.locator('#btnPickerClear').isVisible(), true);
   assert.equal(await textOf(page, '#btnPickerClear'), '清空');
   await clearToastsNow(page);
-  await page.locator('#btnPickerClear').click();
+  // 先問：和收銀頁那顆同一個確認視窗，疊在「選商品」視窗上面。
+  await askPickerClear(page);
+  assert.equal(await textOf(page, '#confirmTitle'), '清空清單？');
+  assert.equal(await textOf(page, '#confirmMessage'), '清單上的品項會全部移除。');
+  assert.equal(await textOf(page, '#btnConfirmOk'), '清空');
+  assert.equal(await page.locator('#btnConfirmOk').isVisible(), true);
+  assert.equal(await page.locator('#pickerPicked').textContent(), '已選 2 項・3 件', '還沒確認之前什麼都沒動');
+  const untouched = async (why) => {
+    assert.equal(await page.locator('#dlgConfirm').evaluate((d) => d.open), false, why);
+    assert.equal(await page.locator('#dlgPicker').evaluate((d) => d.open), true, why + '：「選商品」視窗還開著');
+    assert.equal(await page.locator('#pickerPicked').textContent(), '已選 2 項・3 件', why);
+    assert.equal(await page.locator('#pickerList .tile.picked').count(), 2, why);
+    assert.equal(await page.locator('#btnPickerClear').isVisible(), true, why);
+    assert.equal((await toastTexts(page)).filter((t) => t.indexOf('已清空') >= 0).length, 0, why);
+  };
+  // 按「取消」：不動。
+  await page.locator('#btnConfirmCancel').click();
+  await waitHidden(page, '#dlgConfirm');
+  await untouched('按取消');
+  // 按返回鍵（Esc）：只關掉確認的視窗，一樣不動。
+  await askPickerClear(page);
+  await page.keyboard.press('Escape');
+  await waitHidden(page, '#dlgConfirm');
+  await untouched('按返回鍵');
+  // 按「清空」確認：清掉。
+  await pickerClear(page);
   await waitCount(page, '#pickerList .tile.picked', 0);
   assert.equal(await page.locator('#pickerPicked').textContent(), '');
   assert.equal(await page.locator('#btnPickerClear').isVisible(), false, '清完就收起來');
-  assert.equal(await page.locator('#dlgConfirm').evaluate((d) => d.open), false, '不先問');
   assert.equal(await page.locator('#dlgPicker').evaluate((d) => d.open), true, '視窗還開著');
   await hasToast(page, '已清空');
   // 焦點不留在已經收起來的按鈕上（回到視窗本身，和剛打開時一樣）。
@@ -1142,7 +1178,7 @@ test('「選商品」的「清空」清的是整張清單：刷條碼加的、�
   await page.locator('#btnPick').click();
   await waitVisible(page, '#dlgPicker');
   await waitText(page, '#pickerPicked', '已選 2 項・3 件');
-  await page.locator('#btnPickerClear').click();
+  await pickerClear(page);
   await waitCount(page, '#pickerList .tile.picked', 0);
   await page.locator('#btnPickerDone').click();
   await waitHidden(page, '#dlgPicker');
@@ -1233,7 +1269,7 @@ test('「選商品」正在調整位置時按「清空」：清單清掉，調�
   await waitText(page, '#pickerPicked', '已選 1 項・1 件');
   await page.locator('#btnArrange').click();
   await waitVisible(page, '#arrangeBar');
-  await page.locator('#btnPickerClear').click();
+  await pickerClear(page);
   await waitCount(page, '#pickerList .tile.picked', 0);
   assert.equal(await page.locator('#arrangeBar').isVisible(), true);
   assert.equal(await page.locator('#picker').evaluate((el) => el.classList.contains('arranging-mode')), true);

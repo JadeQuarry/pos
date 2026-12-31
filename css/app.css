@@ -678,7 +678,7 @@ html:not([data-ready]) #app { visibility: hidden; }
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-/* 「選商品」標題列的「清空」：把整張清單清掉，不先問。有選東西時才出現。
+/* 「選商品」標題列的「清空」：把整張清單清掉（先問一次）。有選東西時才出現。
    做得比「完成」窄：窄手機上「已選幾項」那一段才放得下；和「完成」之間留一點距離，比較不會按錯。 */
 .picker-clear { flex: none; margin-right: 8px; padding: 0 10px; }
 #pickerSlot { flex: 1 1 auto; min-height: 0; }
