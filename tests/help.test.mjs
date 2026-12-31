@@ -147,6 +147,22 @@ test('出問題時去哪裡看：「多台裝置共用」提到「問題紀錄�
   assert.ok(view.indexOf('「問題紀錄」分頁') >= 0);
 });
 
+test('一個裝置只給一支手機用：「多台裝置共用」說明會被停用、怎麼恢復、換手機要做什麼；用的字和畫面、小程式對得上', async () => {
+  const sync = textOf(HELP['多台裝置共用']);
+  ['一個裝置只給一支手機用', '號碼牌', '幾分鐘內', '「裝置已停用」', '照常結帳', '「換新的身分重新申請」', '連結碼', '新的代號',
+    '把舊的那一列刪掉', '把勾打回去', '「問題紀錄」分頁', '換手機', '還原過備份'].forEach((word) => assert.ok(sync.indexOf(word) >= 0, '說明裡有「' + word + '」'));
+  assert.doesNotMatch(sync, /惟/);
+  // 畫面上真的是這幾個字。
+  const view = await read('js/view-sync.js');
+  assert.ok(view.indexOf("text: '裝置已停用'") >= 0);
+  assert.ok(html.indexOf('<button id="btnSyncRenew" type="button" class="btn" hidden>換新的身分重新申請</button>') >= 0);
+  assert.ok(html.indexOf('<h2 id="syncRenewTitle" class="dlg-title">換新的身分重新申請</h2>') >= 0);
+  // 小程式寫給擁有人看的提示也用同一個說法。
+  const code = await read('apps-script/Code.gs');
+  assert.ok(code.indexOf('按「換新的身分重新申請」') >= 0);
+  assert.ok(code.indexOf("'裝置重複使用'") >= 0);
+});
+
 test('快滿的提醒：寫出步驟在使用說明的哪一段', async () => {
   const { describeCloudFull } = await import('../js/view-sync.js');
   assert.match(describeCloudFull(30412), /使用說明/);

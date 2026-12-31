@@ -41,6 +41,39 @@ const syncConfig = {
   }
 };
 
+// 號碼牌（一個裝置只給一支手機用；js/sync.js 開頭有說明）另外存一格，和上面的連結設定一樣只放在這台。
+// 分開存的原因：連結設定常常整份重寫，同一支手機開兩個畫面時，比較舊的那個畫面會把新的號碼牌蓋掉；
+// 這一格只在收到新號碼牌的那一刻寫入。存不進去（空間滿了、瀏覽器不讓存）時先記在記憶體，這次開著的期間照常用。
+const TICKET_STORAGE_KEY = 'pos-sync-ticket';
+let ticketMemory = null;
+
+const syncTickets = {
+  get: function () {
+    try {
+      const value = JSON.parse(localStorage.getItem(TICKET_STORAGE_KEY));
+      if (value && typeof value === 'object') return value;
+    } catch (e) { /* 讀不到就用記憶體裡的 */ }
+    return ticketMemory;
+  },
+  set: function (value) {
+    ticketMemory = value;
+    try { localStorage.setItem(TICKET_STORAGE_KEY, JSON.stringify(value)); } catch (e) { /* 存不了：見上面的說明 */ }
+  },
+  clear: function () {
+    ticketMemory = null;
+    try { localStorage.removeItem(TICKET_STORAGE_KEY); } catch (e) { /* 沒有也沒關係 */ }
+  }
+};
+
+// 同一支手機開好幾個畫面時，讓它們一次只有一個在連雲端（瀏覽器的 Web Locks）。
+// 很舊的瀏覽器沒有這個功能：那就只在各自的畫面裡排隊。
+function syncLock(fn) {
+  if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+    return navigator.locks.request('pos-sync', function () { return fn(); });
+  }
+  return fn();
+}
+
 // 用「…/pos/#link=連結碼」開啟時，把網址裡的連結碼拿出來，並立刻從網址列拿掉（連結碼不留在網址與瀏覽紀錄的這一頁）。
 // 回傳原本的網址；不是這種網址就回傳空字串。
 function takeLinkFromUrl() {
@@ -119,6 +152,8 @@ async function main() {
   const sync = createSync({
     store: store,
     config: syncConfig,
+    tickets: syncTickets,
+    lock: syncLock,
     isOnline: function () { return navigator.onLine !== false; },
     // 這台的預設名稱（已連結的舊裝置換到「要核准」的新方式時，寫進試算表給擁有人認）。
     deviceName: function () { return guessDeviceName(navigator.userAgent, navigator.maxTouchPoints); }

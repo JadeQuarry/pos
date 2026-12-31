@@ -151,6 +151,29 @@ test('說明：被取消、被移除、申請被移除、身分對不上、連�
 
 // ---------- 雲端紀錄的列數與快滿的提醒 ----------
 
+test('已停用（同一個身分有兩支手機在用）：頁首標示、說明寫出資料還在、照常結帳、幾筆沒上傳、要怎麼讓這台繼續用', () => {
+  assert.deepEqual(gateChip(acc('dup')), { text: '裝置已停用', kind: 'bad' });
+  assert.deepEqual(chipOf(Object.assign({}, IDLE, { pending: 3 }), true, acc('dup')), { text: '裝置已停用', kind: 'bad' });
+  const text = describeGate(acc('dup'), 3, true);
+  assert.match(text, /同時有兩支手機在用/);
+  assert.match(text, /已經把它停用/);
+  assert.match(text, /不再同步/);
+  assert.match(text, /商品與交易都還在/);
+  assert.match(text, /照常結帳/);
+  assert.match(text, /有 3 筆還沒上傳/);
+  assert.match(text, /換新的身分重新申請/);
+  assert.match(text, /連結碼/);
+  assert.match(text, /擁有人/);
+  assert.match(text, /把這一台的勾打回去/);
+  assert.equal(describeGate(acc('dup'), 0, true).indexOf('筆還沒上傳'), -1);
+  // 還沒連結的裝置（申請時就遇到）：請它取消再申請。
+  const asking = describeGate(acc('dup', '4821'), 0, false);
+  assert.match(asking, /已經被雲端停用/);
+  assert.match(asking, /取消申請/);
+  assert.equal(asking.indexOf('換新的身分重新申請'), -1);
+  assert.equal(text.indexOf('惟'), -1);
+});
+
 test('雲端紀錄的列數：加千分位，後面接「列」', () => {
   assert.equal(rowsText(0), '0 列');
   assert.equal(rowsText(987), '987 列');

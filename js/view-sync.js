@@ -1,4 +1,5 @@
-// 多台共用的畫面：頁首的同步標示、「更多」的多台共用（含這台的名稱）、申請連結與等待核准、連結新裝置。
+// 多台共用的畫面：頁首的同步標示、「更多」的多台共用（含這台的名稱）、申請連結與等待核准、連結新裝置、
+// 被雲端停用時換新的身分重新申請。
 // 連結碼只在使用者自己要看的時候（連結新裝置）才放到畫面上，視窗關掉就清掉。
 
 import { dayKey, dateTimeText, formatMoney } from './core.js';
@@ -39,6 +40,7 @@ export function gateChip(acc) {
   if (state === 'waiting') return { text: '等待核准', kind: 'bad' };
   if (state === 'granted') return { text: '已核准', kind: 'bad' };
   if (state === 'revoked') return { text: '已取消連結', kind: 'bad' };
+  if (state === 'dup') return { text: '裝置已停用', kind: 'bad' };
   if (state === 'removed') return { text: '連結已移除', kind: 'bad' };
   if (state === 'lapsed') return { text: '申請已移除', kind: 'bad' };
   if (state === 'mismatch' || state === 'invite') return { text: '要重新連結', kind: 'bad' };
@@ -59,6 +61,13 @@ export function describeGate(acc, pending, isLinked) {
     if (!isLinked) return '這台之前被擁有人取消了。請擁有人在試算表的「裝置-POS」分頁，把這個核對碼那一列的勾打回去。';
     return '擁有人已經取消這台的連結，這台不再和其他裝置同步。這台的商品與交易都還在，照常結帳沒問題。' +
       (pending > 0 ? '有 ' + pending + ' 筆還沒上傳；' : '') + '擁有人在試算表把這一台的勾打回去，就會自動恢復。';
+  }
+  if (state === 'dup') {
+    if (!isLinked) return '這個裝置的身分已經被雲端停用（同一個身分同時有兩支手機在用）。請按「取消申請」，再用連結碼重新申請。';
+    return '這個裝置的身分同時有兩支手機在用，雲端已經把它停用，這台不再同步。這台的商品與交易都還在，照常結帳沒問題' +
+      (pending > 0 ? '（有 ' + pending + ' 筆還沒上傳）' : '') + '。請通知擁有人。' +
+      '要讓這台繼續同步：按「換新的身分重新申請」，貼上連結碼，等擁有人核准；這台的資料都留著，會拿到新的代號。' +
+      '確定另一支手機已經不用了，也可以請擁有人把這一台的勾打回去。';
   }
   if (state === 'removed') {
     return '擁有人已經把這台從裝置清單移除，這台不再同步。這台的商品與交易都還在' + (pending > 0 ? '（有 ' + pending + ' 筆沒有上傳）' : '') +
@@ -239,6 +248,7 @@ export function initSync(ctx) {
       waiting: '已經送出申請，等擁有人核准。',
       granted: '擁有人已經核准這台。',
       revoked: '這台的連結被擁有人取消了。',
+      dup: '沒辦法申請。',
       lapsed: '申請沒有成功。',
       mismatch: '沒辦法申請。',
       invite: '沒辦法申請。'
@@ -294,7 +304,9 @@ export function initSync(ctx) {
       // 卡住的時候「立即同步」「連結新裝置」都做不了：收起來，換成「重新檢查」。
       $('#btnSyncNow').hidden = gated;
       $('#btnSyncShare').hidden = gated;
-      $('#btnSyncCheck').hidden = !(acc.state === 'waiting' || acc.state === 'revoked');
+      $('#btnSyncCheck').hidden = !(acc.state === 'waiting' || acc.state === 'revoked' || acc.state === 'dup');
+      // 被雲端停用（同一個身分有兩支手機在用）：多一個「換新的身分重新申請」。
+      $('#btnSyncRenew').hidden = acc.state !== 'dup';
     }
     // 雲端紀錄累積太多：「更多」最上面出現一行提醒（分頁上的提醒點由 app.js 管）。沒連結就沒有。
     const full = on ? describeCloudFull(st.cloudRows) : '';
@@ -375,6 +387,7 @@ export function initSync(ctx) {
     render();
     if (acc.state === 'waiting') toast(online() ? '還沒核准。' : '這台裝置現在沒有網路，連上後會自動檢查。', 'warn');
     else if (acc.state === 'revoked') toast(online() ? '這台的連結還是取消的狀態。' : '這台裝置現在沒有網路，連上後會自動檢查。', 'warn');
+    else if (acc.state === 'dup') toast(online() ? '這個裝置還是停用的狀態。' : '這台裝置現在沒有網路，連上後會自動檢查。', 'warn');
   }
 
   $('#btnSyncCheck').addEventListener('click', function () { recheck($('#btnSyncCheck')); });
@@ -405,6 +418,90 @@ export function initSync(ctx) {
     lastGate = 'none';
     render();
     toast('已取消申請');
+  });
+
+  // ---------- 被雲端停用：換新的身分重新申請 ----------
+
+  const dlgRenew = $('#dlgSyncRenew');
+  const renewInput = $('#syncRenewCode');
+  let renewBusy = false;
+
+  function showRenewNote(message, failed) {
+    const box = $('#syncRenewNote');
+    box.textContent = message || '';
+    box.hidden = !message;
+    box.className = 'note sync-progress' + (failed ? ' failed' : '');
+  }
+
+  function renderRenew() {
+    $('#btnSyncRenewGo').disabled = renewBusy || renewInput.value.trim() === '';
+    $('#btnSyncRenewCancel').disabled = renewBusy;
+    renewInput.disabled = renewBusy;
+  }
+
+  // code：已經拿到的連結碼（掃 QR 碼開啟的）；沒有就讓使用者自己貼。
+  function openRenew(code) {
+    renewBusy = false;
+    renewInput.value = code || '';
+    showRenewNote('', false);
+    renderRenew();
+    openDialog(dlgRenew);
+  }
+
+  async function submitRenew() {
+    if (renewBusy) return;
+    const text = renewInput.value.trim();
+    if (text === '') return;
+    if (!parseLinkCode(text)) { showRenewNote('連結碼不對。請整段複製貼上，開頭是 POS1.', true); return; }
+    const oldCode = sync.status().device ? sync.status().device.code : '';
+    renewBusy = true;
+    renderRenew();
+    showRenewNote('申請中…', false);
+    let acc;
+    try {
+      acc = await sync.renew(text);
+    } catch (e) {
+      renewBusy = false;
+      renderRenew();
+      showRenewNote(e && e.code === 'format' ? e.message : askFailed(e), true);
+      return;
+    }
+    renewBusy = false;
+    renewInput.value = '';   // 連結碼不留在畫面上
+    closeDialog(dlgRenew);
+    lastGate = acc.state;
+    render();
+    if (acc.state === 'waiting') {
+      toast('已經用新的身分送出申請' + (acc.check ? '，核對碼 ' + acc.check : '') + '。請擁有人在試算表把這個核對碼那一列打勾，' +
+        '再把舊的那一列' + (oldCode ? '（代號 ' + oldCode + '）' : '') + '刪掉。', 'warn');
+    } else if (acc.state === 'none') {
+      toast('已經換成新的身分，恢復同步。');
+    } else {
+      toast(describeGate(acc, sync.status().pending, sync.linked()), 'warn');
+    }
+  }
+
+  $('#btnSyncRenew').addEventListener('click', function () {
+    if (!topDialog()) openRenew('');
+  });
+  $('#btnSyncRenewGo').addEventListener('click', submitRenew);
+  $('#btnSyncRenewCancel').addEventListener('click', function () {
+    if (!renewBusy) closeDialog(dlgRenew);
+  });
+  renewInput.addEventListener('input', function () {
+    showRenewNote('', false);
+    renderRenew();
+  });
+  renewInput.addEventListener('keydown', function (e) {
+    if (isSubmitEnter(e)) { e.preventDefault(); submitRenew(); }
+  });
+  // 申請進行中不讓返回鍵或 Esc 把視窗關掉；關掉之後連結碼不留在欄位裡。
+  dlgRenew.addEventListener('cancel', function (e) {
+    if (renewBusy) e.preventDefault();
+  });
+  dlgRenew.addEventListener('close', function () {
+    renewInput.value = '';
+    showRenewNote('', false);
   });
 
   // ---------- 申請連結 ----------
@@ -570,9 +667,9 @@ export function initSync(ctx) {
     if (before === acc.state || dlgLink.open) return;
     const on = sync.linked();
     if (acc.state === 'granted') toast('擁有人已經核准這台。到「更多 → 多台共用」按「完成連結」。', 'warn');
-    else if (acc.state === 'none' && on && (before === 'waiting' || before === 'revoked')) toast('擁有人已經核准，恢復同步。');
+    else if (acc.state === 'none' && on && (before === 'waiting' || before === 'revoked' || before === 'dup')) toast('擁有人已經核准，恢復同步。');
     else if (acc.state === 'waiting' && on) toast(describeGate(acc, sync.status().pending, true), 'warn');
-    else if (acc.state === 'revoked' || acc.state === 'removed' || acc.state === 'invite' || acc.state === 'mismatch') toast(describeGate(acc, sync.status().pending, on), 'warn');
+    else if (acc.state === 'revoked' || acc.state === 'removed' || acc.state === 'invite' || acc.state === 'mismatch' || acc.state === 'dup') toast(describeGate(acc, sync.status().pending, on), 'warn');
     else if (acc.state === 'lapsed') toast(describeGate(acc, 0, false), 'warn');
   }
 
@@ -583,6 +680,12 @@ export function initSync(ctx) {
     const code = formatLinkCode(link);
     if (dlgLink.open) return true;   // 已經在問了
     if (sync.linked()) {
+      // 這個裝置被雲端停用了、拿到的又是同一份資料的連結碼：就是要換新的身分重新申請。
+      if (sync.access().state === 'dup' && sync.linkedDep() === link.dep) {
+        if (topDialog()) toast('請先關閉視窗，再用連結碼重新申請。', 'warn');
+        else openRenew(code);
+        return true;
+      }
       toast(sync.linkedDep() === link.dep
         ? '這台已經連結了。'
         : '這台已經連結到另一份資料。要換的話，先到「更多 → 多台共用」解除連結。', 'warn');

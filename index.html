@@ -211,6 +211,7 @@
           <div class="btn-row">
             <button id="btnSyncNow" type="button" class="btn primary">立即同步</button>
             <button id="btnSyncCheck" type="button" class="btn primary" hidden>重新檢查</button>
+            <button id="btnSyncRenew" type="button" class="btn" hidden>換新的身分重新申請</button>
             <button id="btnSyncShare" type="button" class="btn">連結新裝置</button>
             <button id="btnSyncUnlink" type="button" class="btn danger">解除連結</button>
           </div>
@@ -316,6 +317,9 @@
             <li>沒有網路照常結帳。頁首的標示會顯示「待上傳」幾筆，連上後自動補傳，不用自己處理。</li>
             <li>雲端的紀錄（試算表的 log 分頁）會一直累積，「更多 → 多台共用」看得到目前幾列。超過 3 萬列時，「更多」分頁會出現提醒點，那一頁最上面有一行說明。試算表真的滿了的話，各台照常結帳、資料都還在，只是各台之間不能互通。</li>
             <li>log 太長要整理的時候，由擁有人封存舊交易，步驟在下面的「封存舊交易」。</li>
+            <li>一個裝置只給一支手機用：核准之後，雲端每隔幾分鐘會換一張「號碼牌」給這台。同一個裝置的身分如果跑到另一支手機上（例如換手機時整機轉移，舊的那支還在用），兩支都有連線的話，幾分鐘內雲端就會發現，把這個裝置停用：試算表那一列的勾會被拿掉，兩支的頁首都顯示「裝置已停用」，不再同步，各自照常結帳、資料留在各自那一台。</li>
+            <li>裝置被停用的時候：要留下來的那支，在「更多 → 多台共用」按「換新的身分重新申請」，貼上連結碼，等擁有人核准新的那一列。這台的資料都留著，會拿到新的代號。核准之後，請擁有人把舊的那一列刪掉。確定另一支已經不用了，也可以請擁有人直接把勾打回去。試算表那一列「核准」的格子上有提示，「問題紀錄」分頁也會記一筆。</li>
+            <li>換手機：新手機重新申請連結；舊手機不用了，請擁有人把它那一列的勾拿掉或刪掉。手機還原過備份，也會被當成第二支而停用，請擁有人把勾打回去就好。</li>
             <li>同步出問題（頁首顯示「同步失敗」而且說是雲端出錯）、或「商品」分頁沒有跟上的時候，小程式會把時間和原因寫在那份試算表的「問題紀錄」分頁。平常沒有這個分頁，出問題才會出現；同樣的問題連續發生只記一列，最多留最近 200 列。看完可以把舊的列刪掉。</li>
             <li>想在電腦上用試算表整批改商品（品名、單價、分類、常用款、優惠）：看下面的「在試算表改商品（商品表）」。</li>
             <li>連結後，單號會多一個裝置代號（例如 20261229-A0001），每台各自編號。</li>
@@ -683,6 +687,22 @@
     <button id="btnSyncLinkCancel" type="button" class="btn">取消</button>
     <button id="btnSyncLinkHide" type="button" class="btn" hidden>先關掉</button>
     <button id="btnSyncLinkGo" type="button" class="btn primary" disabled>申請連結</button>
+  </div>
+</dialog>
+
+<!-- 多台共用：這個裝置被雲端停用（同一個身分有兩支手機在用）時，換新的身分重新申請 -->
+<dialog id="dlgSyncRenew" class="dlg" tabindex="-1" aria-labelledby="syncRenewTitle">
+  <h2 id="syncRenewTitle" class="dlg-title">換新的身分重新申請</h2>
+  <p class="confirm-message">這台會用一組新的身分向擁有人申請，核准後拿到新的代號，接著同步。這台的商品、交易和還沒上傳的資料都留著。</p>
+  <div class="field">
+    <label for="syncRenewCode">連結碼</label>
+    <input id="syncRenewCode" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="600" placeholder="POS1. 開頭的一串字" aria-describedby="syncRenewHint">
+    <p id="syncRenewHint" class="hint">請擁有人從試算表的選單「POS 共用 → 顯示連結碼」複製，或從另一台已連結的裝置按「連結新裝置」取得。用這台的相機掃那個 QR 碼也可以。</p>
+  </div>
+  <p id="syncRenewNote" class="note sync-progress" aria-live="polite" hidden></p>
+  <div class="dlg-actions">
+    <button id="btnSyncRenewCancel" type="button" class="btn">取消</button>
+    <button id="btnSyncRenewGo" type="button" class="btn primary" disabled>申請</button>
   </div>
 </dialog>
 
