@@ -26,7 +26,8 @@
 var APPS = {
   pos: {
     name: 'POS 收銀', prefix: 'POS1', url: 'https://jadequarry.github.io/pos/',
-    log: 'log', devices: 'devices', devices2: '裝置-POS', kinds: ['product', 'stock', 'sale', 'promo', 'setting']
+    log: 'log', devices: 'devices', devices2: '裝置-POS', kinds: ['product', 'stock', 'sale', 'promo', 'setting'],
+    products: '商品'      // 擁有人管理商品用的分頁（見下面「商品表的規則」）
   },
   stock: {
     name: '寄賣進銷存', prefix: 'STK1', url: 'https://jadequarry.github.io/stock/',
@@ -576,6 +577,550 @@ function archiveText(r) {
     + withCommas(r.after) + ' 列。\n\n各台下次同步會自動跟上；還沒更新到 1.6.0 的裝置要先更新 App 才能同步。';
 }
 
+// ---------- 商品表的規則（不依賴 Google 的服務）----------
+//
+// 擁有人在試算表的「商品」分頁管理商品：一列一個商品，改完從選單送到各台。
+// 各台之間本來就靠 log 互通，所以這裡做的只有兩件事：
+//   · 把 log 從頭讀一遍，算出「現在」每個商品的樣子（和一台全新的裝置收完 log 看到的一樣），畫在分頁上。
+//   · 把分頁上被改過的格子找出來，套在那個商品現在的樣子上，當成一次修改加到 log 最後。
+// 沒改的格子不送，所以不會把別台剛改的內容蓋回去。設計見 docs/2026-12-31-商品表設計.md。
+
+var PRICE_MAX = 9999999;      // 單價的上限，和 App 一樣
+var PRICE_HINT = '單價請填 0 到 9,999,999 的整數';
+var SHEET_CODE = '表';        // 從商品表送出的列，log 的「裝置」欄寫這個
+var PRODUCT_HEAD = ['品名', '條碼', '分類', '單價', '常用', '優惠', '刪除', '編號', '原本的內容（請勿修改）', '優惠名單（請勿修改）'];
+var PCOL = { name: 1, barcode: 2, category: 3, price: 4, star: 5, promo: 6, del: 7, id: 8, base: 9, promos: 10 };
+var PRODUCT_CELLS = 9;        // 一個商品佔前面幾格（最後一欄的優惠名單和商品無關）
+
+function hasKey(obj, key) {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+function compareText(x, y) {
+  return x < y ? -1 : (x > y ? 1 : 0);
+}
+
+// 全形數字換成半形（和 App 一樣）。
+function halfDigits(text) {
+  return String(text).replace(/[０-９]/g, function (ch) { return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0); });
+}
+
+// 儲存格的內容變成字，前後的空白拿掉。數字寫成完整的整數（條碼被試算表當成數字時，不會變成科學記號）。
+function cellText(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number') return isFinite(value) && Math.floor(value) === value ? value.toFixed(0) : String(value);
+  return String(value).replace(/^\s+|\s+$/g, '');
+}
+
+// 單價：0 到 9,999,999 的整數。數字、打出來的字（可以有逗號、全形數字）都收；看不懂回 null。
+function priceOf(value) {
+  if (typeof value === 'number') return isWhole(value) && value >= 0 && value <= PRICE_MAX ? value : null;
+  if (typeof value !== 'string') return null;
+  var text = halfDigits(value).replace(/^\s+|\s+$/g, '').replace(/[,，]/g, '');
+  if (!/^[0-9]{1,9}$/.test(text)) return null;
+  var n = parseInt(text, 10);
+  return n <= PRICE_MAX ? n : null;
+}
+
+function isTicked(value) {
+  return value === true || String(value).toUpperCase() === 'TRUE';
+}
+
+// 和裝置收資料時看的一樣：像不像一個商品、一個優惠。
+function looksLikeProduct(v) {
+  return !!v && typeof v === 'object' && typeof v.id === 'string' && typeof v.name === 'string' && isWhole(v.price)
+    && (v.promoId === null || v.promoId === undefined || typeof v.promoId === 'string');
+}
+
+function looksLikePromo(v) {
+  return !!v && typeof v === 'object' && typeof v.id === 'string' && v.id !== '' && typeof v.name === 'string' && (v.scope === 'all' || v.scope === 'marked');
+}
+
+// 從 log 的列算出「現在」的商品與優惠。用法：每一列 scan 一次，然後問。
+// 規則和裝置收資料一樣：同一個編號留修改時間最晚的（一樣晚的留先看到的）；
+// 有刪除記號的話，時間不比記號晚的版本不算。看不懂的列跳過。
+function newCatalog() {
+  var live = { product: {}, promo: {} };     // 編號 → { at 修改時間, v 內容 }
+  var tomb = { product: {}, promo: {} };     // 編號 → 刪除記號的時間
+
+  function scan(row) {
+    // 先看種類：log 裡大部分是交易，那些列不用花時間解開內容。
+    var kind = String(row[3]);
+    if (kind !== 'product' && kind !== 'promo') return;
+    var doc;
+    try {
+      doc = rowToDoc(row);
+    } catch (err) {
+      return;
+    }
+    if (!isWhole(doc.a) || doc.a < 1 || doc.i === '') return;
+    var kept = live[doc.k];
+    var gone = tomb[doc.k];
+    var tombAt = hasKey(gone, doc.i) ? gone[doc.i] : 0;
+    if (doc.d === 1) {
+      if (doc.a > tombAt) gone[doc.i] = doc.a;
+      if (hasKey(kept, doc.i) && doc.a > kept[doc.i].at) delete kept[doc.i];
+      return;
+    }
+    if (!(doc.k === 'product' ? looksLikeProduct(doc.v) : looksLikePromo(doc.v)) || doc.v.id !== doc.i) return;
+    if (doc.a <= tombAt || (hasKey(kept, doc.i) && doc.a <= kept[doc.i].at)) return;
+    kept[doc.i] = { at: doc.a, v: doc.v };
+  }
+
+  function idsOf(kind) {
+    return Object.keys(live[kind]).sort();
+  }
+
+  // 優惠的編號 → 名稱（沒有名稱的不算，選不到）。
+  function promoNames() {
+    var out = {};
+    idsOf('promo').forEach(function (id) {
+      var name = cellText(live.promo[id].v.name);
+      if (name !== '') out[id] = name;
+    });
+    return out;
+  }
+
+  return {
+    scan: scan,
+    product: function (id) { return hasKey(live.product, id) ? live.product[id] : null; },
+    list: function () { return idsOf('product').map(function (id) { return live.product[id]; }); },
+    promoNames: promoNames,
+    // 下拉選單用的名稱，照名稱排，同名的只列一次。
+    promoList: function () {
+      var names = promoNames();
+      var seen = {};
+      var out = [];
+      Object.keys(names).forEach(function (id) {
+        if (hasKey(seen, names[id])) return;
+        seen[names[id]] = true;
+        out.push(names[id]);
+      });
+      return out.sort(compareText);
+    },
+    // 名稱 → 編號；沒有這個名稱回空字串。同名時用編號排在前面的那一個。
+    promoIdOf: function (name) {
+      var names = promoNames();
+      var found = '';
+      Object.keys(names).sort().some(function (id) {
+        if (names[id] !== name) return false;
+        found = id;
+        return true;
+      });
+      return found;
+    }
+  };
+}
+
+function barcodeOf(p) {
+  return p.barcode === null || p.barcode === undefined ? '' : halfDigits(cellText(p.barcode));
+}
+
+// 一個商品在表上顯示的樣子（也是「原本的內容」那一格記下來的東西）。promoNames：優惠編號 → 名稱。
+function shownProduct(p, promoNames) {
+  return {
+    n: String(p.name),
+    b: p.barcode === null || p.barcode === undefined ? '' : String(p.barcode),
+    c: p.category === null || p.category === undefined ? '' : String(p.category),
+    p: p.price,
+    s: p.star === true,
+    o: typeof p.promoId === 'string' && hasKey(promoNames, p.promoId) ? promoNames[p.promoId] : ''
+  };
+}
+
+// 一個商品在表上的一列（前 9 格）：品名、條碼、分類、單價、常用、優惠、刪除、編號、原本的內容。
+function productCells(p, promoNames) {
+  var shown = shownProduct(p, promoNames);
+  return [shown.n, shown.b, shown.c, shown.p, shown.s, shown.o, false, p.id, JSON.stringify(shown)];
+}
+
+// 表上的一列（儲存格的內容）→ 整理過的樣子。rowNumber 是它在表上第幾列，寫錯誤訊息用。
+function readProductRow(cells, rowNumber) {
+  var at = function (col) {
+    var value = cells[col - 1];
+    return value === undefined ? '' : value;
+  };
+  var base = null;
+  var baseText = cellText(at(PCOL.base));
+  if (baseText !== '') {
+    try {
+      var parsed = JSON.parse(baseText);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.n === 'string') base = parsed;
+    } catch (err) {
+      base = null;
+    }
+  }
+  var row = {
+    row: rowNumber,
+    id: cellText(at(PCOL.id)),
+    base: base,
+    name: cellText(at(PCOL.name)),
+    barcode: halfDigits(cellText(at(PCOL.barcode))),
+    category: cellText(at(PCOL.category)),
+    price: priceOf(at(PCOL.price)),
+    star: isTicked(at(PCOL.star)),
+    promo: cellText(at(PCOL.promo)),
+    del: isTicked(at(PCOL.del))
+  };
+  // 品名、條碼、分類、單價都沒填。
+  row.empty = row.name === '' && row.barcode === '' && row.category === '' && cellText(at(PCOL.price)) === '';
+  // 空白的列：沒有編號，而且上面四格都沒填（預留的空列只有沒勾的勾選格）。
+  row.blank = row.id === '' && row.empty;
+  return row;
+}
+
+// 這一列和「原本的內容」比，哪幾欄被改過。
+function changedOf(row) {
+  var base = row.base;
+  var out = [];
+  if (row.name !== cellText(base.n)) out.push('name');
+  if (row.barcode !== halfDigits(cellText(base.b))) out.push('barcode');
+  if (row.category !== cellText(base.c)) out.push('category');
+  if (row.price !== base.p) out.push('price');
+  if (row.star !== (base.s === true)) out.push('star');
+  if (row.promo !== cellText(base.o)) out.push('promo');
+  return out;
+}
+
+// 一列看得到的六欄、和它原本的內容，各寫成一串字，方便整列比對。
+function shownKey(row) {
+  return JSON.stringify([row.name, row.barcode, row.category, row.price, row.star, row.promo]);
+}
+
+function baseKey(base) {
+  return JSON.stringify([cellText(base.n), halfDigits(cellText(base.b)), cellText(base.c), base.p, base.s === true, cellText(base.o)]);
+}
+
+// 找出「看起來被搬動過」的列：看得到的欄位換了位置，隱藏的編號與原本的內容卻留在原地
+// （例如只選了看得到的欄位去排序，或只剪貼了看得到的格子）。照這樣送出去，商品的內容會張冠李戴。
+// 兩種跡象：
+//   一、某一列整列的內容，和另一列（它自己也變了）原本的內容一模一樣——這樣的列有兩列以上。
+//   二、品名、條碼或單價其中一欄，有三列以上的值只是彼此對調（單獨排序了那一欄）。
+// 兩個商品互換單價或品名是正常的修正，不算；常用與優惠本來就常常換人，不看。回傳這些列的列號（由小到大）。
+function movedRows(rows) {
+  var held = rows.filter(function (r) { return !r.blank && r.id !== '' && !!r.base; });
+  var changed = held.filter(function (r) { return changedOf(r).length > 0; });
+  var hit = {};
+  var from = {};
+  changed.forEach(function (r) { from[baseKey(r.base)] = true; });
+  // 自己變了的列，內容不會等於自己原本的內容，所以對得上的一定是別列。
+  var whole = changed.filter(function (r) { return hasKey(from, shownKey(r)); });
+  if (whole.length >= 2) whole.forEach(function (r) { hit[r.row] = true; });
+  [
+    { now: function (r) { return r.name; }, was: function (r) { return cellText(r.base.n); } },
+    { now: function (r) { return r.barcode; }, was: function (r) { return halfDigits(cellText(r.base.b)); } },
+    { now: function (r) { return r.price; }, was: function (r) { return r.base.p; } }
+  ].forEach(function (field) {
+    var moved = held.filter(function (r) { return field.now(r) !== field.was(r); });
+    if (moved.length < 3) return;
+    var now = moved.map(function (r) { return JSON.stringify(field.now(r)); }).sort().join('\n');
+    var was = moved.map(function (r) { return JSON.stringify(field.was(r)); }).sort().join('\n');
+    if (now === was) moved.forEach(function (r) { hit[r.row] = true; });
+  });
+  return Object.keys(hit).map(Number).sort(function (x, y) { return x - y; });
+}
+
+var MOVED_SHOWN = 6;      // 說明裡最多寫出幾個列號
+
+function movedText(list) {
+  return '有 ' + list.length + ' 列的內容和別列原本的內容對調了（第 ' + list.slice(0, MOVED_SHOWN).join('、') + (list.length > MOVED_SHOWN ? '…' : '')
+    + ' 列）：看起來表上的列被搬動過，但隱藏的編號沒有跟著動。請先按「重新整理」；之後要換順序，請整列一起搬（拖曳最左邊的列號），或用選單「資料 → 排序工作表」。';
+}
+
+// 表上有幾列還沒送出：改過的、新加的、勾了刪除的、隱藏的欄被動過的。
+function pendingProducts(rows) {
+  var n = 0;
+  rows.forEach(function (r) {
+    if (r.blank) return;
+    if (r.id === '') {
+      if (!r.del) n += 1;
+      return;
+    }
+    if (!r.base || r.del || changedOf(r).length > 0) n += 1;
+  });
+  return n;
+}
+
+function productDocOf(p) {
+  return { k: 'product', i: p.id, a: p.updatedAt, v: p, s: String(p.name) + ' $' + p.price };
+}
+
+// 兩份商品資料除了修改時間以外是不是一樣。
+function sameProduct(x, y) {
+  var plain = function (p) {
+    var out = {};
+    Object.keys(p).sort().forEach(function (key) {
+      if (key !== 'updatedAt' && key !== 'stock') out[key] = p[key];
+    });
+    return JSON.stringify(out);
+  };
+  return plain(x) === plain(y);
+}
+
+// 送出的計畫。rows：表上的列（readProductRow 的結果）；catalog：log 裡現在的商品與優惠；
+// now：現在的時間（毫秒）；makeId：產生新商品編號的函式。
+// 回傳 { docs 要加到 log 的資料, errors [{ row, text }]（row 是 0 表示和某一列無關的說明）, changed, added, removed,
+//        notes { changed, added, removed }（給人看的清單）, order 送出之後表上的順序（商品編號） }。
+// 有任何一列不通過就什麼都不送（docs 是空的）。
+function planProducts(rows, catalog, now, makeId) {
+  var nothing = function (errors) {
+    return { docs: [], errors: errors, changed: 0, added: 0, removed: 0, notes: { changed: [], added: [], removed: [] }, order: [] };
+  };
+  var moved = movedRows(rows);
+  if (moved.length > 0) return nothing([{ row: 0, text: movedText(moved) }]);
+
+  var errors = [];
+  var docs = [];
+  var notes = { changed: [], added: [], removed: [] };
+  var order = [];
+  var seen = {};          // 編號 → 第一次出現在第幾列
+  var touched = [];       // 這次改了條碼或新加的：{ row, id }
+  var fresh = [];         // 這次新加的：{ row, id }
+  var after = {};         // 送出之後每個商品的條碼、品名、分類、單價
+  var glimpse = function (p) {
+    return { barcode: barcodeOf(p), name: cellText(p.name), category: cellText(p.category), price: p.price };
+  };
+  catalog.list().forEach(function (one) { after[one.v.id] = glimpse(one.v); });
+  var blankAs = function (text) { return text === '' ? '（沒有）' : text; };
+  var money = function (n) { return typeof n === 'number' ? '$' + withCommas(n) : '？'; };
+
+  rows.forEach(function (r) {
+    if (r.blank) return;
+    var fail = function (text) { errors.push({ row: r.row, text: text }); };
+    var promoId = null;
+    var promoOk = function () {
+      if (r.promo === '') return true;
+      var found = catalog.promoIdOf(r.promo);
+      if (found === '') {
+        fail('沒有叫「' + r.promo + '」的優惠');
+        return false;
+      }
+      promoId = found;
+      return true;
+    };
+
+    // 新的一列。
+    if (r.id === '') {
+      if (r.del) return;
+      var fine = true;
+      if (r.name === '') { fail('請填品名'); fine = false; }
+      if (r.price === null) { fail(PRICE_HINT); fine = false; }
+      if (!promoOk()) fine = false;
+      if (!fine) return;
+      var id = makeId();
+      var made = { id: id, createdAt: now, updatedAt: now, barcode: r.barcode, name: r.name, price: r.price, category: r.category, promoId: promoId };
+      if (r.star) made.star = true;
+      docs.push(productDocOf(made));
+      notes.added.push(r.name + ' ' + money(r.price));
+      order.push(id);
+      after[id] = glimpse(made);
+      touched.push({ row: r.row, id: id });
+      fresh.push({ row: r.row, id: id });
+      return;
+    }
+
+    if (hasKey(seen, r.id)) {
+      fail('和第 ' + seen[r.id] + ' 列是同一個商品，請先按「重新整理」');
+      return;
+    }
+    seen[r.id] = r.row;
+    if (!r.base) {
+      fail('這一列隱藏的欄位被改過，請先按「重新整理」');
+      return;
+    }
+    var cur = catalog.product(r.id);
+    var diff = changedOf(r);
+    if (!cur) {
+      if (r.del || diff.length > 0) fail('這個商品已經被刪掉了，請先按「重新整理」');
+      return;
+    }
+    // 修改時間一定比這個商品目前的晚，各台才會收下（裝置的時鐘比較快時也一樣）。
+    var at = Math.max(now, cur.at + 1);
+    if (r.del) {
+      docs.push({ k: 'product', i: r.id, a: at, d: 1, s: '已刪除' });
+      notes.removed.push(cellText(cur.v.name));
+      delete after[r.id];
+      return;
+    }
+    order.push(r.id);
+    if (diff.length === 0) return;
+    if (r.empty) {
+      fail('這一列原本是「' + cellText(r.base.n) + '」，現在是空的。要刪掉這個商品請勾「刪除」；不是要刪的話請先按「重新整理」');
+      return;
+    }
+    var has = function (field) { return diff.indexOf(field) >= 0; };
+    var good = true;
+    if (has('name') && r.name === '') { fail('請填品名'); good = false; }
+    if (has('price') && r.price === null) { fail(PRICE_HINT); good = false; }
+    if (has('promo') && !promoOk()) good = false;
+    if (!good) return;
+    // 拿這個商品現在的樣子，只換掉被改過的那幾欄：別台同時改的其他欄位不會被蓋掉。
+    var next = {};
+    Object.keys(cur.v).forEach(function (key) {
+      if (key !== 'stock') next[key] = cur.v[key];
+    });
+    var said = [];
+    if (has('name')) { next.name = r.name; said.push('品名改成「' + r.name + '」'); }
+    if (has('barcode')) { next.barcode = r.barcode; said.push('條碼 ' + blankAs(halfDigits(cellText(r.base.b))) + ' → ' + blankAs(r.barcode)); }
+    if (has('category')) { next.category = r.category; said.push('分類 ' + blankAs(cellText(r.base.c)) + ' → ' + blankAs(r.category)); }
+    if (has('price')) { next.price = r.price; said.push('單價 ' + money(r.base.p) + ' → ' + money(r.price)); }
+    if (has('star')) {
+      if (r.star) next.star = true;
+      else delete next.star;
+      said.push(r.star ? '設成常用' : '取消常用');
+    }
+    if (has('promo')) { next.promoId = promoId; said.push('優惠 ' + blankAs(cellText(r.base.o)) + ' → ' + blankAs(r.promo)); }
+    if (sameProduct(next, cur.v)) return;      // 別台已經改成一樣的了
+    next.updatedAt = at;
+    docs.push(productDocOf(next));
+    notes.changed.push(cellText(r.base.n) + '：' + said.join('、'));
+    after[r.id] = glimpse(next);
+    if (has('barcode')) touched.push({ row: r.row, id: r.id });
+  });
+
+  // 這次改到或新加的條碼，不能和送出之後的其他商品重複。
+  var ids = Object.keys(after).sort();
+  touched.forEach(function (t) {
+    if (!hasKey(after, t.id) || after[t.id].barcode === '') return;
+    var mine = after[t.id];
+    ids.some(function (id) {
+      if (id === t.id || after[id].barcode !== mine.barcode) return false;
+      errors.push({ row: t.row, text: '條碼 ' + mine.barcode + ' 已經用在「' + after[id].name + '」' });
+      return true;
+    });
+  });
+
+  // 新加的商品沒有條碼時，品名、分類、單價不能和現有的商品都相同（不管那個商品有沒有條碼），也不能和這次另一列
+  // 新加的、同樣沒有條碼的一模一樣：收銀的時候根本分不出來。有條碼的新商品不在此限（條碼不同就是不同的貨）。
+  // 上一次送出其實成功了、只是表沒畫完，擁有人又按一次的時候，這一條（加上條碼那一條）會擋下來，不會多出重複的商品。
+  var twinKey = function (g) { return JSON.stringify([g.name, g.category, g.price]); };
+  var isFresh = {};
+  fresh.forEach(function (t) { isFresh[t.id] = true; });
+  var old = {};           // 現有的商品：內容 → 品名
+  ids.forEach(function (id) {
+    if (isFresh[id] === true) return;
+    var key = twinKey(after[id]);
+    if (!hasKey(old, key)) old[key] = after[id].name;
+  });
+  var firstRow = {};      // 這次新加的：內容 → 第一次出現在第幾列
+  fresh.forEach(function (t) {
+    var mine = after[t.id];
+    if (mine.barcode !== '') return;
+    var key = twinKey(mine);
+    if (hasKey(old, key)) {
+      errors.push({ row: t.row, text: '已經有一樣的商品「' + old[key] + '」（品名、分類、單價都相同）。如果是剛才送出沒有完成，請先按「重新整理」' });
+    } else if (hasKey(firstRow, key)) {
+      errors.push({ row: t.row, text: '和第 ' + firstRow[key] + ' 列一模一樣（品名、分類、單價都相同）' });
+    } else {
+      firstRow[key] = t.row;
+    }
+  });
+
+  if (errors.length > 0) {
+    errors.sort(function (x, y) { return x.row - y.row; });
+    return nothing(errors);
+  }
+  return { docs: docs, errors: [], changed: notes.changed.length, added: notes.added.length, removed: notes.removed.length, notes: notes, order: order };
+}
+
+// ---------- 商品表：寫給擁有人看的字 ----------
+
+// 「修改 2 個、新增 1 個、刪除 1 個」：只寫有的那幾種。
+function countsText(plan) {
+  var parts = [];
+  if (plan.changed > 0) parts.push('修改 ' + withCommas(plan.changed) + ' 個');
+  if (plan.added > 0) parts.push('新增 ' + withCommas(plan.added) + ' 個');
+  if (plan.removed > 0) parts.push('刪除 ' + withCommas(plan.removed) + ' 個');
+  return parts.join('、');
+}
+
+var PLAN_LINES = 12;      // 確認視窗與錯誤清單最多各列幾行
+
+// 送出之前問擁有人的內容：這一次會改什麼。刪除的排最前面（後果最大）。
+function planText(plan) {
+  var left = PLAN_LINES;
+  var out = '這一次會送到各台：' + countsText(plan) + '。';
+  var section = function (title, list) {
+    if (list.length === 0) return;
+    var shown = list.slice(0, left);
+    left -= shown.length;
+    out += '\n\n' + title + '：';
+    shown.forEach(function (line) { out += '\n・' + line; });
+    if (shown.length < list.length) out += '\n……' + (shown.length === 0 ? '共 ' : '還有 ') + withCommas(list.length - shown.length) + ' 個';
+  };
+  section('刪除（各台都會刪掉這個商品，以前的交易紀錄不受影響）', plan.notes.removed);
+  section('修改', plan.notes.changed);
+  section('新增', plan.notes.added);
+  return out + '\n\n要送出嗎？';
+}
+
+function sentText(plan) {
+  return '已經送出：' + countsText(plan) + '。各台下次同步（大約一分鐘內）就會更新。';
+}
+
+// 不能送出的原因，一列一列寫。row 是 0 的是和某一列無關的說明，單獨成段。
+function errorsText(errors) {
+  var general = errors.filter(function (e) { return !e.row; });
+  var byRow = errors.filter(function (e) { return !!e.row; });
+  var out = (byRow.length > 0 ? '有 ' + withCommas(errors.length) + ' 個地方要先改，' : '') + '這一次全部都沒有送出：';
+  general.forEach(function (e) { out += '\n\n' + e.text; });
+  if (byRow.length === 0) return out;
+  out += '\n';
+  byRow.slice(0, PLAN_LINES).forEach(function (e) { out += '\n第 ' + e.row + ' 列：' + e.text; });
+  if (byRow.length > PLAN_LINES) out += '\n……還有 ' + withCommas(byRow.length - PLAN_LINES) + ' 個';
+  return out + '\n\n改好之後再按一次。';
+}
+
+// ---------- 商品表：讀 log、寫 log（env 和裝置同步時用的是同一個）----------
+
+// 把 log 從頭讀一遍，算出現在的商品與優惠。chunk：一次讀幾列。
+function readCatalog(env, chunk) {
+  var catalog = newCatalog();
+  var size = chunk || ARCHIVE_CHUNK;
+  var total = env.lastRev();
+  for (var at = 0; at < total; at += size) {
+    env.read(at, Math.min(size, total - at)).forEach(catalog.scan);
+  }
+  return catalog;
+}
+
+// 把計畫裡的資料加到 log 最後（流水號接著編，「裝置」欄寫「表」）。先全部檢查過才寫，而且一次寫完：
+// 不會只寫進去一半。回傳寫進去的列。
+function appendDocs(env, docs) {
+  if (docs.length === 0) return [];
+  var rev = env.lastRev();
+  var time = new Date(env.now()).toISOString();
+  var rows = [];
+  for (var n = 0; n < docs.length; n++) {
+    if (!isDocShape(docs[n], env.kinds)) throw new Error('有一份資料的格式不對，這一次沒有送出');
+    var row = docToRow(rev + n + 1, time, SHEET_CODE, docs[n]);
+    if (!row) throw new Error('有一份資料的內容太長，這一次沒有送出');
+    rows.push(row);
+  }
+  env.append(rows);
+  return rows;
+}
+
+// 表上商品的順序：先照 ids（表上原本的順序；已經不在的、重複的略過），其他的接在後面，照分類、品名排。回傳商品的內容。
+function orderProducts(ids, catalog) {
+  var used = {};
+  var out = [];
+  (ids || []).forEach(function (id) {
+    var one = catalog.product(id);
+    if (!one || hasKey(used, id)) return;
+    used[id] = true;
+    out.push(one.v);
+  });
+  var rest = [];
+  catalog.list().forEach(function (one) {
+    if (!hasKey(used, one.v.id)) rest.push(one.v);
+  });
+  rest.sort(function (x, y) {
+    return compareText(cellText(x.category), cellText(y.category)) || compareText(String(x.name), String(y.name)) || compareText(x.id, y.id);
+  });
+  return out.concat(rest);
+}
+
 // ---------- 以下只在 Google Apps Script 裡執行 ----------
 
 // 分頁的列數不夠就先往下加。新分頁只有 1000 列，直接寫到格子外面會出錯。
@@ -870,6 +1415,9 @@ function onOpen() {
     .addItem('裝置清單（核准新裝置）', 'showDevices')
     .addItem('更換部署網址', 'changeUrl')
     .addItem('換一組連結碼', 'resetKey')
+    .addSubMenu(ui.createMenu('商品表')
+      .addItem('重新整理（各台改的帶回來）', 'productsRefresh')
+      .addItem('把修改送到各台', 'productsSend'))
     .addSubMenu(ui.createMenu('封存舊交易')
       .addItem('先試算（不會動到資料）', 'archiveTry')
       .addItem('開始封存', 'archiveGo'))
@@ -994,6 +1542,286 @@ function archiveAsk_(dry) {
 function archiveTry() { archiveAsk_(true); }
 function archiveGo() { archiveAsk_(false); }
 
+// ---------- 商品表：「商品」分頁與選單的兩個動作 ----------
+//
+// 規則在上面「商品表的規則」；這裡是它在試算表上的樣子與兩個動作。和封存一樣，只用選單直接執行與內建的詢問視窗。
+// 分頁的樣子：A～G 是擁有人看和改的（品名、條碼、分類、單價、常用、優惠、刪除）；H 編號與 I 原本的內容隱藏；
+// 優惠的下拉選單要有一份名單當來源，放在第 1 列從 K 欄往右（隱藏）——第 1 列是凍結的標題，排序整張工作表時不會被打亂。
+// 這一頁不加「編輯前先提醒」：它本來就是給人改的，整列搬動、排序都會碰到隱藏欄，每次都跳警告只會讓人習慣按掉；
+// 隱藏欄有沒有被動過，送出的時候會檢查。
+
+var SPARE_ROWS = 50;                        // 商品下面留幾列空白的給新商品（有勾選格與下拉選單）
+var PROMO_COL = PRODUCT_HEAD.length + 1;    // 優惠名單從第 1 列的這一欄開始往右放
+var NO_SETUP = '還沒執行 setup。請到「擴充功能 → Apps Script」執行 setup。';
+var PRODUCT_NOT_OURS = '已經有一個叫「商品」的分頁，但第一列和這裡建立的不一樣（可能是你自己的分頁，或是欄位被移動、刪除過）。'
+  + '請把那個分頁改成別的名字，再按一次「商品表 → 重新整理」，就會建立新的。';
+var PRODUCT_NOTE = '在這一頁改商品：改完要從選單按「POS 共用 → 商品表 → 把修改送到各台」才會生效。'
+  + '\n新商品直接打在下面空白的列。要刪商品請勾「刪除」再送出；只刪掉表上的列不會刪商品。'
+  + '\n要換順序請整列一起搬（拖曳最左邊的列號），或用「資料 → 排序工作表」。'
+  + '\n庫存、優惠的內容在 App 裡管。';
+
+// 寫進文字格子之前：開頭是試算表可能當成公式的字，就補一個空白（讀回來時 cellText 會把它去掉，所以不算修改）。
+function safeCell(text) {
+  return safeSummary(String(text));
+}
+
+// 這個分頁可不可以用：完全空白，或第一列就是這裡建立時寫的標題。
+function productSheetOk_(sheet) {
+  if (sheet.getLastRow() === 0) return true;
+  if (sheet.getMaxColumns() < PRODUCT_HEAD.length) return false;
+  var head = sheet.getRange(1, 1, 1, PRODUCT_HEAD.length).getValues()[0];
+  for (var n = 0; n < PRODUCT_HEAD.length; n++) {
+    if (cellText(head[n]) !== PRODUCT_HEAD[n]) return false;
+  }
+  return true;
+}
+
+// 把表上第 2 列起每一列讀出來（整理過的樣子，見 readProductRow）。
+function readProductRows_(sheet) {
+  var last = sheet.getLastRow();
+  if (last < 2 || sheet.getMaxColumns() < PRODUCT_CELLS) return [];
+  return sheet.getRange(2, 1, last - 1, PRODUCT_CELLS).getValues().map(function (cells, n) {
+    return readProductRow(cells, n + 2);
+  });
+}
+
+// 把商品畫到分頁上（整頁重畫）。products：照要畫的順序排好的商品；catalog：現在的商品與優惠。
+function drawProducts_(sheet, products, catalog) {
+  var names = catalog.promoList();
+  var promoNames = catalog.promoNames();
+  var count = products.length;
+  var filled = count + SPARE_ROWS;          // 有勾選格與下拉選單的列數
+  var width = PRODUCT_HEAD.length + Math.max(names.length, 1);
+  // 要寫的內容先全部準備好，再開始動分頁。
+  var rows = products.map(function (p) {
+    var cells = productCells(p, promoNames);
+    [PCOL.name, PCOL.barcode, PCOL.category, PCOL.promo, PCOL.id].forEach(function (col) {
+      cells[col - 1] = safeCell(cells[col - 1]);
+    });
+    return cells;
+  });
+
+  // 欄數剛好夠用：不夠就加；多的（新分頁預設的、或以前優惠比較多時留下的）刪掉。
+  var cols = sheet.getMaxColumns();
+  if (cols < width) sheet.insertColumnsAfter(cols, width - cols);
+  else trimColumns_(sheet, width);
+  ensureRows_(sheet, 1 + filled);
+  var maxRows = sheet.getMaxRows();
+
+  // 舊的內容、勾選格、下拉選單全部清掉再重畫（商品變少時，下面才不會留著舊的列）。
+  var body = sheet.getRange(2, 1, maxRows - 1, width);
+  body.clearDataValidations();
+  body.clearContent();
+
+  // 文字欄設成純文字（條碼才不會被當成數字、開頭的 0 才不會不見）；單價是數字；勾選格那兩欄不設。
+  sheet.getRange(1, PCOL.name, maxRows, 3).setNumberFormat('@');
+  sheet.getRange(1, PCOL.promo, maxRows, 1).setNumberFormat('@');
+  sheet.getRange(1, PCOL.id, maxRows, width - PCOL.id + 1).setNumberFormat('@');
+  sheet.getRange(2, PCOL.price, maxRows - 1, 1).setNumberFormat('#,##0');
+
+  sheet.getRange(1, 1, 1, PRODUCT_HEAD.length).setValues([PRODUCT_HEAD]);
+  sheet.getRange(1, PROMO_COL, 1, width - PRODUCT_HEAD.length).clearContent();
+  if (names.length > 0) sheet.getRange(1, PROMO_COL, 1, names.length).setValues([names.map(safeCell)]);
+
+  // 勾選格要先插入再填值（插入的時候，那一格會被設成沒打勾）。
+  sheet.getRange(2, PCOL.star, filled, 1).insertCheckboxes();
+  sheet.getRange(2, PCOL.del, filled, 1).insertCheckboxes();
+  if (count > 0) sheet.getRange(2, 1, count, PRODUCT_CELLS).setValues(rows);
+
+  // 下拉選單最後才加：加了之後，不在名單裡的字寫不進去。
+  if (names.length > 0) {
+    var rule = SpreadsheetApp.newDataValidation()
+      .requireValueInRange(sheet.getRange(1, PROMO_COL, 1, names.length), true).setAllowInvalid(false).build();
+    sheet.getRange(2, PCOL.promo, filled, 1).setDataValidation(rule);
+  }
+
+  sheet.setFrozenRows(1);
+  sheet.hideColumns(PCOL.id, width - PCOL.id + 1);
+  sheet.setColumnWidth(PCOL.name, 220);
+  sheet.setColumnWidth(PCOL.barcode, 150);
+  sheet.setColumnWidth(PCOL.category, 110);
+  sheet.setColumnWidth(PCOL.price, 80);
+  sheet.setColumnWidth(PCOL.star, 50);
+  sheet.setColumnWidth(PCOL.promo, 200);
+  sheet.setColumnWidth(PCOL.del, 50);
+  sheet.getRange(1, 1).setNote(PRODUCT_NOTE);
+}
+
+// 新商品的編號：g 加 19 個十六進位的字（App 自己產生的編號不會長這樣，不會撞在一起）。
+function makeProductId_() {
+  return 'g' + Utilities.getUuid().replace(/-/g, '').slice(0, 19);
+}
+
+// 整段在小程式的鎖裡做（和裝置同步用同一把），不會和同步搶著讀寫 log。詢問視窗絕對不能開在鎖裡面：
+// 視窗開著的時候鎖一直占著，每一台裝置都會同步不了。
+function withProductLock_(work) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error('有裝置正在同步，請過一分鐘再試一次');
+  try {
+    return work();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function logProductError_(err) {
+  // 原因也寫進執行紀錄（擁有人在 Apps Script 的「執行項目」看得到），查問題用。
+  console.error('商品表沒有完成：' + (err && err.stack ? err.stack : String(err)));
+}
+
+// 下面三個是選單動作在鎖裡面做的事。app、name：哪一套 App（選單用的是 POS；演練用的暫時程式會給另一套暫時的分頁）。
+
+// 「重新整理」：把商品分頁畫成各台現在的樣子（沒有這個分頁就建立）。state.touched：開始動分頁了沒有。
+function refreshProducts_(book, app, name, state) {
+  var env = sheetEnv_(app, name);
+  var catalog = readCatalog(env);
+  var target = book.getSheetByName(app.products);
+  if (target && !productSheetOk_(target)) throw new Error('「商品」分頁的第一列被改過');
+  // 表上原本的順序留著；別台新增的接在最後。
+  var ids = [];
+  if (target) {
+    readProductRows_(target).forEach(function (r) { if (r.id !== '') ids.push(r.id); });
+  }
+  var products = orderProducts(ids, catalog);
+  state.touched = true;
+  if (!target) target = book.insertSheet(app.products);
+  drawProducts_(target, products, catalog);
+  return { sheet: target, count: products.length };
+}
+
+// 「把修改送到各台」的第一步：只讀不寫，算出這一次會送什麼。
+function previewProducts_(book, app, name) {
+  var env = sheetEnv_(app, name);
+  var target = book.getSheetByName(app.products);
+  if (!target || !productSheetOk_(target)) throw new Error('「商品」分頁不見了，或第一列被改過');
+  return planProducts(readProductRows_(target), readCatalog(env), env.now(), makeProductId_);
+}
+
+// 第二步：重新讀一次、重新算一次（詢問視窗開著的時候，表和 log 都可能變了），和剛才列出來的（notes）一樣才寫進 log，
+// 然後把表畫成送出之後的樣子。state.sent：寫進 log 了沒有。回傳 { errors } 或 { differs: true } 或 { plan }。
+function sendProducts_(book, app, name, notes, state) {
+  var env = sheetEnv_(app, name);
+  var catalog = readCatalog(env);
+  var target = book.getSheetByName(app.products);
+  if (!target || !productSheetOk_(target)) throw new Error('「商品」分頁不見了，或第一列被改過');
+  var plan = planProducts(readProductRows_(target), catalog, env.now(), makeProductId_);
+  if (plan.errors.length > 0) return { errors: plan.errors };
+  if (JSON.stringify(plan.notes) !== JSON.stringify(notes)) return { differs: true };
+  var written = appendDocs(env, plan.docs);
+  state.sent = true;
+  // 剛寫進去的也算進「現在的商品」，表就畫成送出之後的樣子，不用把 log 再讀一遍。
+  written.forEach(catalog.scan);
+  drawProducts_(target, orderProducts(plan.order, catalog), catalog);
+  return { plan: plan };
+}
+
+// 選單「商品表 → 重新整理」。
+function productsRefresh() {
+  var ui = SpreadsheetApp.getUi();
+  var title = '商品表：重新整理';
+  var book = SpreadsheetApp.getActiveSpreadsheet();
+  if (!book.getSheetByName(APPS.pos.log)) {
+    ui.alert(NO_SETUP);
+    return;
+  }
+  var sheet = book.getSheetByName(APPS.pos.products);
+  if (sheet && !productSheetOk_(sheet)) {
+    ui.alert(title, PRODUCT_NOT_OURS, ui.ButtonSet.OK);
+    return;
+  }
+  if (sheet) {
+    var pending = pendingProducts(readProductRows_(sheet));
+    if (pending > 0) {
+      var sure = ui.alert(title, '表上有 ' + withCommas(pending) + ' 列改了還沒送到各台。重新整理會放棄這些修改，改回各台現在的樣子。要繼續嗎？', ui.ButtonSet.YES_NO);
+      if (sure !== ui.Button.YES) return;
+    }
+  }
+  var count;
+  var state = { touched: false };
+  try {
+    count = withProductLock_(function () {
+      var done = refreshProducts_(book, APPS.pos, 'pos', state);
+      book.setActiveSheet(done.sheet);
+      return done.count;
+    });
+  } catch (err) {
+    logProductError_(err);
+    ui.alert(title, '沒有完成：' + plainMessage_(err) + (state.touched ? '。請再按一次「商品表 → 重新整理」。' : '。表上的內容沒有動。'), ui.ButtonSet.OK);
+    return;
+  }
+  console.log('商品表重新整理：共 ' + count + ' 個商品');
+  ui.alert(title, '「商品」分頁現在是各台最新的樣子，共 ' + withCommas(count) + ' 個商品。'
+    + '\n\n在表上改完之後，要從選單按「商品表 → 把修改送到各台」才會生效。', ui.ButtonSet.OK);
+}
+
+// 選單「商品表 → 把修改送到各台」：先算一次、列出這一次會改什麼，擁有人回答「是」才真的寫進 log。
+function productsSend() {
+  var ui = SpreadsheetApp.getUi();
+  var title = '商品表：把修改送到各台';
+  var book = SpreadsheetApp.getActiveSpreadsheet();
+  if (!book.getSheetByName(APPS.pos.log)) {
+    ui.alert(NO_SETUP);
+    return;
+  }
+  var sheet = book.getSheetByName(APPS.pos.products);
+  if (!sheet || sheet.getLastRow() === 0) {
+    ui.alert(title, '還沒有「商品」分頁。請先從選單按「商品表 → 重新整理」。', ui.ButtonSet.OK);
+    return;
+  }
+  if (!productSheetOk_(sheet)) {
+    ui.alert(title, PRODUCT_NOT_OURS, ui.ButtonSet.OK);
+    return;
+  }
+  var started = Date.now();
+  var notSent = '。沒有送出任何東西，表上的修改還在。';
+
+  // 第一步（只讀不寫）：這一次會送什麼。
+  var first;
+  try {
+    first = withProductLock_(function () { return previewProducts_(book, APPS.pos, 'pos'); });
+  } catch (err) {
+    logProductError_(err);
+    ui.alert(title, '沒有完成：' + plainMessage_(err) + notSent, ui.ButtonSet.OK);
+    return;
+  }
+  if (first.errors.length > 0) {
+    ui.alert(title, errorsText(first.errors), ui.ButtonSet.OK);
+    return;
+  }
+  if (first.docs.length === 0) {
+    ui.alert(title, '沒有要送的修改。', ui.ButtonSet.OK);
+    return;
+  }
+  var sure = ui.alert(title, planText(first), ui.ButtonSet.YES_NO);
+  if (sure !== ui.Button.YES) return;
+  if (Date.now() - started > ASK_LIMIT_MS) {
+    ui.alert(title, '等得比較久，為了保險這一次先不做。沒有送出任何東西，請從選單再按一次。', ui.ButtonSet.OK);
+    return;
+  }
+
+  // 第二步：和剛才列出來的一樣才寫（見 sendProducts_）。
+  var state = { sent: false };
+  var outcome;
+  try {
+    outcome = withProductLock_(function () { return sendProducts_(book, APPS.pos, 'pos', first.notes, state); });
+  } catch (err) {
+    logProductError_(err);
+    ui.alert(title, '沒有完成：' + plainMessage_(err)
+      + (state.sent ? '。修改已經送到各台了，只是表上還沒更新：請按「商品表 → 重新整理」。' : notSent), ui.ButtonSet.OK);
+    return;
+  }
+  if (outcome.errors) {
+    ui.alert(title, errorsText(outcome.errors), ui.ButtonSet.OK);
+    return;
+  }
+  if (outcome.differs) {
+    ui.alert(title, '這段時間表上或各台的資料有變動，和剛才列出來的不一樣。沒有送出任何東西，請再按一次。', ui.ButtonSet.OK);
+    return;
+  }
+  console.log('商品表送出：' + countsText(outcome.plan));
+  ui.alert(title, sentText(outcome.plan), ui.ButtonSet.OK);
+}
+
 // 跳到 POS 的裝置分頁。核准、取消都在那裡做：打勾＝核准，把勾拿掉＝取消那一台。
 function showDevices() {
   var book = SpreadsheetApp.getActiveSpreadsheet();
@@ -1073,6 +1901,9 @@ if (typeof module !== 'undefined') {
     APPS: APPS, handleRequest: handleRequest, docToRow: docToRow, rowToDoc: rowToDoc, deviceCodeOf: deviceCodeOf, isDocShape: isDocShape,
     deviceNameOf: deviceNameOf, deviceStateOf: deviceStateOf,
     KEEP_MONTHS: KEEP_MONTHS, keepMonthsOf: keepMonthsOf, monthsBefore: monthsBefore, newArchiver: newArchiver, runArchive: runArchive,
-    archiveText: archiveText
+    archiveText: archiveText,
+    PRODUCT_HEAD: PRODUCT_HEAD, priceOf: priceOf, cellText: cellText, newCatalog: newCatalog, productCells: productCells, readProductRow: readProductRow,
+    planProducts: planProducts, pendingProducts: pendingProducts, orderProducts: orderProducts,
+    planText: planText, sentText: sentText, errorsText: errorsText, readCatalog: readCatalog, appendDocs: appendDocs
   };
 }

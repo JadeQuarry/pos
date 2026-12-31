@@ -23,12 +23,18 @@ function fakeSheet(name) {
     protections: [],
     rangeProtections: [],   // 範圍的「編輯前先提醒」：{ row, col, rows, cols, warningOnly, description }
     checkboxes: {},         // 哪些格子是核取方塊：'列,欄' → true
+    validations: {},        // 哪些格子有下拉選單之類的規則：'列,欄' → 規則
+    formats: [],            // 設過的數字格式（後設的蓋掉先設的）：{ row, col, rows, cols, format }
+    hiddenCols: {},         // 隱藏的欄：欄 → true
+    notes: {},              // 註解：'列,欄' → 文字
     hidden: false,
     widths: {},
     getName: () => sheet.name,
     hideSheet: () => { sheet.hidden = true; return sheet; },
     isSheetHidden: () => sheet.hidden,
     setColumnWidth: (col, px) => { sheet.widths[col] = px; return sheet; },
+    isColumnHiddenByUser: (col) => !!sheet.hiddenCols[col],
+    hideColumns: (col, count) => { for (let n = 0; n < (count || 1); n++) sheet.hiddenCols[col + n] = true; return sheet; },
     // 刪掉一列：下面的列往上遞補（核取方塊的記號也跟著移）。
     deleteRow: (row) => {
       if (row < 1 || row > sheet.maxRows) throw new Error(OUTSIDE);
@@ -48,10 +54,22 @@ function fakeSheet(name) {
     getFrozenRows: () => sheet.frozen,
     getMaxColumns: () => sheet.maxCols,
     // 刪掉最右邊的幾欄（測試模型只支援刪到最後一欄為止，而且那幾欄要是空的才不會掉資料）。
+    // 那幾欄的勾選格、下拉選單、註解、隱藏的記號也跟著不見。
     deleteColumns: (start, count) => {
+      if (sheet.book) sheet.book.maybeFail('deleteColumns:' + sheet.name);
       if (start < 1 || count < 1 || start + count - 1 !== sheet.maxCols) throw new Error('測試模型只支援刪掉最右邊的欄');
       cells.forEach((row) => { if (row.length >= start) row.length = start - 1; });
+      [sheet.checkboxes, sheet.validations, sheet.notes].forEach((marks) => {
+        Object.keys(marks).forEach((key) => { if (Number(key.split(',')[1]) >= start) delete marks[key]; });
+      });
+      Object.keys(sheet.hiddenCols).forEach((col) => { if (Number(col) >= start) delete sheet.hiddenCols[col]; });
       sheet.maxCols -= count;
+      return sheet;
+    },
+    // 在最右邊加幾欄（測試模型只支援加在最後一欄後面）。
+    insertColumnsAfter: (after, count) => {
+      if (after !== sheet.maxCols || count < 1) throw new Error('測試模型只支援在最後面加欄');
+      sheet.maxCols += count;
       return sheet;
     },
     setName: (next) => {
@@ -78,13 +96,63 @@ function fakeSheet(name) {
       const rows = numRows === undefined ? 1 : numRows;
       const cols = numCols === undefined ? 1 : numCols;
       if (row < 1 || col < 1 || rows < 1 || cols < 1 || row + rows - 1 > sheet.maxRows || col + cols - 1 > sheet.maxCols) throw new Error(OUTSIDE);
-      // 寫進一格：核取方塊的格子存布林值，其他的和真的純文字儲存格一樣存成字串。
+      // 這一格最後設的數字格式（沒設過是 undefined）。
+      const formatAt = (r, c) => {
+        for (let n = sheet.formats.length - 1; n >= 0; n--) {
+          const f = sheet.formats[n];
+          if (r >= f.row && r < f.row + f.rows && c >= f.col && c < f.col + f.cols) return f.format;
+        }
+        return undefined;
+      };
+      // 寫進一格：核取方塊的格子存布林值；設成數字格式的格子，數字與布林值照原樣存（和真的一樣）；
+      // 其他的（純文字，或沒設過格式——這個模型一律當純文字）存成字串。
       const put = (r, c, v) => {
         while (cells.length < r) cells.push([]);
-        cells[r - 1][c - 1] = sheet.checkboxes[r + ',' + c] ? (v === true || String(v).toUpperCase() === 'TRUE') : String(v);
+        if (sheet.checkboxes[r + ',' + c]) cells[r - 1][c - 1] = v === true || String(v).toUpperCase() === 'TRUE';
+        else if ((typeof v === 'number' || typeof v === 'boolean') && formatAt(r, c) !== undefined && formatAt(r, c) !== '@') cells[r - 1][c - 1] = v;
+        else cells[r - 1][c - 1] = String(v);
+      };
+      const each = (fn) => { for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) fn(row + i, col + j); };
+      // 最後面整列都沒有內容的列不算（getLastRow 只算到有內容的最後一列）。
+      const trim = () => {
+        while (cells.length > 0 && (cells[cells.length - 1] || []).every((v) => v === undefined || v === '')) cells.pop();
       };
       const range = {
-        setNumberFormat: () => range,
+        at: { sheet: sheet, row: row, col: col, rows: rows, cols: cols },
+        setNumberFormat: (format) => { sheet.formats.push({ row: row, col: col, rows: rows, cols: cols, format: format }); return range; },
+        // 清掉內容：核取方塊的格子變成沒打勾（它一定有值），其他的變成空的。
+        clearContent: () => {
+          each((r, c) => {
+            if (!cells[r - 1]) return;
+            if (sheet.checkboxes[r + ',' + c]) cells[r - 1][c - 1] = false;
+            else cells[r - 1][c - 1] = undefined;
+          });
+          trim();
+          return range;
+        },
+        // 拿掉核取方塊與下拉選單。和真的一樣：原本是核取方塊的格子，裡面的 TRUE／FALSE 會留下來。
+        clearDataValidations: () => {
+          each((r, c) => { delete sheet.checkboxes[r + ',' + c]; delete sheet.validations[r + ',' + c]; });
+          return range;
+        },
+        setDataValidation: (rule) => { each((r, c) => { sheet.validations[r + ',' + c] = rule; }); return range; },
+        // 這一格（範圍的左上角）的規則：勾選格、下拉選單，沒有就是 null。只做演練程式讀得到的那幾項。
+        getDataValidation: () => {
+          const key = row + ',' + col;
+          if (sheet.checkboxes[key]) return { getCriteriaType: () => 'CHECKBOX', getCriteriaValues: () => [], getAllowInvalid: () => false };
+          const rule = sheet.validations[key];
+          if (!rule) return null;
+          const source = sheet.book.sheets[rule.list.sheet].getRange(rule.list.row, rule.list.col, rule.list.rows, rule.list.cols);
+          return { getCriteriaType: () => 'VALUE_IN_RANGE', getCriteriaValues: () => [source, rule.dropdown], getAllowInvalid: () => rule.allowInvalid };
+        },
+        getA1Notation: () => {
+          const letters = (n) => { let out = ''; for (let v = n; v > 0; v = Math.floor((v - 1) / 26)) out = String.fromCharCode(65 + ((v - 1) % 26)) + out; return out; };
+          const first = letters(col) + row;
+          return rows === 1 && cols === 1 ? first : first + ':' + letters(col + cols - 1) + (row + rows - 1);
+        },
+        getNumberFormat: () => { const f = formatAt(row, col); return f === undefined ? '0.###############' : f; },
+        setNote: (text) => { each((r, c) => { sheet.notes[r + ',' + c] = String(text); }); return range; },
+        getNote: () => sheet.notes[row + ',' + col] || '',
         setValues: (values) => {
           if (sheet.book) sheet.book.maybeFail('setValues:' + sheet.name);
           if (values.length !== rows || values.some((r) => r.length !== cols)) throw new Error('資料的列數或欄數和範圍不符');
@@ -99,15 +167,12 @@ function fakeSheet(name) {
           const v = cells[row - 1] ? cells[row - 1][col - 1] : undefined;
           return v === undefined ? '' : v;
         },
-        // 插入核取方塊：空的格子變成沒打勾（false）。
+        // 插入核取方塊。和真的一樣：範圍裡每一格都變成沒打勾（原本的內容不留）。
         insertCheckboxes: () => {
-          for (let i = 0; i < rows; i++) {
-            for (let j = 0; j < cols; j++) {
-              sheet.checkboxes[(row + i) + ',' + (col + j)] = true;
-              const now = cells[row - 1 + i] ? cells[row - 1 + i][col - 1 + j] : undefined;
-              put(row + i, col + j, now === true || String(now).toUpperCase() === 'TRUE');
-            }
-          }
+          each((r, c) => {
+            sheet.checkboxes[r + ',' + c] = true;
+            put(r, c, false);
+          });
           return range;
         },
         protect: () => {
@@ -161,9 +226,11 @@ export function loadScript(options) {
     }
     static now() { return Date.now() + clock.skew; }
   }
-  // 取出下一個回答。寫成 { answer: 值, waitMs: 毫秒 } 表示使用者過了這麼久才按。
+  // 取出下一個回答。寫成 { answer: 值, waitMs: 毫秒 } 表示使用者過了這麼久才按；
+  // 寫成函式表示「視窗開著的這段時間發生了這些事」——先執行它，它回傳的才是回答。
   const nextAnswer = () => {
     let next = ui.answers.shift();
+    if (typeof next === 'function') next = next();
     if (next && typeof next === 'object' && Object.prototype.hasOwnProperty.call(next, 'waitMs')) {
       clock.skew += next.waitMs;
       next = next.answer;
@@ -248,7 +315,21 @@ export function loadScript(options) {
 
   const globals = {
     Date: FakeDate,
-    SpreadsheetApp: { getActiveSpreadsheet: () => book, getUi: () => uiApi, ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' } },
+    SpreadsheetApp: {
+      getActiveSpreadsheet: () => book,
+      getUi: () => uiApi,
+      ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' },
+      // 下拉選單的規則：只做「從某個範圍選」這一種。
+      newDataValidation: () => {
+        const rule = { list: null, dropdown: false, allowInvalid: true };
+        const builder = {
+          requireValueInRange(range, dropdown) { rule.list = { sheet: range.at.sheet.name, row: range.at.row, col: range.at.col, rows: range.at.rows, cols: range.at.cols }; rule.dropdown = dropdown !== false; return builder; },
+          setAllowInvalid(allow) { rule.allowInvalid = !!allow; return builder; },
+          build() { if (!rule.list) throw new Error('測試模型的下拉選單一定要指定來源範圍'); return rule; }
+        };
+        return builder;
+      }
+    },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (Object.prototype.hasOwnProperty.call(props, k) ? props[k] : null), setProperty: (k, v) => { if (opts.failProperty && opts.failProperty(k, v)) throw new Error('寫入指令碼屬性失敗（測試故意的）'); props[k] = String(v); }, deleteProperty: (k) => { delete props[k]; } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => { if (lock.busy) return false; lock.held += 1; return true; }, releaseLock: () => { lock.held -= 1; } }) },
     ContentService: {
@@ -288,7 +369,7 @@ export function loadScript(options) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error('expose 只收函式名稱');
     return ', ' + name + ': ' + name;
   }).join('');
-  const run = new Function(names.join(','), SOURCE + (opts.extra || '') + '\nreturn { doPost: doPost, doGet: doGet, setup: setup, onOpen: onOpen, showLink: showLink, resetKey: resetKey, changeUrl: typeof changeUrl === "function" ? changeUrl : null, showDevices: typeof showDevices === "function" ? showDevices : null, archiveTry: typeof archiveTry === "function" ? archiveTry : null, archiveGo: typeof archiveGo === "function" ? archiveGo : null, archive_: typeof archive_ === "function" ? archive_ : null' + more + ' };');
+  const run = new Function(names.join(','), SOURCE + (opts.extra || '') + '\nreturn { doPost: doPost, doGet: doGet, setup: setup, onOpen: onOpen, showLink: showLink, resetKey: resetKey, changeUrl: typeof changeUrl === "function" ? changeUrl : null, showDevices: typeof showDevices === "function" ? showDevices : null, archiveTry: typeof archiveTry === "function" ? archiveTry : null, archiveGo: typeof archiveGo === "function" ? archiveGo : null, archive_: typeof archive_ === "function" ? archive_ : null, productsRefresh: typeof productsRefresh === "function" ? productsRefresh : null, productsSend: typeof productsSend === "function" ? productsSend : null' + more + ' };');
   const api = run.apply(null, names.map((n) => globals[n]));
 
   return {
@@ -301,7 +382,7 @@ export function loadScript(options) {
     clock: clock,
     ops: ops,
     totalCells: totalCells,
-    // 讓 key 這種動作在第 nth 次呼叫時失敗一次。key：'deleteSheet'、'setName'、'setValues:分頁名稱'。
+    // 讓 key 這種動作在第 nth 次呼叫時失敗一次。key：'deleteSheet'、'setName'、'setValues:分頁名稱'、'deleteColumns:分頁名稱'。
     failAt: (key, nth) => { failing[key] = nth; },
     // 模擬裝置送來的一次請求，回傳解析後的 JSON。
     post: (body) => {
