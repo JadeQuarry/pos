@@ -237,6 +237,7 @@ export function initSync(ctx) {
   let busy = false;      // 正在申請或連結
   let localSummary = ''; // 這台現有的資料（「商品 N 項、交易 M 筆」），取代前再確認時用
   let shareCode = '';    // 「連結新裝置」視窗開著時顯示的連結碼
+  let renewBusy = false; // 正在用新的身分重新申請（這個裝置被雲端停用時）
   let lastGate = sync.access().state;
 
   const online = function () { return navigator.onLine !== false; };
@@ -424,7 +425,6 @@ export function initSync(ctx) {
 
   const dlgRenew = $('#dlgSyncRenew');
   const renewInput = $('#syncRenewCode');
-  let renewBusy = false;
 
   function showRenewNote(message, failed) {
     const box = $('#syncRenewNote');
@@ -656,6 +656,8 @@ export function initSync(ctx) {
   function followGate(acc) {
     const before = lastGate;
     lastGate = acc.state;
+    // 正在換新的身分：狀態會從「已停用」變成「等待核准」，結果由那一段自己說，這裡不重複提示。
+    if (renewBusy) return;
     if (dlgLink.open && step === 'wait' && !busy) {
       if (acc.state === 'granted') { enterReady(acc.rows); return; }
       if (acc.state === 'waiting' || acc.state === 'revoked') { showWait(acc); return; }
