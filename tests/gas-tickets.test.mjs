@@ -111,6 +111,9 @@ test('平常的同步（沒到換號的時間）：號碼牌的記錄只讀一�
     assert.equal(res.ok, true);
     assert.equal('t' in res, false);
     assert.deepEqual(g.propOps.filter((op) => op.indexOf('TK_') >= 0), ['get:' + keyOf(D1)]);
+    // 一次同步總共讀幾次指令碼屬性（Google 有每日上限）：加了號碼牌之後還是 4 次，和加之前一樣
+    // （「世代」原本同一次請求會讀兩次，改成只讀一次，剛好把號碼牌多讀的那一次抵掉）。
+    if (n > 0) assert.deepEqual(g.propOps, ['get:SWAP_pos', 'get:KEY', 'get:' + keyOf(D1), 'get:EPOCH_pos']);
   }
   assert.equal(g.sheets[DEV].calls.setNote, notes);
   assert.equal(g.sheets[LOGTAB], undefined);
@@ -343,4 +346,20 @@ test('換號的那一次如果後面出錯（資料寫不進去）：手機沒�
   assert.match(res.t, /^[0-9a-f]{32}$/);
   assert.equal(ticked(g, D1), true);
   assert.equal(sync(g, D1, res.t).ok, true);
+});
+
+test('「世代」同一次請求只讀一次屬性；封存換過 log 之後，同一個環境再問會拿到新的', () => {
+  const g = loadScript({ extra: "\nfunction envTmp() { return sheetEnv_(APPS.pos, 'pos'); }", expose: ['envTmp'] });
+  g.api.setup();
+  const env = g.api.envTmp();
+  g.propOps.length = 0;
+  assert.equal(env.epoch(), 0);
+  assert.equal(env.epoch(), 0);
+  assert.deepEqual(g.propOps, ['get:EPOCH_pos']);
+  const writer = env.beginLog();
+  env.swapLog(writer, { epoch: 1, floor: 12345 });
+  assert.equal(env.epoch(), 1, '換過之後重新讀');
+  assert.equal(env.floor(), 12345);
+  // 另一次請求（新的環境）也讀得到。
+  assert.equal(g.api.envTmp().epoch(), 1);
 });

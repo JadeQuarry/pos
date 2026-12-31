@@ -1491,6 +1491,7 @@ function sheetEnv_(app, name) {
   var dev = deviceSheet_(book, app, name);
   var zone = book.getSpreadsheetTimeZone();
   var width = DEVICE_HEAD_2.length;
+  var epochSeen = null;   // 這一次請求已經讀到的「世代」（還沒讀是 null）
 
   // 這一台在第幾列（標題是第 1 列）；找不到回 0。用識別碼找，不靠位置，所以擁有人可以排序、刪列。
   function rowOf(id) {
@@ -1520,7 +1521,11 @@ function sheetEnv_(app, name) {
       return log.getRange(since + 2, 1, Math.min(limit, last - since), LOG_HEAD.length).getValues();
     },
     // 封存用的：log 封存過幾次、最近一次封存到哪個時間。
-    epoch: function () { return propNumber_(props, 'EPOCH_' + name); },
+    // 同一次請求會問好幾次「世代」：只讀一次屬性（Google 對屬性的讀寫有每日上限）。封存換過 log 之後才重讀。
+    epoch: function () {
+      if (epochSeen === null) epochSeen = propNumber_(props, 'EPOCH_' + name);
+      return epochSeen;
+    },
     floor: function () { return propNumber_(props, 'FLOOR_' + name); },
     // 開一個暫存分頁來寫新的 log（上次沒做完留下的先清掉）。舊的 log 在交換之前完全不動。
     beginLog: function () {
@@ -1543,6 +1548,7 @@ function sheetEnv_(app, name) {
       props.setProperty('SWAP_' + name, JSON.stringify({ epoch: next.epoch, floor: next.floor }));
       finishSwap_(book, app, name, props);
       log = book.getSheetByName(app.log);
+      epochSeen = null;
     },
     // 裝置密碼打亂後的樣子（SHA-256，十六進位）。
     hash: function (text) {

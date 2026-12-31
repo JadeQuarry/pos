@@ -463,6 +463,16 @@ export function initSync(ctx) {
     } catch (e) {
       renewBusy = false;
       renderRenew();
+      if (sync.access().state !== 'dup') {
+        // 等的那一下狀態變了（例如擁有人剛好把勾打回去，這台已經恢復）：不用換了。
+        const now = sync.access();
+        closeDialog(dlgRenew);
+        lastGate = now.state;
+        render();
+        if (now.state === 'none') toast('擁有人已經核准，這台恢復同步了，不用換新的身分。');
+        else toast(describeGate(now, sync.status().pending, sync.linked()), 'warn');
+        return;
+      }
       showRenewNote(e && e.code === 'format' ? e.message : askFailed(e), true);
       return;
     }
