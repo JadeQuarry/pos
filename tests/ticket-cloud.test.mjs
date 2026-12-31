@@ -376,6 +376,8 @@ test('號碼牌的格式不對（不是文字、太短、太長、有別的符�
   assert.equal(c.devices[0].ok, true);
   assert.equal(sync(c, A, t1).ok, true);
   // 16 個字與 64 個字的格式是對的（只是不是它的號碼牌）。
+  approved(c, B);
+  assert.deepEqual(sync(c, B, 'b'.repeat(64)), { ok: false, error: 'dup' });
   assert.deepEqual(sync(c, A, 'a'.repeat(16)), { ok: false, error: 'dup' });
 });
 

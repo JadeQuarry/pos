@@ -74,6 +74,20 @@ test('第一張號碼牌：32 個字的亂數；記錄存在指令碼屬性（�
   assert.equal(g.sheets[DEV].cells[0].length, 11);
 });
 
+test('平常發號碼牌不會去動「核准」格子的提示（擁有人自己寫的提示留著）', () => {
+  const g = loadScript();
+  g.api.setup();
+  ask(g, { op: 'join', invite: g.props.KEY, device: Object.assign(dev(D1, ''), { name: '櫃台' }) });
+  tick(g, D1);
+  g.sheets[DEV].notes[rowAt(g, D1) + ',1'] = '老闆的手機';
+  const first = hello(g, D1, '').t;
+  assert.match(first, /^[0-9a-f]{32}$/);
+  assert.equal(noteOf(g, D1), '老闆的手機');
+  g.props[keyOf(D1)] = '壞掉的記錄';
+  assert.match(sync(g, D1, first).t, /^[0-9a-f]{32}$/);
+  assert.equal(noteOf(g, D1), '老闆的手機');
+});
+
 test('每一張都不一樣', () => {
   const g = ready();
   const seen = { [g.first]: true };
@@ -291,6 +305,12 @@ test('寄賣進銷存那一套各記各的：屬性的名稱不一樣，提示�
   assert.notEqual(first.t, g.first);
   assert.equal(recordOf(g, D1, 'stock').c, mark(first.t));
   assert.equal(recordOf(g, D1).c, mark(g.first), 'POS 的記錄沒有動');
+  // 寄賣那一套帶它自己的號碼牌：通過（讀的是它自己的記錄，不是 POS 的）。
+  assert.equal(ask(g, { op: 'sync', app: 'stock', device: dev(D1, first.t), since: 0 }).ok, true);
+  assert.deepEqual(ask(g, { op: 'sync', app: 'stock', device: dev(D1, g.first), since: 0 }), { ok: false, error: 'dup' }, 'POS 的號碼牌在寄賣那一套不算數');
+  tick(g, D1, '裝置-寄賣');
+  const again = ask(g, { op: 'hello', app: 'stock', device: dev(D1, '') });
+  assert.equal(again.state, 'approved');
   // 寄賣那一套帶錯號碼牌：只停它自己。
   assert.deepEqual(ask(g, { op: 'sync', app: 'stock', device: dev(D1, 'z'.repeat(20)), since: 0 }), { ok: false, error: 'dup' });
   assert.equal(g.sheets['裝置-寄賣'].cells[1][0], false);
@@ -299,6 +319,7 @@ test('寄賣進銷存那一套各記各的：屬性的名稱不一樣，提示�
   assert.deepEqual(g.sheets[DEV].notes, {});
   assert.equal(problems(g)[0][1], '寄賣進銷存');
   assert.match(problems(g)[0][3], /處理方式寫在「裝置-寄賣」分頁/);
+  assert.equal(problems(g)[0][4], '2', '前面那一次也記了');
   assert.equal(sync(g, D1, g.first).ok, true);
 });
 
