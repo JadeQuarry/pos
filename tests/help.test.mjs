@@ -77,6 +77,33 @@ test('使用說明有「在試算表改商品（商品表）」：新增、刪�
   assert.doesNotMatch(text, /惟/);
 });
 
+// 試算表「商品」分頁上「品名」那一格的提示：擁有人一打開分頁就看得到，要和 App 的說明講同一件事。
+function noteOnSheet() {
+  const g = loadScript();
+  g.api.setup();
+  g.api.productsRefresh();
+  return g.sheets['商品'].notes['1,1'];
+}
+
+test('試算表「商品」分頁上的提示：刪商品寫成打勾 → 送出 → 那一列消失；只刪列不算刪商品；表會自己跟上', () => {
+  const note = noteOnSheet();
+  assert.ok(note, '有提示');
+  const lines = note.split('\n');
+  assert.ok(note.indexOf('「POS 共用 → 商品表 → 把修改送到各台」才會生效') >= 0, '改完要送出');
+  // 刪商品那一行：怎麼刪、刪完那一列會怎樣、只刪列為什麼不算。
+  const del = lines.find((line) => line.indexOf('刪商品：') === 0);
+  assert.ok(del, '刪商品自己一行');
+  ['「刪除」打勾', '送出', '消失', '不算刪商品', '各台都還有它', '回到表上'].forEach((word) => assert.ok(del.indexOf(word) >= 0, '刪商品那一行有「' + word + '」'));
+  assert.equal(note.indexOf('只刪掉表上的列不會刪商品'), -1, '原本那一句太短、看不懂，拿掉了');
+  // 新增自己一行；各台改的會自己跟上，沒送出的格子留著。
+  assert.ok(lines.some((line) => line.indexOf('新商品：') === 0 && line.indexOf('空白的列') >= 0), '新商品自己一行');
+  ['自己跟上', '還沒送出的格子會留著', '排序工作表', '庫存'].forEach((word) => assert.ok(note.indexOf(word) >= 0, '提示裡有「' + word + '」'));
+  // 和 App 的說明用同樣的說法。
+  const help = textOf(HELP[PRODUCTS]);
+  ['不算刪商品', '自己跟上', '還沒送出的格子會留著'].forEach((word) => assert.ok(help.indexOf(word) >= 0, 'App 的說明也有「' + word + '」'));
+  assert.doesNotMatch(note, /惟/);
+});
+
 test('使用說明有「封存舊交易」：四個步驟照順序——先更新各台、建立副本、先試算、開始封存', () => {
   const part = HELP[ARCHIVE];
   assert.ok(part, '有這一段');
