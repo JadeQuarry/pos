@@ -447,7 +447,8 @@ export function loadScript(options) {
     PropertiesService: { getScriptProperties: () => ({
       getProperty: (k) => { maybeFail('getProperty:' + k); propOps.push('get:' + k); return Object.prototype.hasOwnProperty.call(props, k) ? props[k] : null; },
       setProperty: (k, v) => { propOps.push('set:' + k); if (opts.failProperty && opts.failProperty(k, v)) throw new Error('寫入指令碼屬性失敗（測試故意的）'); props[k] = String(v); },
-      deleteProperty: (k) => { propOps.push('delete:' + k); delete props[k]; }
+      deleteProperty: (k) => { propOps.push('delete:' + k); delete props[k]; },
+      getKeys: () => { propOps.push('keys'); return Object.keys(props); }
     }) },
     LockService: { getScriptLock: () => ({ tryLock: () => { clock.skew += lock.wait; if (lock.busy) return false; lock.held += 1; return true; }, releaseLock: () => { lock.held -= 1; } }) },
     ContentService: {
