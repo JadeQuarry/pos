@@ -91,6 +91,8 @@ test('同步處理時出錯：裝置照樣收到「雲端出錯了」；試算�
   assert.equal(row[5], row[0]);
   // 每一格都是純文字（原因如果是 = 開頭，才不會被當成公式）。
   for (let col = 1; col <= HEAD.length; col++) assert.equal(formatOf(tab, 2, col), '@', '第 ' + col + ' 欄');
+  for (let col = 1; col <= HEAD.length; col++) assert.equal(formatOf(tab, 1, col), '@', '標題列第 ' + col + ' 欄');
+  assert.equal(formatOf(tab, 900, 4), '@', '整頁都先設成純文字');
 });
 
 test('寫進去的原因不含裝置密碼、連結碼、裝置送來的內容', () => {
@@ -113,6 +115,55 @@ test('申請連結時出錯：申請用的連結碼也遮住', () => {
   const text = JSON.stringify(g.sheets[LOGTAB].cells);
   assert.equal(text.indexOf(key), -1);
   assert.equal(text.indexOf(D2.secret), -1);
+});
+
+test('申請用的連結碼打錯、舊版請求帶的鑰匙：出現在錯誤訊息裡也遮住（和這裡存的連結碼不一樣的字也要遮）', () => {
+  const g = ready();
+  const typed = 'x'.repeat(40);
+  g.failAt('getProperty:KEY', 1, '讀不到，沒辦法比對 ' + typed);
+  assert.equal(ask(g, { op: 'join', invite: typed, device: D2, name: '平板' }).error, 'server');
+  assert.equal(JSON.stringify(g.sheets[LOGTAB].cells).indexOf(typed), -1);
+  const old = 'y'.repeat(40);
+  g.failAt('getProperty:KEY', 1, '讀不到 ' + old);
+  assert.equal(g.post({ v: 1, key: old, op: 'hello', device: { id: D1.id } }).json.error, 'server');
+  assert.equal(JSON.stringify(g.sheets[LOGTAB].cells).indexOf(old), -1);
+  assert.equal(problems(g).length, 2);
+});
+
+test('原因一樣、但是不同一套 App 或不同地方出的問題：各記各的，不併成一列', () => {
+  const g = drawn();
+  assert.equal(ask(g, { op: 'join', app: 'stock', invite: g.props.KEY, device: D1, name: '櫃台' }).ok, true);
+  g.sheets['裝置-寄賣'].cells.find((r, n) => n > 0 && r[8] === D1.id)[0] = true;
+  const item = { k: 'item', i: 'i1', a: 100, s: '品項', v: { id: 'i1', name: '品項', createdAt: 1, updatedAt: 100 } };
+  // 三次都丟同一個字串（沒有出錯位置，所以寫進去的原因一模一樣）。
+  g.failAt('setValues:stock-log', 1, { raw: '一樣的原因' });
+  assert.equal(ask(g, { op: 'sync', app: 'stock', device: D1, since: 0, docs: [item] }).error, 'server');
+  g.failAt('setValues:log', 1, { raw: '一樣的原因' });
+  assert.equal(push(g, [saleDoc('s1', 5000)]).error, 'server');
+  g.failAt('setValues:' + SHEET, 1, { raw: '一樣的原因' });
+  assert.equal(push(g, [productDoc(later(TOTE, { price: 400 }))]).ok, true);
+  assert.deepEqual(problems(g).map((r) => r.slice(1, 5)), [
+    ['寄賣進銷存', '同步', '一樣的原因', '1'],
+    ['POS 收銀', '同步', '一樣的原因', '1'],                  // 和上一列只差「哪一套」
+    ['POS 收銀', '商品表自動跟上', '一樣的原因', '1']        // 和上一列只差「哪裡出問題」
+  ]);
+});
+
+test('分頁的格式被清掉、空白的列被刪掉之後：再寫進去的格子還是純文字', () => {
+  const g = ready();
+  g.failAt('setValues:log', 1);
+  push(g, [saleDoc('s1', 5000)]);
+  const tab = g.sheets[LOGTAB];
+  tab.formats.length = 0;                 // 擁有人按了「清除格式」
+  g.failAt('setValues:log', 1);
+  push(g, [saleDoc('s1', 5000)]);         // 同樣的問題：改次數與最近一次
+  assert.equal(problems(g)[0][4], '2');
+  assert.equal(formatOf(tab, 2, 5), '@');
+  assert.equal(formatOf(tab, 2, 6), '@');
+  tab.formats.length = 0;
+  g.failAt('setValues:log', 1, '另一種錯');
+  push(g, [saleDoc('s1', 5000)]);         // 新的一列
+  for (let col = 1; col <= HEAD.length; col++) assert.equal(formatOf(tab, 3, col), '@', '第 ' + col + ' 欄');
 });
 
 test('同樣的問題連續發生：只記一列，次數加一、「最近一次」更新；不一樣的問題才另起一列', () => {
@@ -348,6 +399,21 @@ test('出錯之後表其實已經是最新的（例如擁有人自己改好了�
   assert.equal(g.props[FLAG], undefined);
   assert.equal(g.sheets[SHEET].tabColor, null);
   assert.match(lastLine(g), /^上次自動跟上：\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}（沒有要改的）$/);
+});
+
+test('出錯之後擁有人自己把標籤顏色拿掉、表也改好了：補做時沒有要改的，還是會把提醒那一行換掉', () => {
+  const g = drawn();
+  g.failAt('setValues:' + SHEET, 1);
+  push(g, [productDoc(later(TOTE, { price: 400 }))]);
+  assert.equal(lastLine(g).indexOf('⚠'), 0);
+  g.sheets[SHEET].setTabColor(null);
+  const row = rowOf(g, 'a');
+  row[COL.price] = 400;
+  row[8] = JSON.stringify(Object.assign(JSON.parse(row[8]), { p: 400 }));
+  assert.equal(push(g, [saleDoc('s2', 6000)]).ok, true);        // 補做：沒有東西要改
+  assert.equal(g.props[FLAG], undefined);
+  assert.equal(noteOf(g).indexOf('⚠'), -1);
+  assert.match(lastLine(g), /^上次自動跟上：.*（沒有要改的）$/);
 });
 
 test('標籤被擁有人自己設成別的顏色：不是我們的紅色，跟上、重新整理都不去動它', () => {

@@ -282,6 +282,8 @@ export function loadScript(options) {
       delete failing[key];
       const text = failText[key];
       delete failText[key];
+      // { raw: 值 }：直接丟那個值（不是 Error、沒有出錯位置），模擬程式直接 throw 一個字串。
+      if (text && typeof text === 'object') throw text.raw;
       throw new Error(text === undefined ? '測試故意讓這一步失敗：' + key : text);
     }
   };
@@ -363,10 +365,15 @@ export function loadScript(options) {
       if (index !== undefined && (index < 0 || index > Object.keys(sheets).length)) throw new Error('分頁的位置超出範圍');
       if (sheets[name]) throw new Error('已經有叫「' + name + '」的分頁');
       if (totalCells() + 1000 * 26 > book.cellLimit) throw new Error('This action would increase the number of cells in the workbook above the limit.');
-      sheets[name] = fakeSheet(name);
-      sheets[name].book = book;
+      const made = fakeSheet(name);
+      made.book = book;
+      // 照位置排進去：物件的鍵照加入的順序排，所以整個重排一次。
+      const order = Object.keys(sheets).map((key) => [key, sheets[key]]);
+      order.splice(index === undefined ? order.length : index, 0, [name, made]);
+      order.forEach((pair) => { delete sheets[pair[0]]; });
+      order.forEach((pair) => { sheets[pair[0]] = pair[1]; });
       ops.push('insertSheet:' + name);
-      return sheets[name];
+      return made;
     },
     deleteSheet: (sheet) => {
       maybeFail('deleteSheet');
