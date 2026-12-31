@@ -201,6 +201,7 @@ function deviceStateOf(row, record) {
 var TICKET_MS = 5 * 60 * 1000;                 // 號碼牌多久換一張
 var TICKET_RE = /^[A-Za-z0-9_-]{16,64}$/;      // 號碼牌的樣子
 var TICKET_MARK = 32;                          // 記錄裡留打亂後的前幾個字
+var TICKET_KEY = 'TK_';                        // 指令碼屬性的名稱：TK_＋哪一套＋_＋裝置識別碼
 
 function ticketMark(ticket, env) {
   return env.hash(ticket).slice(0, TICKET_MARK);
@@ -1605,7 +1606,44 @@ function sheetEnv_(app, name) {
       }
       return top;
     },
-    setTopNo: function (n) { props.setProperty('TOP_' + name, String(n)); }
+    setTopNo: function (n) { props.setProperty('TOP_' + name, String(n)); },
+    // 號碼牌的記錄：存在指令碼屬性，每個裝置一筆（規則在上面「號碼牌」那一段）。
+    // 存的是打亂後的樣子與時間，沒有號碼牌本身；不放在試算表上，所以「裝置」分頁的欄位不用改。
+    ticketOf: function (id) {
+      var raw = props.getProperty(TICKET_KEY + name + '_' + id);
+      if (!raw) return null;
+      try {
+        return JSON.parse(raw);
+      } catch (err) {
+        return null;
+      }
+    },
+    setTicket: function (id, record) {
+      if (record) props.setProperty(TICKET_KEY + name + '_' + id, JSON.stringify(record));
+      else props.deleteProperty(TICKET_KEY + name + '_' + id);
+    },
+    newTicket: function () { return Utilities.getUuid().replace(/-/g, ''); },
+    // 發現同一個身分有兩支手機在用（勾已經拿掉了）：在那一列「核准」的格子寫提示，並記進「問題紀錄」。
+    // 這兩件事做不成也不能影響回給手機的內容。
+    dupFound: function (row) {
+      try {
+        var at = rowOf(row.id);
+        if (at) dev.getRange(at, COL.ok).setNote(dupNoteOf(row, Utilities.formatDate(new Date(), zone, 'yyyy-MM-dd HH:mm')));
+      } catch (err) {
+        console.error('裝置重複使用的提示寫不進去：' + (err && err.stack ? err.stack : String(err)));
+      }
+      noteProblem_(name, '裝置重複使用', dupProblemOf(row, app.devices2), []);
+    },
+    // 擁有人把勾打回去、手機重新拿到號碼牌之後：把那一格的提示清掉。
+    dupCleared: function (row) {
+      try {
+        var at = rowOf(row.id);
+        if (at) dev.getRange(at, COL.ok).clearNote();
+      } catch (err) {
+        console.error('裝置重複使用的提示清不掉：' + (err && err.stack ? err.stack : String(err)));
+      }
+    },
+    note: function (where, text) { noteProblem_(name, where, text, []); }
   };
 }
 
@@ -1637,7 +1675,7 @@ function doPost(e) {
   } catch (err) {
     // 原因寫進執行紀錄，也記到試算表的「問題紀錄」分頁（執行紀錄在一般的專案看不到）。查問題用，不寫請求的內容。
     console.error('同步請求處理失敗：' + (err && err.stack ? err.stack : String(err)));
-    noteProblem_(name, '同步', err, [req.invite, req.key, req.device && req.device.secret]);
+    noteProblem_(name, '同步', err, [req.invite, req.key, req.device && req.device.secret, req.device && req.device.t]);
     return answer_(refuse('server'));
   } finally {
     lock.releaseLock();

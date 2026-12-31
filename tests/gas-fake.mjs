@@ -222,6 +222,11 @@ function fakeSheet(name) {
         },
         setWrap: () => range,
         getNote: () => sheet.notes[row + ',' + col] || '',
+        clearNote: () => {
+          if (sheet.book) sheet.book.maybeFail('clearNote:' + sheet.name);
+          each((r, c) => { delete sheet.notes[r + ',' + c]; });
+          return range;
+        },
         // 這一格如果被當成公式，回寫進去的那串字；不是公式回空字串（和真的一樣）。
         getFormula: () => sheet.formulas[row + ',' + col] || '',
         getFormulas: () => {
