@@ -27,6 +27,7 @@ function fakeSheet(name) {
     formats: [],            // 設過的數字格式（後設的蓋掉先設的）：{ row, col, rows, cols, format }
     hiddenCols: {},         // 隱藏的欄：欄 → true
     notes: {},              // 註解：'列,欄' → 文字
+    formulas: {},           // 被當成公式的格子：'列,欄' → 寫進去的字（開頭是 =）
     hidden: false,
     widths: {},
     calls: { getValues: 0, setValues: 0, deleteRow: 0, setTabColor: 0, setNote: 0 },   // 這個分頁被讀、被寫、被刪列、改標籤顏色、寫註解各幾次（測試用）
@@ -73,6 +74,7 @@ function fakeSheet(name) {
       sheet.checkboxes = shift(sheet.checkboxes);
       sheet.validations = shift(sheet.validations);
       sheet.notes = shift(sheet.notes);
+      sheet.formulas = shift(sheet.formulas);
       sheet.maxRows -= 1;
       return sheet;
     },
@@ -148,6 +150,14 @@ function fakeSheet(name) {
           if (allowed.indexOf(String(v)) < 0) throw new Error('您在儲存格輸入的資料違反了此儲存格所設定的資料驗證規則（第 ' + r + ' 列第 ' + c + ' 欄：' + String(v) + '）');
         }
         while (cells.length < r) cells.push([]);
+        // 開頭是 = 的字會被當成公式——就算那一格設成純文字格式也一樣（2026-12-31 在真的 Google 上演練時看到的）。
+        // 這個模型不會算公式：格子的值一律變成 #ERROR!，原本的字記在 formulas，getFormula 讀得到。
+        delete sheet.formulas[r + ',' + c];
+        if (typeof v === 'string' && v.charAt(0) === '=' && !sheet.checkboxes[r + ',' + c]) {
+          sheet.formulas[r + ',' + c] = v;
+          cells[r - 1][c - 1] = '#ERROR!';
+          return;
+        }
         if (sheet.checkboxes[r + ',' + c]) cells[r - 1][c - 1] = v === true || String(v).toUpperCase() === 'TRUE';
         else if ((typeof v === 'number' || typeof v === 'boolean') && formatAt(r, c) !== undefined && formatAt(r, c) !== '@') cells[r - 1][c - 1] = v;
         // 假設狀況（預設關著）：試算表連純文字的格子也把「年-月-日 時:分:秒」自動轉成日期。演練程式要看得出來。
@@ -212,8 +222,8 @@ function fakeSheet(name) {
         },
         setWrap: () => range,
         getNote: () => sheet.notes[row + ',' + col] || '',
-        // 這個模型裡沒有公式（寫進去的都當成文字或數值），所以一律是空字串——和真的試算表上「不是公式的格子」一樣。
-        getFormula: () => '',
+        // 這一格如果被當成公式，回寫進去的那串字；不是公式回空字串（和真的一樣）。
+        getFormula: () => sheet.formulas[row + ',' + col] || '',
         setValues: (values) => {
           if (sheet.book) sheet.book.maybeFail('setValues:' + sheet.name);
           sheet.calls.setValues += 1;

@@ -62,10 +62,10 @@ for (const withProblems of [false, true]) {
     assert.match(r.created.reason, /^Error: 資料的列數或欄數和範圍不符（.*tryProblemsTmp:\d+.*）$/, '真的出錯時寫下的原因（含出錯的位置）');
     // 2. 同樣的問題再一次：還是一列，次數 2。
     assert.deepEqual(r.repeat, { rows: 1, count: '2' });
-    // 3. = 開頭的原因是純文字、不是公式；要遮的字不見了。
-    assert.deepEqual(r.formula, { value: '=1+1 〔已遮住〕', formula: '', isText: true, hidden: true });
+    // 3. = 開頭的原因：前面補了一個空白，所以是文字、不是公式；要遮的字不見了。
+    assert.deepEqual(r.formula, { value: ' =1+1 〔已遮住〕', formula: '', isText: true, hidden: true });
     // 4. 超過上限（演練時是 3 列）：舊的先刪，標題列還在。
-    assert.deepEqual(r.trim, { rows: 3, reasons: ['=1+1 〔已遮住〕', '第四種', '第五種'], head: '時間' });
+    assert.deepEqual(r.trim, { rows: 3, reasons: [' =1+1 〔已遮住〕', '第四種', '第五種'], head: '時間' });
     // 5. 標籤與提示。
     assert.deepEqual(r.mark, {
       colorBefore: null, colorBad: '#d93025', redSeen: true, colorAfter: null,

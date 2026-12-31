@@ -63,7 +63,8 @@ function tryProblemsTmp() {
     var again = rows();
     report.repeat = { rows: again.length, count: last(again) ? last(again)[4] : null };
 
-    // 3. = 開頭的原因、裡面有要遮住的字：是純文字、不是公式；要遮的字不見了。
+    // 3. = 開頭的原因、裡面有要遮住的字：寫進去之後是文字（前面補了一個空白）、不是公式；要遮的字不見了。
+    //    formula 應該是空的；如果不是空的，表示那一格被試算表當成公式了。
     var SECRET = 'tmpsecret' + 'ZZZZZZZZZZZZZZZZZZZZ';
     noteProblem_('tmptest', '同步', '=1+1 ' + SECRET, [SECRET]);
     var third = last(rows());

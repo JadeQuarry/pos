@@ -166,6 +166,24 @@ test('分頁的格式被清掉、空白的列被刪掉之後：再寫進去的�
   for (let col = 1; col <= HEAD.length; col++) assert.equal(formatOf(tab, 3, col), '@', '第 ' + col + ' 欄');
 });
 
+test('原因的第一個字是 =、+、-、@：前面補一個空白，才不會被試算表當成公式（純文字格式擋不住）；同樣的問題照樣併成一列', () => {
+  const g = ready();
+  const tab = () => g.sheets[LOGTAB];
+  ['=HYPERLINK("http://example.invalid","點我")', '+1 加購', '-5', '@某人'].forEach((thrown, n) => {
+    g.failAt('setValues:log', 1, { raw: thrown });
+    assert.equal(push(g, [saleDoc('s1', 5000)]).error, 'server');
+    assert.equal(problems(g).length, n + 1);
+    assert.equal(problems(g)[n][3], ' ' + thrown, '寫進去的是原本的字，前面多一個空白');
+    assert.equal(tab().getRange(n + 2, 4).getFormula(), '', '不是公式');
+  });
+  assert.deepEqual(tab().formulas, {}, '整個分頁沒有任何一格變成公式');
+  // 同一個問題再來一次：認得是同一列。
+  g.failAt('setValues:log', 1, { raw: '@某人' });
+  push(g, [saleDoc('s1', 5000)]);
+  assert.equal(problems(g).length, 4);
+  assert.equal(problems(g)[3][4], '2');
+});
+
 test('同樣的問題連續發生：只記一列，次數加一、「最近一次」更新；不一樣的問題才另起一列', () => {
   const g = ready();
   g.failAt('setValues:log', 1);

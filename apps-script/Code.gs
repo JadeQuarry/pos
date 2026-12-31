@@ -1229,6 +1229,7 @@ var PROBLEM_FRAMES = 5;        // 出錯的位置最多寫幾層
 var PROBLEM_HIDDEN = '〔已遮住〕';
 
 // 出錯的原因 → 寫進格子的一行字：訊息＋在程式的哪裡（函式:行號，從最裡面往外）。
+// （這裡只管字的內容；寫進格子之前還要過 safeSummary，免得 = 開頭的字被當成公式，見 noteProblem_。）
 // hide：不能寫出來的字（連結碼、裝置密碼）；訊息裡如果有，整段換掉。太短的（不到 6 個字）不算，免得一般的字也被換掉。
 // 先遮再截斷：被截一半的連結碼才不會漏出去。
 function problemText(err, hide) {
@@ -1528,7 +1529,8 @@ function noteProblem_(name, where, err, hide) {
   try {
     var book = SpreadsheetApp.getActiveSpreadsheet();
     var now = Utilities.formatDate(new Date(), book.getSpreadsheetTimeZone(), LOG_TIME);
-    var label = Object.prototype.hasOwnProperty.call(APPS, name) ? APPS[name].name : String(name);
+    var label = safeSummary(Object.prototype.hasOwnProperty.call(APPS, name) ? APPS[name].name : String(name));
+    where = safeSummary(String(where));
     // 連結碼也遮住（裝置送來的那一份之外，這裡自己存的那一份）。讀不到就算了：出問題的可能正是指令碼屬性，還是要記得下來。
     var secrets = (hide || []).slice();
     try {
@@ -1536,7 +1538,9 @@ function noteProblem_(name, where, err, hide) {
     } catch (unread) {
       secrets.push(null);
     }
-    var text = problemText(err, secrets);
+    // 開頭是 =、+、-、@ 的字，前面補一個空白：試算表會把 = 開頭的字當成公式，設成純文字格式也擋不住
+    // （2026-12-31 在真的 Google 上演練時看到的）。log 的摘要、商品表的格子用的是同一個做法。
+    var text = safeSummary(problemText(err, secrets));
     var width = PROBLEM_HEAD.length;
     var sheet = book.getSheetByName(PROBLEM_SHEET);
     if (!sheet) {
