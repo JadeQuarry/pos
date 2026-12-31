@@ -1115,10 +1115,107 @@ function orderProducts(ids, catalog) {
   catalog.list().forEach(function (one) {
     if (!hasKey(used, one.v.id)) rest.push(one.v);
   });
-  rest.sort(function (x, y) {
-    return compareText(cellText(x.category), cellText(y.category)) || compareText(String(x.name), String(y.name)) || compareText(x.id, y.id);
-  });
+  rest.sort(byCategoryName);
   return out.concat(rest);
+}
+
+// 照分類、品名排（一樣的再照編號，順序才會每次都相同）。
+function byCategoryName(x, y) {
+  return compareText(cellText(x.category), cellText(y.category)) || compareText(String(x.name), String(y.name)) || compareText(x.id, y.id);
+}
+
+// ---------- 商品表：自動跟上各台的修改 ----------
+//
+// 各台改了商品或優惠之後，把「商品」分頁改成現在的樣子；擁有人改到一半、還沒送出的格子留著。
+// 表上每一列和 log 裡現在的商品比：
+//   · 有編號、商品還在：沒被擁有人改過的欄位換成現在的值，改過的不碰；「原本的內容」一律換成現在的樣子
+//     （之後送出時只會送擁有人改的那幾欄，確認視窗寫的「從多少改成多少」也才是對的）。
+//   · 有編號、商品已經被刪掉：這一列沒有待送的修改，或擁有人也勾了刪除 → 整列拿掉；有待送的修改 → 不動
+//     （送出時會告訴他已經被刪掉了）。
+//   · 沒有編號的列（擁有人正在打的新商品）、隱藏的欄被改壞的列、編號重複的第二列：不動。
+//   · 表上沒有的商品（別台新增的，或那一列被擁有人從表上拿掉）：接在最後一列有內容的列後面，照分類、品名排。
+//   · 優惠那一格的字已經不在現在的名單裡（優惠被改名或刪掉了）：退回這個商品現在的優惠；沒有對到商品的列清成空白。
+//     這樣表上每一格優惠都在名單裡，下拉選單才加得回去。
+// rows：表上的列（readProductRow 的結果）；catalog：log 裡現在的商品與優惠；listed：表上第 1 列現在列出的優惠名稱。
+// 回傳 { names 新的優惠名單（和 listed 一樣的話是 null）,
+//        sets [{ row 第幾列, cells { 欄號: 要寫進去的值 } }]（只有要改的格子）,
+//        adds [要接在後面的列，一列 9 格], after 接在第幾列後面, drops [要整列拿掉的列號，由小到大] }。
+// 文字都已經處理成可以直接寫進儲存格的樣子（開頭像公式的補一個空白）。
+function followPlan(rows, catalog, listed) {
+  var names = catalog.promoNames();
+  var list = catalog.promoList();
+  var inList = {};
+  list.forEach(function (name) { inList[name] = true; });
+  var text = function (value) { return safeSummary(String(value)); };
+  var sets = [];
+  var drops = [];
+  var onSheet = {};       // 表上有哪些編號
+  var after = 1;
+
+  rows.forEach(function (r) {
+    if (!r.blank && r.row > after) after = r.row;
+    // 對得到商品的列：有編號、這個編號第一次出現、隱藏的「原本的內容」讀得懂。
+    var held = r.id !== '' && !hasKey(onSheet, r.id) && !!r.base;
+    if (r.id !== '') onSheet[r.id] = true;
+    var cur = held ? catalog.product(r.id) : null;
+    var mine = held ? changedOf(r) : [];      // 擁有人改過、還沒送出的欄位
+    if (held && !cur && (mine.length === 0 || r.del)) {
+      drops.push(r.row);
+      return;
+    }
+    var cells = {};
+    var any = false;
+    var put = function (col, value) {
+      cells[col] = value;
+      any = true;
+    };
+    var own = function (field) { return mine.indexOf(field) >= 0; };
+    var shown = cur ? shownProduct(cur.v, names) : null;
+    if (shown) {
+      if (!own('name') && r.name !== cellText(shown.n)) put(PCOL.name, text(shown.n));
+      if (!own('barcode') && r.barcode !== halfDigits(cellText(shown.b))) put(PCOL.barcode, text(shown.b));
+      if (!own('category') && r.category !== cellText(shown.c)) put(PCOL.category, text(shown.c));
+      if (!own('price') && r.price !== shown.p) put(PCOL.price, shown.p);
+      if (!own('star') && r.star !== shown.s) put(PCOL.star, shown.s);
+    }
+    var promoNow = shown ? shown.o : '';
+    if (shown && !own('promo')) {
+      if (r.promo !== cellText(promoNow)) put(PCOL.promo, text(promoNow));
+    } else if (r.promo !== '' && !hasKey(inList, r.promo)) {
+      put(PCOL.promo, text(promoNow));
+    }
+    if (shown && baseKey(r.base) !== baseKey(shown)) put(PCOL.base, JSON.stringify(shown));
+    if (any) sets.push({ row: r.row, cells: cells });
+  });
+
+  var rest = [];
+  catalog.list().forEach(function (one) {
+    if (!hasKey(onSheet, one.v.id)) rest.push(one.v);
+  });
+  rest.sort(byCategoryName);
+  var adds = rest.map(function (p) {
+    var cells = productCells(p, names);
+    [PCOL.name, PCOL.barcode, PCOL.category, PCOL.promo, PCOL.id].forEach(function (col) { cells[col - 1] = text(cells[col - 1]); });
+    return cells;
+  });
+
+  var same = listed.length === list.length && list.every(function (name, n) { return name === listed[n]; });
+  return { names: same ? null : list, sets: sets, adds: adds, after: after, drops: drops };
+}
+
+// 裝置送來的資料裡有沒有商品或優惠（有的話，「商品」分頁要跟上）。
+function touchesProducts(docs) {
+  return Array.isArray(docs) && docs.some(function (doc) { return !!doc && (doc.k === 'product' || doc.k === 'promo'); });
+}
+
+// 第 1 列從第 col 欄起往右 count 格，寫成試算表的寫法：K1、K1:M1。
+function headRangeA1(col, count) {
+  var letters = function (n) {
+    var out = '';
+    for (var v = n; v > 0; v = Math.floor((v - 1) / 26)) out = String.fromCharCode(65 + ((v - 1) % 26)) + out;
+    return out;
+  };
+  return count === 1 ? letters(col) + '1' : letters(col) + '1:' + letters(col + count - 1) + '1';
 }
 
 // ---------- 以下只在 Google Apps Script 裡執行 ----------
@@ -1334,6 +1431,7 @@ function answer_(obj) {
 
 // 裝置同步時呼叫的入口。
 function doPost(e) {
+  var started = Date.now();
   var req;
   try {
     req = JSON.parse(e && e.postData ? e.postData.contents : '');
@@ -1347,7 +1445,11 @@ function doPost(e) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) return answer_(refuse('busy'));
   try {
-    return answer_(handleRequest(req, sheetEnv_(APPS[name], name)));
+    var env = sheetEnv_(APPS[name], name);
+    var answer = handleRequest(req, env);
+    // 回給裝置的內容到這裡已經算好了；下面這一步做不做得成都不影響它。
+    followAfter_(APPS[name], name, req, answer, env, started);
+    return answer_(answer);
   } catch (err) {
     // 原因寫進執行紀錄（只有擁有人在 Apps Script 的「執行項目」看得到），查問題用。不寫請求的內容。
     console.error('同步請求處理失敗：' + (err && err.stack ? err.stack : String(err)));
@@ -1715,6 +1817,172 @@ function sendProducts_(book, app, name, notes, state) {
   return { plan: plan };
 }
 
+// ---------- 商品表：自動跟上各台的修改 ----------
+//
+// 裝置同步時送來商品或優惠的修改（含刪除）：加進 log 之後留一個記號（指令碼屬性 FOLLOW_pos），
+// 同一次請求、還在鎖裡，就把「商品」分頁改成現在的樣子（規則見 followPlan），做完把記號拿掉。
+// 這一步出任何錯都不影響同步。記號留著的話，下一次有裝置來同步時再試；連續失敗 FOLLOW_TRIES 次就先放棄
+// （之後有新的修改會再留記號，而且每一次都是整張表重新比對，前面沒跟上的會一起補上）。
+// 「商品」分頁只由選單「重新整理」建立；沒有那個分頁就什麼都不做。
+
+var FOLLOW_TRIES = 3;
+var FOLLOW_BUDGET_MS = 8000;     // 這一次請求已經花了這麼久（多半是在等鎖）就留給下一次：裝置等 25 秒沒回應會當成失敗
+var FOLLOW_RUNS = 8;             // 要改的列分散成超過這麼多段，就合成一整塊一次寫
+
+function followAfter_(app, name, req, answer, env, started) {
+  try {
+    if (!app.products || !answer || answer.ok !== true || req.op !== 'sync') return;
+    var props = PropertiesService.getScriptProperties();
+    var key = 'FOLLOW_' + name;
+    if (touchesProducts(req.docs)) props.setProperty(key, '0');
+    var waiting = props.getProperty(key);
+    if (waiting === null) return;
+    if (Date.now() - started > FOLLOW_BUDGET_MS) return;
+    try {
+      var done = followProducts_(SpreadsheetApp.getActiveSpreadsheet(), app, env);
+      props.deleteProperty(key);
+      // 只寫數量，不寫商品的內容。
+      if (done && (done.sets > 0 || done.adds > 0 || done.drops > 0 || done.list)) console.log('商品表自動跟上：' + JSON.stringify(done));
+    } catch (err) {
+      var tries = (Number(waiting) || 0) + 1;
+      console.error('商品表自動跟上沒有完成（第 ' + tries + ' 次）：' + (err && err.stack ? err.stack : String(err)));
+      if (tries >= FOLLOW_TRIES) props.deleteProperty(key);
+      else props.setProperty(key, String(tries));
+    }
+  } catch (err) {
+    console.error('商品表自動跟上沒有完成：' + (err && err.stack ? err.stack : String(err)));
+  }
+}
+
+// 優惠那一欄（看第 2 列）現在的下拉選單指到哪裡，寫成 K1、K1:L1 這樣。
+// 沒有下拉選單、不是「從範圍選」、或設成可以打名單以外的字：回空字串。
+function promoRuleOf_(sheet) {
+  if (sheet.getMaxRows() < 2) return '';
+  var rule = sheet.getRange(2, PCOL.promo).getDataValidation();
+  if (!rule || String(rule.getCriteriaType()) !== 'VALUE_IN_RANGE' || rule.getAllowInvalid()) return '';
+  var values = rule.getCriteriaValues();
+  return values.length > 0 && values[0] && typeof values[0].getA1Notation === 'function' ? values[0].getA1Notation() : '';
+}
+
+// 從第 2 列起，連續幾列有勾選格（畫表時商品和預留的空白列都有）。
+function checkboxRows_(sheet) {
+  var max = sheet.getMaxRows();
+  if (max < 2) return 0;
+  var rules = sheet.getRange(2, PCOL.star, max - 1, 1).getDataValidations();
+  var n = 0;
+  while (n < rules.length && rules[n][0] && String(rules[n][0].getCriteriaType()) === 'CHECKBOX') n += 1;
+  return n;
+}
+
+// 把「商品」分頁改成各台現在的樣子，擁有人還沒送出的修改留著。env：讀 log 用的（和同步用的是同一個）。
+// 沒有這個分頁、或它不是這裡建立的：什麼都不做，回 null。其他時候回傳做了什麼（只有數量）。
+// 寫的時候守三件事：
+//   · 原本的列不搬位置（擁有人可能正在那一列打字）。要拿掉的列用「刪除列」，下面的列自己往上遞補。
+//   · 一列的九格一次寫進去：品名和隱藏的編號、原本的內容不會只寫到一半。
+//   · 優惠那一欄有下拉選單時，名單以外的字寫不進去。所以名單要換的時候先把下拉選單拿掉，寫完再加回去
+//     （中途出錯的話，下一次會發現下拉選單不對而重做）。
+function followProducts_(book, app, env) {
+  var sheet = book.getSheetByName(app.products);
+  if (!sheet || sheet.getLastRow() === 0 || !productSheetOk_(sheet)) return null;
+  var catalog = readCatalog(env);
+  var last = sheet.getLastRow();
+  var raw = last < 2 ? [] : sheet.getRange(2, 1, last - 1, PRODUCT_CELLS).getValues();
+  var rows = raw.map(function (cells, n) { return readProductRow(cells, n + 2); });
+  var cols = sheet.getMaxColumns();
+  var listed = [];
+  if (cols >= PROMO_COL) {
+    sheet.getRange(1, PROMO_COL, 1, cols - PROMO_COL + 1).getValues()[0].forEach(function (value) {
+      var name = cellText(value);
+      if (name !== '') listed.push(name);
+    });
+  }
+  var plan = followPlan(rows, catalog, listed);
+  var names = catalog.promoList();
+  var relist = plan.names !== null || promoRuleOf_(sheet) !== (names.length > 0 ? headRangeA1(PROMO_COL, names.length) : '');
+  var done = { sets: plan.sets.length, adds: plan.adds.length, drops: plan.drops.length, list: relist };
+  if (!relist && done.sets === 0 && done.adds === 0 && done.drops === 0) return done;
+
+  var width = PRODUCT_HEAD.length + Math.max(names.length, 1);
+
+  // 一、優惠名單要換：先拿掉優惠那一欄的下拉選單，再換第 1 列右邊的名單（欄數剛好夠用）。
+  if (relist) {
+    sheet.getRange(2, PCOL.promo, sheet.getMaxRows() - 1, 1).clearDataValidations();
+    if (cols < width) sheet.insertColumnsAfter(cols, width - cols);
+    else trimColumns_(sheet, width);
+    sheet.getRange(1, PROMO_COL, 1, width - PRODUCT_HEAD.length).setNumberFormat('@').clearContent();
+    if (names.length > 0) sheet.getRange(1, PROMO_COL, 1, names.length).setValues([names.map(safeCell)]);
+    sheet.hideColumns(PCOL.id, width - PCOL.id + 1);
+  }
+
+  // 二、改格子。沒有要改的格子照讀到的樣子寫回去（文字開頭像公式的補一個空白，免得寫回去變成公式）。
+  var ready = function (cells) {
+    var line = cells.slice();
+    [PCOL.name, PCOL.barcode, PCOL.category, PCOL.promo, PCOL.id].forEach(function (col) {
+      if (typeof line[col - 1] === 'string') line[col - 1] = safeCell(line[col - 1]);
+    });
+    return line;
+  };
+  if (plan.sets.length > 0) {
+    var patched = {};
+    plan.sets.forEach(function (one) {
+      var line = raw[one.row - 2].slice();
+      Object.keys(one.cells).forEach(function (col) { line[Number(col) - 1] = one.cells[col]; });
+      patched[one.row] = line;
+    });
+    var runs = [];      // 相鄰的列合成一段：{ first 第幾列開始, lines 每一列的九格 }
+    plan.sets.forEach(function (one) {
+      var tail = runs[runs.length - 1];
+      if (tail && tail.first + tail.lines.length === one.row) tail.lines.push(patched[one.row]);
+      else runs.push({ first: one.row, lines: [patched[one.row]] });
+    });
+    if (runs.length > FOLLOW_RUNS) {
+      var from = plan.sets[0].row;
+      var to = plan.sets[plan.sets.length - 1].row;
+      var block = [];
+      for (var at = from; at <= to; at++) block.push(hasKey(patched, at) ? patched[at] : raw[at - 2]);
+      runs = [{ first: from, lines: block }];
+    }
+    runs.forEach(function (run) {
+      sheet.getRange(run.first, 1, run.lines.length, PRODUCT_CELLS).setValues(run.lines.map(ready));
+    });
+  }
+
+  // 三、勾選格要蓋到「最後一列有內容的列 + 預留的空白列」。不夠的補上：補的時候那幾格會被設成沒打勾，
+  // 所以先把原本的值讀起來、補完再寫回去（擁有人可能在預留列以外的地方自己打了東西）。
+  var usedTo = plan.after + plan.adds.length;
+  var haveTo = 1 + checkboxRows_(sheet);
+  var wantTo = usedTo + SPARE_ROWS;
+  var more = wantTo > haveTo ? wantTo - haveTo : 0;
+  if (more > 0) {
+    ensureRows_(sheet, wantTo);
+    [PCOL.star, PCOL.del].forEach(function (col) {
+      var range = sheet.getRange(haveTo + 1, col, more, 1);
+      var ticks = range.getValues().map(function (line) { return [isTicked(line[0])]; });
+      range.insertCheckboxes();
+      if (ticks.some(function (line) { return line[0]; })) range.setValues(ticks);
+    });
+    sheet.getRange(haveTo + 1, PCOL.name, more, 3).setNumberFormat('@');
+    sheet.getRange(haveTo + 1, PCOL.promo, more, 1).setNumberFormat('@');
+    sheet.getRange(haveTo + 1, PCOL.id, more, width - PCOL.id + 1).setNumberFormat('@');
+    sheet.getRange(haveTo + 1, PCOL.price, more, 1).setNumberFormat('#,##0');
+  }
+
+  // 四、表上沒有的商品接在後面。
+  if (plan.adds.length > 0) sheet.getRange(plan.after + 1, 1, plan.adds.length, PRODUCT_CELLS).setValues(plan.adds);
+
+  // 五、下拉選單：名單換過的整欄重加；只是多了幾列的，加在新的那幾列。
+  if (names.length > 0 && (relist || more > 0)) {
+    var rule = SpreadsheetApp.newDataValidation()
+      .requireValueInRange(sheet.getRange(1, PROMO_COL, 1, names.length), true).setAllowInvalid(false).build();
+    if (relist) sheet.getRange(2, PCOL.promo, Math.max(haveTo, wantTo) - 1, 1).setDataValidation(rule);
+    else sheet.getRange(haveTo + 1, PCOL.promo, more, 1).setDataValidation(rule);
+  }
+
+  // 六、最後才把要拿掉的列刪掉，由下往上（前面幾步用的列號才不會跑掉）。
+  for (var d = plan.drops.length - 1; d >= 0; d--) sheet.deleteRow(plan.drops[d]);
+  return done;
+}
+
 // 選單「商品表 → 重新整理」。
 function productsRefresh() {
   var ui = SpreadsheetApp.getUi();
@@ -1904,6 +2172,7 @@ if (typeof module !== 'undefined') {
     archiveText: archiveText,
     PRODUCT_HEAD: PRODUCT_HEAD, priceOf: priceOf, cellText: cellText, newCatalog: newCatalog, productCells: productCells, readProductRow: readProductRow,
     planProducts: planProducts, pendingProducts: pendingProducts, orderProducts: orderProducts,
+    PCOL: PCOL, changedOf: changedOf, followPlan: followPlan, touchesProducts: touchesProducts, headRangeA1: headRangeA1,
     planText: planText, sentText: sentText, errorsText: errorsText, readCatalog: readCatalog, appendDocs: appendDocs
   };
 }

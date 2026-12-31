@@ -12,6 +12,16 @@ const TOOL = await readFile(path.resolve(path.dirname(fileURLToPath(import.meta.
 const D1 = { id: 'device-aaaaaaaa', secret: 'a'.repeat(43) };
 const ask = (g, body) => g.post(Object.assign({ v: 2 }, body)).json;
 const push = (g, docs) => assert.equal(ask(g, { op: 'sync', device: D1, since: 0, limit: 1, docs: docs }).ok, true);
+// 裝置送資料，但「商品」分頁這一次沒有自動跟上（模擬等鎖等很久所以留給下一次；記號也拿掉）：表上是舊的樣子。
+const pushStale = (g, docs) => {
+  g.lock.wait = 9000;
+  try {
+    push(g, docs);
+  } finally {
+    g.lock.wait = 0;
+    delete g.props.FOLLOW_pos;
+  }
+};
 const snapshot = (g) => JSON.stringify({
   sheets: Object.keys(g.sheets).map((key) => {
     const s = g.sheets[key];
@@ -70,7 +80,7 @@ test('檢查：分頁和 log 對不上的時候說得出哪裡不一樣（被改
   cells[rowOf('b')][3] = 900;                                    // 表上的單價被改了
   cells[rowOf('c')][0] = '隨行杯（大）';
   cells[rowOf('c')][4] = true;
-  push(g, [product('d', '明信片'), { k: 'product', i: 'a', a: 500, d: 1, s: '已刪除' }]);   // 畫好之後，裝置又加了一個、刪了一個
+  pushStale(g, [product('d', '明信片'), { k: 'product', i: 'a', a: 500, d: 1, s: '已刪除' }]);   // 畫好之後，裝置又加了一個、刪了一個（表沒跟上）
   const before = snapshot(g);
   g.api.checkProductsTmp();
   assert.equal(snapshot(g), before);

@@ -29,23 +29,31 @@ function fakeSheet(name) {
     notes: {},              // 註解：'列,欄' → 文字
     hidden: false,
     widths: {},
+    calls: { getValues: 0, setValues: 0, deleteRow: 0 },   // 這個分頁被讀、被寫、被刪列各幾次（測試用）
     getName: () => sheet.name,
     hideSheet: () => { sheet.hidden = true; return sheet; },
     isSheetHidden: () => sheet.hidden,
     setColumnWidth: (col, px) => { sheet.widths[col] = px; return sheet; },
     isColumnHiddenByUser: (col) => !!sheet.hiddenCols[col],
     hideColumns: (col, count) => { for (let n = 0; n < (count || 1); n++) sheet.hiddenCols[col + n] = true; return sheet; },
-    // 刪掉一列：下面的列往上遞補（核取方塊的記號也跟著移）。
+    // 刪掉一列：下面的列往上遞補（核取方塊、下拉選單、註解的記號也跟著移）。
     deleteRow: (row) => {
+      if (sheet.book) sheet.book.maybeFail('deleteRow:' + sheet.name);
       if (row < 1 || row > sheet.maxRows) throw new Error(OUTSIDE);
+      sheet.calls.deleteRow += 1;
       cells.splice(row - 1, 1);
-      const moved = {};
-      Object.keys(sheet.checkboxes).forEach((key) => {
-        const at = key.split(',').map(Number);
-        if (at[0] === row) return;
-        moved[(at[0] > row ? at[0] - 1 : at[0]) + ',' + at[1]] = true;
-      });
-      sheet.checkboxes = moved;
+      const shift = (marks) => {
+        const moved = {};
+        Object.keys(marks).forEach((key) => {
+          const at = key.split(',').map(Number);
+          if (at[0] === row) return;
+          moved[(at[0] > row ? at[0] - 1 : at[0]) + ',' + at[1]] = marks[key];
+        });
+        return moved;
+      };
+      sheet.checkboxes = shift(sheet.checkboxes);
+      sheet.validations = shift(sheet.validations);
+      sheet.notes = shift(sheet.notes);
       sheet.maxRows -= 1;
       return sheet;
     },
@@ -107,6 +115,19 @@ function fakeSheet(name) {
       // 寫進一格：核取方塊的格子存布林值；設成數字格式的格子，數字與布林值照原樣存（和真的一樣）；
       // 其他的（純文字，或沒設過格式——這個模型一律當純文字）存成字串。
       const put = (r, c, v) => {
+        // 有下拉選單、而且設成「不收名單以外的字」的格子：小程式寫進去的字不在名單裡就丟錯（和真的一樣）。空白可以。
+        const rule = sheet.validations[r + ',' + c];
+        if (rule && !rule.allowInvalid && String(v) !== '') {
+          const from = sheet.book.sheets[rule.list.sheet];
+          const allowed = [];
+          for (let i = 0; i < rule.list.rows; i++) {
+            for (let j = 0; j < rule.list.cols; j++) {
+              const one = from && from.cells[rule.list.row - 1 + i] ? from.cells[rule.list.row - 1 + i][rule.list.col - 1 + j] : undefined;
+              if (one !== undefined && one !== '') allowed.push(String(one));
+            }
+          }
+          if (allowed.indexOf(String(v)) < 0) throw new Error('您在儲存格輸入的資料違反了此儲存格所設定的資料驗證規則（第 ' + r + ' 列第 ' + c + ' 欄：' + String(v) + '）');
+        }
         while (cells.length < r) cells.push([]);
         if (sheet.checkboxes[r + ',' + c]) cells[r - 1][c - 1] = v === true || String(v).toUpperCase() === 'TRUE';
         else if ((typeof v === 'number' || typeof v === 'boolean') && formatAt(r, c) !== undefined && formatAt(r, c) !== '@') cells[r - 1][c - 1] = v;
@@ -145,6 +166,16 @@ function fakeSheet(name) {
           const source = sheet.book.sheets[rule.list.sheet].getRange(rule.list.row, rule.list.col, rule.list.rows, rule.list.cols);
           return { getCriteriaType: () => 'VALUE_IN_RANGE', getCriteriaValues: () => [source, rule.dropdown], getAllowInvalid: () => rule.allowInvalid };
         },
+        // 整個範圍每一格的規則（沒有的是 null）。
+        getDataValidations: () => {
+          const out = [];
+          for (let i = 0; i < rows; i++) {
+            const line = [];
+            for (let j = 0; j < cols; j++) line.push(sheet.getRange(row + i, col + j).getDataValidation());
+            out.push(line);
+          }
+          return out;
+        },
         getA1Notation: () => {
           const letters = (n) => { let out = ''; for (let v = n; v > 0; v = Math.floor((v - 1) / 26)) out = String.fromCharCode(65 + ((v - 1) % 26)) + out; return out; };
           const first = letters(col) + row;
@@ -155,6 +186,7 @@ function fakeSheet(name) {
         getNote: () => sheet.notes[row + ',' + col] || '',
         setValues: (values) => {
           if (sheet.book) sheet.book.maybeFail('setValues:' + sheet.name);
+          sheet.calls.setValues += 1;
           if (values.length !== rows || values.some((r) => r.length !== cols)) throw new Error('資料的列數或欄數和範圍不符');
           values.forEach((r, i) => { r.forEach((v, j) => { put(row + i, col + j, v); }); });
           return range;
@@ -181,6 +213,7 @@ function fakeSheet(name) {
           return p;
         },
         getValues: () => {
+          sheet.calls.getValues += 1;
           const out = [];
           for (let i = 0; i < rows; i++) {
             const line = [];
@@ -206,7 +239,7 @@ export function loadScript(options) {
   const sheets = {};
   const props = {};
   const ui = { alerts: [], prompts: [], dialogs: [], menus: [], toasts: [], logs: [], errors: [], answers: (opts.answers || []).slice() };
-  const lock = { busy: false, held: 0 };
+  const lock = { busy: false, held: 0, wait: 0 };   // wait：每次等鎖花掉幾毫秒（模擬前面有別台在同步）
   const ops = [];           // 做過哪些會動到分頁結構的事（測試用來看順序）
   // 測試用：讓某一種動作在第 n 次呼叫時失敗一次（模擬 Google 那邊做到一半出錯）。
   const failing = {};
@@ -331,7 +364,7 @@ export function loadScript(options) {
       }
     },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (Object.prototype.hasOwnProperty.call(props, k) ? props[k] : null), setProperty: (k, v) => { if (opts.failProperty && opts.failProperty(k, v)) throw new Error('寫入指令碼屬性失敗（測試故意的）'); props[k] = String(v); }, deleteProperty: (k) => { delete props[k]; } }) },
-    LockService: { getScriptLock: () => ({ tryLock: () => { if (lock.busy) return false; lock.held += 1; return true; }, releaseLock: () => { lock.held -= 1; } }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => { clock.skew += lock.wait; if (lock.busy) return false; lock.held += 1; return true; }, releaseLock: () => { lock.held -= 1; } }) },
     ContentService: {
       MimeType: { JSON: 'JSON', TEXT: 'TEXT' },
       createTextOutput: (text) => { const out = { text: text, mime: '', setMimeType(m) { out.mime = m; return out; } }; return out; }
@@ -382,7 +415,7 @@ export function loadScript(options) {
     clock: clock,
     ops: ops,
     totalCells: totalCells,
-    // 讓 key 這種動作在第 nth 次呼叫時失敗一次。key：'deleteSheet'、'setName'、'setValues:分頁名稱'、'deleteColumns:分頁名稱'。
+    // 讓 key 這種動作在第 nth 次呼叫時失敗一次。key：'deleteSheet'、'setName'、'setValues:分頁名稱'、'deleteColumns:分頁名稱'、'deleteRow:分頁名稱'。
     failAt: (key, nth) => { failing[key] = nth; },
     // 模擬裝置送來的一次請求，回傳解析後的 JSON。
     post: (body) => {

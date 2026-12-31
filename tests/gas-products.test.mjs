@@ -27,8 +27,17 @@ const STOCK = { k: 'stock', i: 'a', a: 100, s: '庫存 20', v: { base: 20, baseA
 const ask = (g, body) => g.post(Object.assign({ v: 2 }, body)).json;
 const sync = (g, extra) => ask(g, Object.assign({ op: 'sync', device: D1, since: 0 }, extra || {}));
 // 裝置上傳一批資料（一次最多 100 份，多的分批）。
+// 這個檔案測的是選單的兩個動作在「表還是舊的樣子」時對不對（自動跟上這一次沒做成、或線上部署的還是舊版小程式時就是這樣），
+// 所以這裡讓自動跟上先不做：模擬前面有別台在同步、等鎖等了很久，所以留給下一次；留下的記號也拿掉。
+// 自動跟上本身的測試在 tests/gas-follow.test.mjs。
 function push(g, docs) {
-  for (let at = 0; at < docs.length; at += 100) assert.equal(sync(g, { docs: docs.slice(at, at + 100), limit: 1 }).ok, true);
+  g.lock.wait = 9000;
+  try {
+    for (let at = 0; at < docs.length; at += 100) assert.equal(sync(g, { docs: docs.slice(at, at + 100), limit: 1 }).ok, true);
+  } finally {
+    g.lock.wait = 0;
+    delete g.props.FOLLOW_pos;
+  }
 }
 
 // 設定好、有一台已核准的裝置；log 裡有三個商品、兩個優惠、一筆庫存、一筆交易。
