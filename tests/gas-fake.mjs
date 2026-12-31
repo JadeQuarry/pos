@@ -131,6 +131,8 @@ function fakeSheet(name) {
         while (cells.length < r) cells.push([]);
         if (sheet.checkboxes[r + ',' + c]) cells[r - 1][c - 1] = v === true || String(v).toUpperCase() === 'TRUE';
         else if ((typeof v === 'number' || typeof v === 'boolean') && formatAt(r, c) !== undefined && formatAt(r, c) !== '@') cells[r - 1][c - 1] = v;
+        // 假設狀況（預設關著）：試算表連純文字的格子也把「年-月-日 時:分:秒」自動轉成日期。演練程式要看得出來。
+        else if (sheet.book && sheet.book.quirks.parseDates && typeof v === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(v)) cells[r - 1][c - 1] = new Date(v.replace(' ', 'T') + 'Z');
         else cells[r - 1][c - 1] = String(v);
       };
       const each = (fn) => { for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) fn(row + i, col + j); };
@@ -255,6 +257,10 @@ export function loadScript(options) {
 
   // 小程式看到的時鐘。skew：把「現在」往後撥幾毫秒（模擬詢問視窗開著、使用者過了很久才按）。
   const clock = { skew: 0 };
+  // quirks：假設真的 Google 有某種不一樣的行為（見 put）。hooks.flush：小程式呼叫 flush() 的那一刻要發生的事
+  // （模擬這段時間有人動了試算表），只做一次。
+  const quirks = { parseDates: false };
+  const hooks = { flush: null };
   class FakeDate extends Date {
     constructor(...args) {
       if (args.length === 0) super(Date.now() + clock.skew);
@@ -314,6 +320,7 @@ export function loadScript(options) {
     active: null,
     sheets: sheets,
     maybeFail: maybeFail,
+    quirks: quirks,
     cellLimit: opts.cellLimit || Infinity,   // 整份試算表最多幾格（測「空間不夠」用）
     getId: () => 'FAKEspreadsheetID_0123456789-abcdefghij',
     getSheetByName: (name) => sheets[name] || null,
@@ -355,7 +362,7 @@ export function loadScript(options) {
     SpreadsheetApp: {
       getActiveSpreadsheet: () => book,
       getUi: () => uiApi,
-      flush: () => {},
+      flush: () => { if (hooks.flush) { const fn = hooks.flush; hooks.flush = null; fn(); } },
       ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' },
       // 下拉選單的規則：只做「從某個範圍選」這一種。
       newDataValidation: () => {
@@ -423,6 +430,8 @@ export function loadScript(options) {
     ui: ui,
     lock: lock,
     clock: clock,
+    quirks: quirks,
+    hooks: hooks,
     ops: ops,
     propOps: propOps,
     totalCells: totalCells,
