@@ -82,3 +82,24 @@ test('不管裝置送什麼（名稱、摘要、內容、編號都用 = 開頭�
   assert.deepEqual(back.v, nasty);
   assert.ok(got.some((doc) => doc.i === 'a=b'));
 });
+
+test('內容裡有一整格以上的 =（連續 45000 個以上）：整批不收，試算表裡沒有公式；短一點的照收，也沒有公式', () => {
+  [45000, 45001, 50000, 90000].forEach((run) => {
+    [0, 1, 44995].forEach((pad) => {
+      const g = ready();
+      const rows = g.sheets.log.cells.length;
+      const bad = { k: 'sale', i: 's1', a: 900, s: 's1 $1', v: { id: 's1', n: 'a'.repeat(pad) + '='.repeat(run) } };
+      const res = sync(g, { docs: [bad] });
+      const what = '前面 ' + pad + ' 個字、連續 ' + run + ' 個';
+      assert.deepEqual(formulas(g), {}, what + '：沒有公式');
+      if (res.ok) {
+        // 收下來的（切點挪得開）：內容一字不差。
+        assert.deepEqual(sync(g, { since: 0, limit: 200 }).docs.find((doc) => doc.i === 's1').v, bad.v, what);
+      } else {
+        assert.deepEqual(res, { ok: false, error: 'request' }, what);
+        assert.equal(g.sheets.log.cells.length, rows, what + '：沒有寫進 log');
+      }
+      assert.equal(g.lock.held, 0);
+    });
+  });
+});

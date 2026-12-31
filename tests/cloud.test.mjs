@@ -237,6 +237,57 @@ test('分格時，後面幾格的第一個字避開 = + - @ 和單引號（試�
   });
 });
 
+test('一整格以上都是危險的字（連續 45000 個以上的 = + - @ 單引號）：找不到安全的切點就整份不收，不會有哪一格用這些字開頭', () => {
+  const risky = ['=', '+', '-', '@', "'"];
+  // 前面墊幾個字（讓這一串落在不同的位置）、這一串有多長。
+  const shapes = [];
+  [0, 1, 7, 44990, 44999, 45000, 45001].forEach((pad) => {
+    [44999, 45000, 45001, 45002, 50000, 89999, 90000, 90001, 135000].forEach((run) => shapes.push([pad, run]));
+  });
+  let refused = 0;
+  let kept = 0;
+  risky.forEach((ch) => {
+    shapes.forEach(([pad, run]) => {
+      const doc = { k: 'sale', i: 's9', a: 5, v: { n: 'a'.repeat(pad) + ch.repeat(run) + '尾' } };
+      const row = gs.docToRow(1, 't', 'A', doc);
+      const what = '「' + ch + '」前面 ' + pad + ' 個字、連續 ' + run + ' 個';
+      if (row === null) {
+        refused += 1;
+        return;
+      }
+      kept += 1;
+      const cells = row.slice(8).map(String);
+      assert.equal(cells[0].charAt(0), '{', what);
+      cells.forEach((cell, n) => {
+        assert.ok(cell.length <= 45000, what + '：每格不超過 45000 字');
+        if (cell !== '') assert.equal(risky.indexOf(cell.charAt(0)), -1, what + '：第 ' + (n + 1) + ' 格的開頭是「' + cell.charAt(0) + '」');
+      });
+      assert.equal(cells.join(''), JSON.stringify(doc.v), what);
+    });
+  });
+  // 兩種結果都要出現過：短一點的（切點挪得開）照收，一整格都是的不收。
+  assert.ok(refused > 0 && kept > 0, '不收 ' + refused + '、照收 ' + kept);
+  // 混著用也一樣（每個字都是危險的字，只是不同的字）。
+  const mixed = { k: 'sale', i: 's9', a: 5, v: { n: "=+-@'".repeat(9000) + '尾' } };
+  assert.equal(gs.docToRow(1, 't', 'A', mixed), null);
+});
+
+test('同步送來「一整格以上都是危險的字」的資料：整批不收（和放不下的一樣），一列都不寫', () => {
+  const c = cloud();
+  hello(c, A);
+  const before = c.rows.length;
+  ['=', '+', '-', '@', "'"].forEach((ch) => {
+    const bad = { k: 'sale', i: 's2', a: 6, v: { n: ch.repeat(45000) } };
+    assert.deepEqual(sync(c, A, [productDoc(TOTE), bad]), { ok: false, error: 'request' }, ch);
+    assert.equal(c.rows.length, before, ch);
+  });
+  // 少一個就切得開：照收，內容不變。
+  const fine = { k: 'sale', i: 's3', a: 7, v: { n: '='.repeat(44990) } };
+  const res = sync(c, A, [fine]);
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.docs[res.docs.length - 1].v, fine.v);
+});
+
 test('摘要開頭如果是 = + - @ 或單引號，前面補一個空白，試算表才不會把它當公式', () => {
   const names = ['=SUM(A1:A9)', '+886 門市', '-折扣品', '@店長', "'引號"];
   names.forEach((name) => {

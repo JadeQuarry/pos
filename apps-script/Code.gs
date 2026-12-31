@@ -97,12 +97,14 @@ var DEVICE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/;
 
 // 把內容切成幾格，每格最多 CELL_CHARS 個字。第一格一定是 { 開頭；後面幾格的第一個字如果是危險的字，
 // 就把切點往前挪，讓它留在上一格的結尾。讀回來時照順序接起來就是原本的內容。放不下回 null。
+// 挪到只剩一個字、下一個字還是危險的字（連續一整格以上都是這些字）：沒有安全的切點，也算放不下。
 function splitJson(json) {
   var cells = [];
   var at = 0;
   while (at < json.length && cells.length < JSON_CELLS) {
     var end = Math.min(at + CELL_CHARS, json.length);
     while (end < json.length && end > at + 1 && RISKY_FIRST.indexOf(json.charAt(end)) >= 0) end -= 1;
+    if (end < json.length && RISKY_FIRST.indexOf(json.charAt(end)) >= 0) return null;
     cells.push(json.substring(at, end));
     at = end;
   }

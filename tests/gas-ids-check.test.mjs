@@ -57,8 +57,10 @@ test('檢查現有的資料：完全不寫任何東西（分頁、屬性、鎖�
   assert.deepEqual(g.propOps, [], '沒有讀寫指令碼屬性');
   assert.equal(g.lock.held, 0);
   const r = reportOf(g, CHECK);
-  assert.deepEqual(appIn(r, 'pos').log, { rows: 5, refused: 0, riskyFirst: 0, notText: 0, unreadable: 0, formulas: 0 });
+  assert.deepEqual(appIn(r, 'pos').log, { rows: 5, refused: 0, riskyFirst: 0, notText: 0, unreadable: 0, cannotStore: 0, formulas: 0 });
   assert.deepEqual(appIn(r, 'pos').devices, { rows: 2, refused: 0, formulas: 0 });
+  assert.deepEqual(appIn(r, 'pos').products, { scanned: -1 }, '還沒有商品分頁');
+  assert.equal(appIn(r, 'stock').products, undefined, '寄賣那一套沒有商品分頁');
   assert.deepEqual(appIn(r, 'stock').log, { rows: 0 });
   assert.deepEqual(appIn(r, 'stock').devices, { rows: 0 });
   assert.equal(r.clean, true, '全部是 0：可以部署');
@@ -80,7 +82,7 @@ test('log 裡有新規則會擋掉的編號（開頭是 = + - @ \'）：數得�
   g.api.checkIdsTmp();
   assert.equal(snapshot(g), before);
   const r = reportOf(g, CHECK);
-  assert.deepEqual(appIn(r, 'pos').log, { rows: 5, refused: 2, riskyFirst: 2, notText: 0, unreadable: 0, formulas: 0 });
+  assert.deepEqual(appIn(r, 'pos').log, { rows: 5, refused: 2, riskyFirst: 2, notText: 0, unreadable: 0, cannotStore: 0, formulas: 0 });
   assert.equal(r.clean, false);
 });
 
@@ -97,6 +99,39 @@ test('log 裡有已經被當成公式的格子（不管在哪一欄）、不是�
   assert.equal(log.notText, 1);
   assert.equal(log.unreadable, 1);
   assert.equal(reportOf(g, CHECK).clean, false);
+});
+
+test('log 裡有照新的切格規則放不下的內容（一整格以上都是 =）：數得出來，clean 是 false', () => {
+  const g = ready();
+  // 假裝舊版小程式收過：第 2 列的內容換成三格，第二格、第三格整格都是 =（舊的切法切得出這種樣子）。
+  const json = JSON.stringify({ id: 'a', n: '='.repeat(45000) });
+  g.sheets.log.cells[1][8] = json.slice(0, 13);
+  g.sheets.log.cells[1][9] = json.slice(13, 14);
+  g.sheets.log.cells[1][10] = json.slice(14);
+  const before = snapshot(g);
+  g.api.checkIdsTmp();
+  assert.equal(snapshot(g), before);
+  const log = appIn(reportOf(g, CHECK), 'pos').log;
+  assert.equal(log.cannotStore, 1);
+  assert.equal(log.unreadable, 0);
+  assert.equal(log.refused, 0);
+  assert.equal(reportOf(g, CHECK).clean, false);
+});
+
+test('商品分頁：順便數公式的格子，不算進 clean（擁有人自己可以在那裡打公式）', () => {
+  const g = ready();
+  g.api.productsRefresh();
+  g.ui.logs.length = 0;
+  const before = snapshot(g);
+  g.api.checkIdsTmp();
+  assert.equal(snapshot(g), before);
+  const first = appIn(reportOf(g, CHECK), 'pos').products;
+  assert.equal(first.formulas, 0);
+  assert.ok(first.scanned >= 2, '兩個商品都看到了（下面預留的空白列也算在內）');
+  g.sheets['商品'].formulas['2,4'] = '=350*0.9';
+  g.api.checkIdsTmp();
+  assert.deepEqual(appIn(reportOf(g, CHECK), 'pos').products, { scanned: first.scanned, formulas: 1 });
+  assert.equal(reportOf(g, CHECK).clean, true);
 });
 
 test('裝置分頁裡有新規則會擋掉的識別碼（開頭是 - 或 _）、或公式：數得出來', () => {
@@ -122,7 +157,7 @@ test('還沒 setup（分頁都不存在）：說沒有分頁，不出錯', () =>
 
 // ---------- probeCellsTmp ----------
 
-test('試格子：只碰暫時的分頁，做完刪掉；回報每一種字寫進去之後的值、是不是公式、是不是文字', () => {
+test('試格子：只碰暫時的分頁，做完刪掉；回報每一種字寫進去之後一不一樣、是不是公式、是不是文字', () => {
   const g = ready();
   const before = snapshot(g);
   g.api.probeCellsTmp();
@@ -133,11 +168,26 @@ test('試格子：只碰暫時的分頁，做完刪掉；回報每一種字寫�
   const by = {};
   r.cells.forEach((one) => { by[one[0]] = one.slice(1); });
   // 這個模型：= 開頭的變成公式（值是 #ERROR!），其他的都還是原本的字。
-  assert.deepEqual(by['=1+1'], ['#ERROR!', '=1+1', 'string']);
-  ['+1', '+abc', '-1', '-abc', '@x', "'x", ' =1+1', 'a=b', '1e5', '007', '2026-12-31 13:22:00'].forEach((text) => {
-    assert.deepEqual(by[text], [text, '', 'string'], text);
-  });
-  assert.equal(r.cells.length, 12);
+  assert.deepEqual(by['='], [0, 1, 'string', '#ERROR!']);
+  const names = ['+digit', '+word', '-digit', '-word', '@', 'quote', 'space=', 'mid=', 'tab=', 'newline=', 'nbsp=', 'widespace=', 'zwsp=', 'bom=',
+    'wide=', 'wide+', 'wide-', 'wide@', 'widequote', '1e5', '007', 'time', 'TRUE', 'percent', 'hexlike'];
+  names.forEach((name) => assert.deepEqual(by[name], [1, 0, 'string', ''], name));
+  assert.equal(r.cells.length, names.length + 1);
+  assert.deepEqual(r.changed, ['=']);
+  assert.deepEqual(r.formulas, ['=']);
+  // 結果的字都是看得見的（英文、數字、常見符號）：特殊的字不會原樣印出來。
+  assert.ok(/^[\x20-\x7e]+$/.test(JSON.stringify(r).replace(/tmp-[^"]*/g, '')));
+});
+
+test('試格子：讀回來不一樣的字會寫出來，看不見的字用 \\uXXXX 表示', () => {
+  const g = ready();
+  // 讓假的環境把某一格讀回來變成別的字（含全形與看不見的字）。
+  g.hooks.flush = () => { g.sheets[TEMP].cells[6][0] = 'x\u200b\uff1d'; };
+  g.api.probeCellsTmp();
+  const r = reportOf(g, PROBE);
+  const quote = r.cells.find((one) => one[0] === 'quote');
+  assert.deepEqual(quote, ['quote', 0, 0, 'string', 'x\\u200b\\uff1d']);
+  assert.deepEqual(r.changed, ['=', 'quote']);
 });
 
 test('試格子：暫時的分頁已經存在就不做；做到一半出錯也會把暫時的分頁刪掉', () => {
