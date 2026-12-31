@@ -442,3 +442,138 @@ test('送出的確認視窗開著的時候，別台改了同一個商品：表�
   assert.match(g.ui.alerts[g.ui.alerts.length - 2], /帆布提袋：單價 \$320 → \$400/);
   assert.equal(lastDoc(g).v.price, 400);
 });
+
+// ---------- 比較少見的情形 ----------
+
+const NAMES = ['每滿 $1,000 折 $100', '買二送一'];
+const formatOf = (sheet, row, col) => {
+  for (let n = sheet.formats.length - 1; n >= 0; n--) {
+    const f = sheet.formats[n];
+    if (row >= f.row && row < f.row + f.rows && col >= f.col && col < f.col + f.cols) return f.format;
+  }
+  return undefined;
+};
+
+test('商品資料有送來，但表上要顯示的都沒變（例如 App 只改了庫存）：不寫，也不留紀錄', () => {
+  const g = drawn();
+  const sheet = g.sheets[SHEET];
+  const cells = JSON.stringify(sheet.cells);
+  const writes = sheet.calls.setValues;
+  push(g, [productDoc(later(TOTE, {}, 300))]);          // 只有修改時間變了
+  assert.equal(JSON.stringify(sheet.cells), cells);
+  assert.equal(sheet.calls.setValues, writes);
+  assert.deepEqual(followed(g), []);
+  assert.equal(g.props[FLAG], undefined);
+});
+
+test('沒有任何優惠的時候改商品：不會每次都把名單重做一遍', () => {
+  const g = drawn(undefined, [productDoc(TOTE), productDoc(CUP)]);
+  assertShape(g, 2, []);
+  push(g, [productDoc(later(TOTE, { price: 400 }))]);
+  assert.deepEqual(followed(g), [{ sets: 1, adds: 0, drops: 0, list: false }]);
+  assertShape(g, 2, []);
+});
+
+test('下拉選單不見了（上一次換名單做到一半），或被改成可以打名單以外的字：下一次跟上會補好', () => {
+  const g = drawn();
+  const sheet = g.sheets[SHEET];
+  sheet.validations = {};                                 // 勾選格都在，只有下拉選單沒了
+  push(g, [productDoc(later(TOTE, { price: 400 }))]);
+  assertShape(g, 3, NAMES);
+  assert.deepEqual(followed(g), [{ sets: 1, adds: 0, drops: 0, list: true }]);
+  Object.keys(sheet.validations).forEach((key) => { sheet.validations[key] = Object.assign({}, sheet.validations[key], { allowInvalid: true }); });
+  push(g, [productDoc(later(TOTE, { price: 410 }, 300))]);
+  assertShape(g, 3, NAMES);
+  assert.deepEqual(followed(g).slice(-1), [{ sets: 1, adds: 0, drops: 0, list: true }]);
+});
+
+test('整張「商品」分頁是空的（連標題都沒有，可能是擁有人自己新增的分頁）：不會把商品寫進去', () => {
+  const g = ready();
+  g.book.insertSheet(SHEET);
+  push(g, [productDoc(later(TOTE, { price: 400 }))]);
+  assert.equal(g.sheets[SHEET].cells.length, 0);
+  assert.equal(g.sheets[SHEET].calls.setValues, 0);
+  assert.equal(g.props[FLAG], undefined);
+  assert.deepEqual(g.ui.errors, []);
+});
+
+test('擁有人打了開頭像公式的字還沒送，同一列別台又改了別的欄位：整列寫回去時補一個空白，不會變成公式', () => {
+  const g = drawn();
+  rowOf(g, 'a')[COL.name] = '=SUM(1)';
+  rowOf(g, 'a')[COL.category] = '+新分類';
+  push(g, [productDoc(later(TOTE, { price: 400 }))]);
+  assert.equal(rowOf(g, 'a')[COL.name], ' =SUM(1)');
+  assert.equal(rowOf(g, 'a')[COL.category], ' +新分類');
+  assert.equal(rowOf(g, 'a')[COL.price], 400);
+  assert.deepEqual(gs.changedOf(read(g)[rowNo(g, 'a') - 2]), ['name', 'category'], '他改的兩欄還是待送的修改');
+});
+
+test('相鄰的兩列一次寫；不相鄰的各寫各的（中間沒動的列不重寫）', () => {
+  const g = drawn();                                      // 隨行杯（第 2 列）、帆布提袋（第 3 列）、束口收納袋（第 4 列）
+  const sheet = g.sheets[SHEET];
+  let writes = sheet.calls.setValues;
+  push(g, [productDoc(later(CUP, { price: 5 })), productDoc(later(TOTE, { price: 400 }))]);
+  assert.equal(sheet.calls.setValues, writes + 1);
+  writes = sheet.calls.setValues;
+  push(g, [productDoc(later(CUP, { price: 6 }, 300)), productDoc(later(POUCH, { price: 900 }, 300))]);
+  assert.equal(sheet.calls.setValues, writes + 2);
+  assert.deepEqual(shown(g).map((r) => r[3]), [6, 400, 900]);
+});
+
+test('分頁的列數不夠放預留的空白列：先加列；新加的列格式也對（條碼是文字、單價是數字）', () => {
+  const g = drawn();
+  const sheet = g.sheets[SHEET];
+  // 把分頁縮成只有 56 列（畫表時設的格式也只到那裡）。
+  sheet.maxRows = 56;
+  sheet.formats.forEach((f) => { f.rows = Math.max(0, Math.min(f.rows, 56 - f.row + 1)); });
+  assert.equal(formatOf(sheet, 58, 2), undefined);
+  const more = Array.from({ length: 5 }, (x, n) => ({ id: 'n' + n, barcode: '00' + n, name: '新品 ' + n, category: '新', price: 70 + n, promoId: null, createdAt: 9, updatedAt: 200 }));
+  push(g, more.map(productDoc));
+  assert.deepEqual(g.ui.errors, []);
+  assert.ok(sheet.maxRows >= 59);
+  assertShape(g, 8, NAMES);
+  assert.deepEqual([1, 2, 3, 4, 6, 8, 9].map((col) => formatOf(sheet, 58, col)), ['@', '@', '@', '#,##0', '@', '@', '@']);
+  assert.equal(formatOf(sheet, 58, 12), '@', '最右邊的優惠名單那幾欄也是文字');
+  // 再多到要寫在新加的列上：單價是數字、條碼開頭的 0 還在。
+  const many = Array.from({ length: 60 }, (x, n) => ({ id: 'q' + String(n).padStart(2, '0'), barcode: '0' + n, name: '更多 ' + String(n).padStart(2, '0'), category: '新', price: n, promoId: null, createdAt: 9, updatedAt: 300 }));
+  push(g, many.map(productDoc));
+  assert.deepEqual(rowOf(g, 'q59').slice(0, 4), ['更多 59', '059', '新', 59]);
+  assert.equal(typeof rowOf(g, 'q59')[COL.price], 'number');
+  assert.equal(rowNo(g, 'q59'), 69);
+  assertShape(g, 68, NAMES);
+});
+
+test('有勾選格的列比「商品 + 50 列」還多：換名單時，下拉選單一樣蓋滿有勾選格的列', () => {
+  const g = drawn();
+  const sheet = g.sheets[SHEET];
+  sheet.getRange(55, 5, 26, 1).insertCheckboxes();         // 之前補過勾選格，補到第 80 列
+  sheet.getRange(55, 7, 26, 1).insertCheckboxes();
+  push(g, [promoDoc(Object.assign({}, B2G1, { name: '買 2 送 1', updatedAt: 200 }))]);
+  assert.deepEqual(marked(sheet.checkboxes, 5), span(2, 80));
+  assert.deepEqual(marked(sheet.validations, 6), span(2, 80));
+  assert.equal(rowOf(g, 'b')[COL.promo], '買 2 送 1');
+});
+
+test('別台一次刪了兩個商品：拿掉的是那兩列，不是別的', () => {
+  const g = drawn();
+  push(g, [tombDoc('product', 'a', 300), tombDoc('product', 'c', 300)]);
+  assert.deepEqual(shown(g).map((r) => r[7]), ['b']);
+  assert.equal(g.sheets[SHEET].calls.deleteRow, 2);
+  assertShape(g, 1, NAMES);
+});
+
+test('「常用」那一欄有一格不是勾選格了（例如從別的地方貼上蓋掉）：補回勾選格，下面原本的打勾還在', () => {
+  const g = drawn();
+  const sheet = g.sheets[SHEET];
+  // 第 3 列的「常用」被貼成優惠那一欄的下拉選單與文字。
+  delete sheet.checkboxes['3,5'];
+  sheet.validations['3,5'] = sheet.validations['3,6'];
+  sheet.cells[2][COL.star] = '買二送一';
+  assert.equal(rowOf(g, 'b')[COL.star], true, '第 4 列（束口收納袋）原本就是常用');
+  push(g, [productDoc(later(CUP, { price: 5 }))]);
+  assert.deepEqual(g.ui.errors, []);
+  assertShape(g, 3, NAMES);
+  assert.equal(sheet.cells[2][COL.star], false, '那一格變回沒打勾的勾選格');
+  assert.equal(rowOf(g, 'b')[COL.star], true);
+  assert.equal(rowOf(g, 'c')[COL.price], 5);
+});

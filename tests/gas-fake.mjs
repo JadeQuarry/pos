@@ -156,7 +156,8 @@ function fakeSheet(name) {
           each((r, c) => { delete sheet.checkboxes[r + ',' + c]; delete sheet.validations[r + ',' + c]; });
           return range;
         },
-        setDataValidation: (rule) => { each((r, c) => { sheet.validations[r + ',' + c] = rule; }); return range; },
+        // 一格只有一個規則：設了下拉選單，原本的勾選格就不見了（反過來也是，見 insertCheckboxes）。
+        setDataValidation: (rule) => { each((r, c) => { delete sheet.checkboxes[r + ',' + c]; sheet.validations[r + ',' + c] = rule; }); return range; },
         // 這一格（範圍的左上角）的規則：勾選格、下拉選單，沒有就是 null。只做演練程式讀得到的那幾項。
         getDataValidation: () => {
           const key = row + ',' + col;
@@ -202,6 +203,7 @@ function fakeSheet(name) {
         // 插入核取方塊。和真的一樣：範圍裡每一格都變成沒打勾（原本的內容不留）。
         insertCheckboxes: () => {
           each((r, c) => {
+            delete sheet.validations[r + ',' + c];
             sheet.checkboxes[r + ',' + c] = true;
             put(r, c, false);
           });

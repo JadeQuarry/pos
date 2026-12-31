@@ -279,16 +279,20 @@ test('隱藏的欄被改壞的列、編號重複的第二列：不動（送出�
 test('像公式的字（開頭是 = + - @）寫進格子前補一個空白；讀回來不算修改', () => {
   const was = catalogOf(BASE);
   const ODD = { id: 'x1', barcode: '-12', name: '=1+1', category: '@分類', price: 5, promoId: 'p3', createdAt: 5, updatedAt: 200 };
-  const now = catalogOf(BASE.concat([productDoc(ODD), productDoc(later(TOTE, { name: '+大提袋' })),
+  const now = catalogOf(BASE.concat([productDoc(ODD), productDoc(later(TOTE, { name: '+大提袋', promoId: 'p3' })),
     promoDoc({ id: 'p3', name: '+1 優惠', type: 'bxgy', scope: 'marked', buy: 1, free: 1, createdAt: 12, updatedAt: 12 })]));
-  const sheet = sheetOf(was, ['a', 'b', 'c']);
+  const sheet = sheetOf(was, ['a', 'b', 'c'], 3);
+  sheet[3][COL.name] = '新的一列';
+  sheet[3][COL.promo] = '已經沒有的優惠';
   const plan = follow(sheet, now, was);
   assert.equal(plan.sets[0].cells[P.name], ' +大提袋');
+  assert.equal(plan.sets[0].cells[P.promo], ' +1 優惠', '現有的列換優惠時也一樣補空白');
+  assert.deepEqual(plan.sets[1], { row: 5, cells: { [P.promo]: '' } }, '新的一列：不在名單裡的優惠清成空白');
   assert.deepEqual(plan.adds[0].slice(0, 6), [' =1+1', ' -12', ' @分類', 5, false, ' +1 優惠']);
   assert.deepEqual(plan.names, ['+1 優惠', '每滿 $1,000 折 $100', '買二送一'], '名單是原本的名稱（寫進格子時才補空白）');
   const next = apply(sheet, plan);
-  assert.equal(pending(next), 0);
-  assert.deepEqual(follow(next, now), NOTHING(5));
+  assert.equal(pending(next), 1, '只有新的那一列');
+  assert.deepEqual(follow(next, now), NOTHING(6));
 });
 
 test('品名前後有空白、條碼是全形數字的商品：跟上之後不會每次都覺得要再改一次', () => {
