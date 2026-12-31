@@ -91,6 +91,10 @@ function jsonOf(doc) {
 // 試算表可能把這些字開頭的儲存格當成公式或特殊寫法。
 var RISKY_FIRST = "=+-@'";
 
+// 裝置識別碼的樣子：8 到 64 個英文、數字、底線、減號。它會寫進裝置分頁，所以第一個字只收英文或數字
+// （- 開頭的字，試算表可能當成算式）。App 產生的都是英數字開頭。
+var DEVICE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/;
+
 // 把內容切成幾格，每格最多 CELL_CHARS 個字。第一格一定是 { 開頭；後面幾格的第一個字如果是危險的字，
 // 就把切點往前挪，讓它留在上一格的結尾。讀回來時照順序接起來就是原本的內容。放不下回 null。
 function splitJson(json) {
@@ -293,8 +297,7 @@ function handleRequest(req, env) {
   if (op !== 'join' && op !== 'hello' && op !== 'sync' && op !== 'invite') return refuse('request');
   var id = req.device && typeof req.device.id === 'string' ? req.device.id : '';
   var secret = req.device && typeof req.device.secret === 'string' ? req.device.secret : '';
-  // 裝置識別碼會寫進裝置分頁：第一個字只收英文或數字（- 開頭的字，試算表可能當成算式）。App 產生的都是英數字開頭。
-  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/.test(id) || !/^[A-Za-z0-9_-]{40,64}$/.test(secret)) return refuse('request');
+  if (!DEVICE_ID.test(id) || !/^[A-Za-z0-9_-]{40,64}$/.test(secret)) return refuse('request');
 
   var hash = env.hash(secret);
   var devices = env.devices();
@@ -2353,6 +2356,6 @@ if (typeof module !== 'undefined') {
     planProducts: planProducts, pendingProducts: pendingProducts, orderProducts: orderProducts,
     PCOL: PCOL, changedOf: changedOf, followPlan: followPlan, touchesProducts: touchesProducts, headRangeA1: headRangeA1,
     planText: planText, sentText: sentText, errorsText: errorsText, readCatalog: readCatalog, appendDocs: appendDocs,
-    problemText: problemText, followWords: followWords, followLineOf: followLineOf
+    problemText: problemText, followWords: followWords, followLineOf: followLineOf, DEVICE_ID: DEVICE_ID, RISKY_FIRST: RISKY_FIRST
   };
 }

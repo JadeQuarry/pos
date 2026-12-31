@@ -224,6 +224,15 @@ function fakeSheet(name) {
         getNote: () => sheet.notes[row + ',' + col] || '',
         // 這一格如果被當成公式，回寫進去的那串字；不是公式回空字串（和真的一樣）。
         getFormula: () => sheet.formulas[row + ',' + col] || '',
+        getFormulas: () => {
+          const out = [];
+          for (let i = 0; i < rows; i++) {
+            const line = [];
+            for (let j = 0; j < cols; j++) line.push(sheet.formulas[(row + i) + ',' + (col + j)] || '');
+            out.push(line);
+          }
+          return out;
+        },
         setValues: (values) => {
           if (sheet.book) sheet.book.maybeFail('setValues:' + sheet.name);
           sheet.calls.setValues += 1;
