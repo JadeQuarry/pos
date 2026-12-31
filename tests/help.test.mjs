@@ -132,6 +132,21 @@ test('「多台裝置共用」那一段：封存不再寫舊的做法，改成�
   assert.deepEqual(order.slice(order.indexOf('多台裝置共用'), order.indexOf('多台裝置共用') + 3), ['多台裝置共用', PRODUCTS, ARCHIVE]);
 });
 
+test('出問題時去哪裡看：「多台裝置共用」提到「問題紀錄」分頁；商品表那一段提到紅色標籤與上次自動跟上', async () => {
+  const sync = textOf(HELP['多台裝置共用']);
+  assert.ok(sync.indexOf('「問題紀錄」分頁') >= 0, '多台裝置共用');
+  assert.ok(sync.indexOf('出問題才會出現') >= 0, '平常沒有這個分頁');
+  const products = textOf(HELP[PRODUCTS]);
+  ['標籤變成紅色', '「POS 共用 → 商品表 → 重新整理」', '「問題紀錄」分頁', '上次自動跟上'].forEach((word) => assert.ok(products.indexOf(word) >= 0, '商品表那一段有「' + word + '」'));
+  // 小程式真的會寫這幾個字（說明和實際對得上）。
+  const code = await read('apps-script/Code.gs');
+  assert.ok(code.indexOf("var PROBLEM_SHEET = '問題紀錄';") >= 0);
+  assert.ok(code.indexOf("var FOLLOW_LINE = '上次自動跟上：';") >= 0);
+  // 同步失敗時 App 的說明也指到同一個分頁。
+  const view = await read('js/view-sync.js');
+  assert.ok(view.indexOf('「問題紀錄」分頁') >= 0);
+});
+
 test('快滿的提醒：寫出步驟在使用說明的哪一段', async () => {
   const { describeCloudFull } = await import('../js/view-sync.js');
   assert.match(describeCloudFull(30412), /使用說明/);

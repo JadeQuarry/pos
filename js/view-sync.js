@@ -147,6 +147,9 @@ export function describeSync(st, online) {
     } else if (st.errorCode === 'request') {
       // 已連結時沒有「備份與還原」，所以建議的是這時做得到的：匯出 CSV。
       parts.push('雲端不接受這次的資料。請先把 POS 更新到最新版再試；還是不行的話，先到「更多」匯出銷售明細留底。');
+    } else if (st.errorCode === 'server') {
+      // 小程式那一邊出錯：這台會自己再試。原因小程式會寫在試算表上（小程式要是有「問題紀錄」的版本）。
+      parts.push('雲端出錯了，等一下會再試。原因記在那份 Google 試算表的「問題紀錄」分頁，請擁有人打開試算表看。');
     } else {
       parts.push(st.error + (/[。！？]$/.test(st.error) ? '' : '。'));
     }

@@ -507,6 +507,27 @@ test('小程式還是舊版：連結失效（鑰匙被重設）時標示「同�
   assert.equal((await dbSales(a)).length, 1);
 });
 
+test('雲端（小程式）出錯：標示「同步失敗」，說明寫出原因記在試算表的「問題紀錄」分頁；資料還在，雲端恢復後自己補傳', async () => {
+  const cloud = newCloud();
+  const a = await h.open(PHONE, [TOTE, POUCH], { cloud });
+  await linkByPaste(a);
+  const real = cloud.handle;
+  cloud.handle = () => ({ ok: false, error: 'server' });
+  await sell(a, TOTE);
+  await waitChip(a, '同步失敗');
+  await a.locator('#syncChip').click();
+  await waitToast(a, '原因記在那份 Google 試算表的「問題紀錄」分頁');
+  await openTab(a, 'more');
+  assert.match(await textOf(a, '#syncStatus'), /^雲端出錯了，等一下會再試。原因記在那份 Google 試算表的「問題紀錄」分頁，請擁有人打開試算表看。有 1 筆還沒上傳，資料留在這台，不會不見。/);
+  assert.equal((await dbSales(a)).length, 1);
+  // 雲端恢復：再同步一次就傳上去了。
+  cloud.handle = real;
+  await syncNow(a);
+  await waitChip(a, '已同步');
+  assert.equal(cloud.rows.filter((row) => row[3] === 'sale').length, 1);
+  noErrors(a);
+});
+
 // ---------- 連結新裝置、解除連結 ----------
 
 test('「連結新裝置」：顯示 QR 碼與連結碼，可以複製', async () => {

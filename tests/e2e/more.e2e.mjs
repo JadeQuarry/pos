@@ -485,7 +485,13 @@ test('使用說明裡有「在試算表改商品（商品表）」與「封存�
     assert.equal(box.size, box.otherSize);
     assert.ok(box.left >= 22);
   }
-  // 兩段都點開之後，整頁沒有橫向捲動。
+  // 出問題時去哪裡看：商品表那一段有紅色標籤的說明，「多台裝置共用」有「問題紀錄」分頁。
+  const products = page.locator('.help details').filter({ has: page.locator('summary', { hasText: /^在試算表改商品（商品表）$/ }) });
+  assert.equal(await products.locator('li', { hasText: '標籤變成紅色' }).isVisible(), true);
+  const shared = page.locator('.help details').filter({ has: page.locator('summary', { hasText: /^多台裝置共用$/ }) });
+  await shared.locator('summary').click();
+  await shared.locator('li', { hasText: '「問題紀錄」分頁' }).waitFor({ state: 'visible' });
+  // 都點開之後，整頁沒有橫向捲動。
   const wide = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
   assert.ok(wide.scroll <= wide.client, '沒有被撐寬：' + JSON.stringify(wide));
   noErrors(page);

@@ -61,7 +61,11 @@ test('說明文字：連結失效、雲端不接受、其他錯誤，都說明�
   assert.match(describeSync(st({ state: 'error', errorCode: 'key', error: '連結已失效，請重新連結', pending: 2 }), true), /^連結已失效，請重新連結：.*這台的資料都還在。有 2 筆還沒上傳，資料留在這台，不會不見。$/);
   assert.match(describeSync(st({ state: 'error', errorCode: 'key', error: '連結已失效，請重新連結' }), false), /^連結已失效，請重新連結/);
   assert.match(describeSync(st({ state: 'error', errorCode: 'request', error: '雲端不接受這次的資料' }), true), /^雲端不接受這次的資料。請先把 POS 更新到最新版/);
-  assert.equal(describeSync(st({ state: 'error', errorCode: 'server', error: '雲端出錯了，等一下會再試' }), true), '雲端出錯了，等一下會再試。');
+  // 雲端（小程式）出錯：這台會自己再試；原因記在試算表的「問題紀錄」分頁，寫出來讓人知道去哪裡看。
+  assert.equal(describeSync(st({ state: 'error', errorCode: 'server', error: '雲端出錯了，等一下會再試' }), true),
+    '雲端出錯了，等一下會再試。原因記在那份 Google 試算表的「問題紀錄」分頁，請擁有人打開試算表看。');
+  assert.equal(describeSync(st({ state: 'error', errorCode: 'server', error: '雲端出錯了，等一下會再試', pending: 3 }), true),
+    '雲端出錯了，等一下會再試。原因記在那份 Google 試算表的「問題紀錄」分頁，請擁有人打開試算表看。有 3 筆還沒上傳，資料留在這台，不會不見。');
 });
 
 test('說明文字：雲端不接受資料時，建議的做法是已連結時做得到的——匯出 CSV 留底，不叫人下載備份檔（已連結時沒有那一塊）', () => {
