@@ -937,7 +937,9 @@ function plainMessage_(err) {
   return String(err && err.message ? err.message : err).replace(/[。.\s]+$/, '');
 }
 
-// 兩個動作共用：問要保留幾個月 →（真的要封存的話）確認副本做好了 → 執行 → 跳出結果。
+// 兩個動作共用。試算：問要保留幾個月 → 執行 → 跳出結果。
+// 真的封存：先問副本做好了沒 → 問要保留幾個月 → 執行 → 跳出結果。月數放在最後、而且一定要自己填：
+// 內建視窗的「確定」和「是」在同一個位置，最後一步如果只是按鍵，連按兩下滑鼠就會開始這個不能復原的動作。
 function archiveAsk_(dry) {
   var ui = SpreadsheetApp.getUi();
   var title = dry ? '封存舊交易：先試算' : '封存舊交易：開始封存';
@@ -947,22 +949,29 @@ function archiveAsk_(dry) {
     return;
   }
   var started = Date.now();
-  var rows = Math.max(0, log.getLastRow() - 1);
-  var reply = ui.prompt(title, 'log 目前有 ' + withCommas(rows) + ' 列。封存會把很久以前的交易移出這一份試算表；商品、庫存、優惠、設定都不動，各台下次同步會自動跟上。'
-    + '\n\n要保留最近幾個月的交易？請填 1 到 ' + KEEP_MONTHS_MAX + ' 的整數；不填直接按「確定」就是 ' + KEEP_MONTHS + '。'
-    + (dry ? '\n\n試算只會告訴你會移出幾筆，不會動到資料。' : ''), ui.ButtonSet.OK_CANCEL);
+  var intro = 'log 目前有 ' + withCommas(Math.max(0, log.getLastRow() - 1))
+    + ' 列。封存會把很久以前的交易移出這一份試算表；商品、庫存、優惠、設定都不動，各台下次同步會自動跟上。';
+  if (!dry) {
+    var sure = ui.alert(title, intro
+      + '\n\n移出的交易之後只在副本裡（原本就有它們的裝置上也還在），所以要先留一份副本：選單「檔案 → 建立副本」。那一份副本就是封存檔，之後不要刪。'
+      + '\n\n副本已經做好了嗎？還沒做好請按「否」，做好副本再來一次。按「是」之後會再問要保留幾個月。', ui.ButtonSet.YES_NO);
+    if (sure !== ui.Button.YES) return;
+  }
+  var reply = ui.prompt(title, dry
+    ? intro + '\n\n要保留最近幾個月的交易？請填 1 到 ' + KEEP_MONTHS_MAX + ' 的整數；不填直接按「確定」就是 ' + KEEP_MONTHS + '。'
+      + '\n\n試算只會告訴你會移出幾筆，不會動到資料。'
+    : '要保留最近幾個月的交易？請填 1 到 ' + KEEP_MONTHS_MAX + ' 的整數，例如 ' + KEEP_MONTHS + '。'
+      + '\n\n填好按「確定」就開始封存，這個動作不能復原。', ui.ButtonSet.OK_CANCEL);
   if (reply.getSelectedButton() !== ui.Button.OK) return;
   var typed = String(reply.getResponseText()).replace(/^\s+|\s+$/g, '');
+  if (typed === '' && !dry) {
+    ui.alert(title, '沒有填要保留幾個月。這一次沒有執行，資料沒有動。', ui.ButtonSet.OK);
+    return;
+  }
   var months = typed === '' ? KEEP_MONTHS : keepMonthsOf(typed);
   if (!months) {
     ui.alert(title, '「' + typed + '」不是 1 到 ' + KEEP_MONTHS_MAX + ' 的整數。這一次沒有執行，資料沒有動。', ui.ButtonSet.OK);
     return;
-  }
-  if (!dry) {
-    var sure = ui.alert(title, '保留最近 ' + months + ' 個月的交易，更早的移出這一份試算表。'
-      + '\n\n移出的交易之後只在副本裡（原本就有它們的裝置上也還在），所以要先留一份副本：選單「檔案 → 建立副本」。那一份副本就是封存檔，之後不要刪。'
-      + '\n\n副本已經做好了嗎？按「是」開始封存，這個動作不能復原。還沒做好請按「否」，做好副本再來一次。', ui.ButtonSet.YES_NO);
-    if (sure !== ui.Button.YES) return;
   }
   if (Date.now() - started > ASK_LIMIT_MS) {
     ui.alert(title, '等得比較久，為了保險這一次先不做。資料沒有動，請從選單再按一次。', ui.ButtonSet.OK);

@@ -91,7 +91,7 @@ test('先試算：先問要保留幾個月（寫出 log 目前幾列），再回
 test('不開自己做的視窗：兩個動作都只用試算表內建的詢問視窗（同時登入好幾個 Google 帳號時，自己做的視窗裡的按鈕會被 Google 拒絕）', () => {
   const g = filled();
   press(g, 'archiveTry', ['12']);
-  press(g, 'archiveGo', ['12', true]);
+  press(g, 'archiveGo', [true, '12']);
   assert.equal(g.ui.dialogs.length, 0);
 });
 
@@ -114,9 +114,10 @@ test('問月數時按取消或關掉：什麼都不做，也不再跳視窗', ()
   const g = filled();
   const before = JSON.stringify(g.sheets.log.cells);
   press(g, 'archiveTry', [null]);
-  press(g, 'archiveGo', [null]);
-  assert.equal(g.ui.prompts.length, 2);
   assert.equal(g.ui.alerts.length, 0);
+  press(g, 'archiveGo', [true, null]);
+  assert.equal(g.ui.prompts.length, 2);
+  assert.equal(g.ui.alerts.length, 1, '只有前面問副本的那一個');
   untouched(g, before);
 });
 
@@ -127,12 +128,13 @@ test('log 很長的時候，詢問視窗裡的列數加千分位', () => {
   assert.match(g.ui.prompts[0], /log 目前有 31,234 列/);
 });
 
-test('月數亂填：說明要填什麼，不往下問、也不執行', () => {
+test('月數亂填：說明要填什麼，不執行', () => {
   const g = filled();
   const before = JSON.stringify(g.sheets.log.cells);
+  let alerts = 0;
   ['abc', '0', '121', '1.5', '十二', '-3'].forEach((bad, n) => {
-    press(g, n % 2 === 0 ? 'archiveGo' : 'archiveTry', [bad]);
-    assert.equal(g.ui.alerts.length, n + 1, bad + '：只跳一個說明');
+    if (n % 2 === 0) { press(g, 'archiveGo', [true, bad]); alerts += 2; } else { press(g, 'archiveTry', [bad]); alerts += 1; }
+    assert.equal(g.ui.alerts.length, alerts, bad + '：只多跳一個說明');
     assert.match(lastAlert(g), /1 到 120 的整數/, bad);
     assert.ok(lastAlert(g).indexOf('「' + bad + '」') >= 0, '把他打的字寫出來：' + bad);
     assert.match(lastAlert(g), /資料沒有動/, bad);
@@ -140,30 +142,46 @@ test('月數亂填：說明要填什麼，不往下問、也不執行', () => {
   untouched(g, before);
 });
 
-test('開始封存：問完月數，還要回答副本做好了沒；按「否」或關掉就什麼都不做', () => {
+test('開始封存：先問副本做好了沒（寫出要怎麼做副本、log 目前幾列）；按「否」或關掉就什麼都不做，連月數都不問', () => {
   const g = filled();
   const before = JSON.stringify(g.sheets.log.cells);
-  press(g, 'archiveGo', ['12', false]);
-  assert.match(g.ui.prompts[0], /^封存舊交易：開始封存｜/);
-  assert.match(g.ui.prompts[0], /log 目前有 5 列/);
-  assert.equal(g.ui.prompts[0].indexOf('不會動到資料'), -1, '真的要封存的那一個不寫「試算不會動到資料」');
+  press(g, 'archiveGo', [false]);
   assert.equal(g.ui.alerts.length, 1, '按「否」之後沒有別的視窗');
+  assert.equal(g.ui.prompts.length, 0);
   const asked = lastAlert(g);
   assert.match(asked, /^封存舊交易：開始封存｜/);
-  assert.match(asked, /保留最近 12 個月/);
+  assert.match(asked, /log 目前有 5 列/);
   assert.match(asked, /檔案 → 建立副本/);
-  assert.match(asked, /不能復原/);
+  assert.match(asked, /副本已經做好了嗎/);
   untouched(g, before);
-  press(g, 'archiveGo', ['3', 'close']);
+  press(g, 'archiveGo', ['close']);
   assert.equal(g.ui.alerts.length, 2);
-  assert.match(lastAlert(g), /保留最近 3 個月/);
+  assert.equal(g.ui.prompts.length, 0);
+  untouched(g, before);
+});
+
+test('開始封存：最後一步是自己打要保留幾個月，寫明按確定就開始、不能復原；沒填就不做（連按兩下滑鼠不會就這樣開始封存）', () => {
+  const g = filled();
+  const before = JSON.stringify(g.sheets.log.cells);
+  press(g, 'archiveGo', [true, '']);
+  assert.equal(g.ui.prompts.length, 1);
+  assert.match(g.ui.prompts[0], /^封存舊交易：開始封存｜要保留最近幾個月的交易？請填 1 到 120 的整數/);
+  assert.match(g.ui.prompts[0], /按「確定」就開始封存，這個動作不能復原/);
+  assert.equal(g.ui.prompts[0].indexOf('不填'), -1, '真的要封存的那一個沒有「不填就是 12」');
+  assert.equal(g.ui.prompts[0].indexOf('不會動到資料'), -1);
+  assert.equal(g.ui.alerts.length, 2);
+  assert.equal(lastAlert(g), '封存舊交易：開始封存｜沒有填要保留幾個月。這一次沒有執行，資料沒有動。');
+  untouched(g, before);
+  press(g, 'archiveGo', [true, '   ']);
+  assert.equal(lastAlert(g), '封存舊交易：開始封存｜沒有填要保留幾個月。這一次沒有執行，資料沒有動。');
   untouched(g, before);
 });
 
 test('開始封存、回答「是」：log 換成留下的列加一份庫存基準；新的 log 一樣有標題、凍結、誤改提醒、13 欄；世代變 1；最後跳出結果', () => {
   const g = filled();
-  press(g, 'archiveGo', ['12', true]);
-  assert.equal(g.ui.alerts.length, 2, '一個確認、一個結果');
+  press(g, 'archiveGo', [true, '12']);
+  assert.equal(g.ui.alerts.length, 2, '一個問副本、一個結果');
+  assert.equal(g.ui.prompts.length, 1);
   assert.deepEqual(logRows(g), ARCHIVED);
   const log = g.sheets.log;
   assert.deepEqual(log.cells[0].slice(0, 3), ['rev', '時間', '裝置']);
@@ -198,7 +216,7 @@ test('開始封存、回答「是」：log 換成留下的列加一份庫存基�
 test('沒有比界線更早的交易：「開始封存」也不動 log——不開暫存分頁、世代不變、裝置不用重新收；並說明沒有封存', () => {
   const g = filled();
   const before = JSON.stringify(g.sheets.log.cells);
-  press(g, 'archiveGo', ['120', true]);        // 留 10 年：沒有東西可以移出
+  press(g, 'archiveGo', [true, '120']);        // 留 10 年：沒有東西可以移出
   assert.match(lastAlert(g), /^封存舊交易：開始封存｜沒有比 \d{4}-\d{2}-\d{2} 更早的交易可以移出，所以沒有封存，log 維持 5 列。沒有動到任何資料。$/);
   untouched(g, before);
   assert.equal(g.ops.indexOf('insertSheet:' + TEMP), -1, '連暫存分頁都沒有開');
@@ -213,7 +231,7 @@ test('有裝置正在同步（鎖被占著）：不做，說明原因，什麼�
   const g = filled();
   const before = JSON.stringify(g.sheets.log.cells);
   g.lock.busy = true;
-  press(g, 'archiveGo', ['12', true]);
+  press(g, 'archiveGo', [true, '12']);
   assert.match(lastAlert(g), /沒有完成：有裝置正在同步，請過一分鐘再試一次/);
   press(g, 'archiveTry', ['12']);
   assert.match(lastAlert(g), /沒有完成：有裝置正在同步，請過一分鐘再試一次/);
@@ -224,7 +242,7 @@ test('有裝置正在同步（鎖被占著）：不做，說明原因，什麼�
 test('詢問視窗開著等了超過兩分鐘才按：這一次不做，請擁有人再按一次（一次執行有時間上限，要留給封存本身）；兩分鐘內按的照常', () => {
   const g = filled();
   const before = JSON.stringify(g.sheets.log.cells);
-  press(g, 'archiveGo', ['12', { answer: true, waitMs: 121000 }]);
+  press(g, 'archiveGo', [true, { answer: '12', waitMs: 121000 }]);
   assert.match(lastAlert(g), /等得比較久/);
   assert.match(lastAlert(g), /資料沒有動/);
   assert.match(lastAlert(g), /再按一次/);
@@ -232,7 +250,7 @@ test('詢問視窗開著等了超過兩分鐘才按：這一次不做，請擁�
   press(g, 'archiveTry', [{ answer: '12', waitMs: 121000 }]);
   assert.match(lastAlert(g), /等得比較久/);
   untouched(g, before);
-  press(g, 'archiveGo', [{ answer: '12', waitMs: 60000 }, { answer: true, waitMs: 59000 }]);
+  press(g, 'archiveGo', [{ answer: true, waitMs: 60000 }, { answer: '12', waitMs: 59000 }]);
   assert.match(lastAlert(g), /封存完成/);
   assert.deepEqual(logRows(g), ARCHIVED);
 });
@@ -241,7 +259,7 @@ test('寫新的 log 寫到一半出錯：跳出「沒有完成」、原因記在
   const g = filled();
   const before = JSON.stringify(g.sheets.log.cells);
   g.failAt('setValues:' + TEMP, 2);            // 第 1 次是標題列，第 2 次是資料
-  press(g, 'archiveGo', ['12', true]);
+  press(g, 'archiveGo', [true, '12']);
   assert.match(lastAlert(g), /沒有完成：測試故意讓這一步失敗/);
   assert.match(lastAlert(g), /資料不會因此壞掉/);
   assert.equal(g.ui.errors.length, 1);
@@ -249,7 +267,7 @@ test('寫新的 log 寫到一半出錯：跳出「沒有完成」、原因記在
   assert.match(g.ui.errors[0], /測試故意/);
   untouched(g, before);
   assert.equal(sync(g).ok, true);
-  press(g, 'archiveGo', ['12', true]);
+  press(g, 'archiveGo', [true, '12']);
   assert.match(lastAlert(g), /封存完成/);
   assert.equal(g.sheets[TEMP], undefined);
   assert.deepEqual(logRows(g), ARCHIVED);
@@ -349,7 +367,7 @@ test('空間真的不夠放新的 log：封存失敗、說明原因，舊的 log
   untouched(g, before);
   assert.equal(sync(g).ok, true);
   // 從選單按：把 Google 的原因寫出來（它句尾的句點拿掉，後面接我們的說明）。
-  press(g, 'archiveGo', ['12', true]);
+  press(g, 'archiveGo', [true, '12']);
   assert.equal(lastAlert(g), '封存舊交易：開始封存｜沒有完成：This action would increase the number of cells in the workbook above the limit'
     + '。資料不會因此壞掉：不是完全沒動，就是下一次裝置同步時自動接著做完。可以再試一次。');
   untouched(g, before);
