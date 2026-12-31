@@ -172,6 +172,17 @@ export function initCheckout(ctx) {
     if (yes) { cart = emptyCart(); render(); }
   });
 
+  // 手機的「選商品」視窗蓋住了清單：在視窗裡也能把整張清單清掉（刷條碼、自訂品項加的也算）。
+  // 和上面那一顆不同的是不先問，按了就清（使用者選的：要快；誤按就重選）。
+  $('#btnPickerClear').addEventListener('click', function () {
+    if (cart.lines.length === 0) return;
+    cart = emptyCart();
+    render();
+    // 這顆鍵清完就收起來了：焦點放回視窗本身，和剛打開時一樣。
+    try { dlgPicker.focus(); } catch (e) { /* 聚焦失敗不影響使用 */ }
+    toast('已清空清單');
+  });
+
   $('#btnPromo').addEventListener('click', function () { ctx.promos.openChooser(); });
 
   // 優惠被開關、修改或刪除時，金額要重算。
@@ -259,6 +270,8 @@ export function initCheckout(ctx) {
     });
     // 手機的「選商品」視窗會蓋住清單，在標題旁寫出整張清單目前有幾項、共幾件（刷條碼與自訂品項也算）。
     $('#pickerPicked').textContent = cart.lines.length > 0 ? '已選 ' + cart.lines.length + ' 項・' + pieces + ' 件' : '';
+    // 同一列的「清空」：清單有東西才出現。
+    $('#btnPickerClear').hidden = cart.lines.length === 0;
     $all('.tile', $('#pickerList')).forEach(function (tile) {
       const id = tile.getAttribute('data-id');
       const qty = Object.prototype.hasOwnProperty.call(qtyById, id) ? qtyById[id] : 0;

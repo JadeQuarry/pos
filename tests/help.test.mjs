@@ -168,3 +168,14 @@ test('快滿的提醒：寫出步驟在使用說明的哪一段', async () => {
   assert.match(describeCloudFull(30412), /使用說明/);
   assert.match(describeCloudFull(30412), /「封存舊交易」/);
 });
+
+test('使用說明「沒有條碼的商品」有一點說「選商品」視窗的「清空」：清的是整張清單（刷條碼、自訂品項也算），不會再問一次', () => {
+  const part = sections(html)['沒有條碼的商品'];
+  assert.ok(part, '有這一段');
+  const about = (part.match(/<li>[\s\S]*?<\/li>/g) || []).filter((li) => li.indexOf('「清空」') >= 0 && li.indexOf('「選商品」') >= 0);
+  assert.equal(about.length, 1);
+  assert.match(about[0], /整張清單/);
+  assert.match(about[0], /刷條碼/);
+  assert.match(about[0], /自訂品項/);
+  assert.match(about[0], /不會再問/);
+});

@@ -1090,6 +1090,161 @@ test('「已選幾項」算的是整張清單：同一個商品刷兩次是 1 �
   assert.equal(await page.locator('#pickerPicked').textContent(), '');
 });
 
+// ---------- 選商品：清空 ----------
+// 手機的「選商品」視窗蓋住了清單，原本要清空得先按「完成」回去。視窗上方另外放一顆「清空」：
+// 清的是整張清單（和收銀頁那顆一樣），但是不先問，按了就清。
+
+const clearToastsNow = (page) => page.evaluate(() => Array.from(document.querySelectorAll('#toasts .toast')).forEach((t) => t.remove()));
+const hasToast = (page, part) => page.waitForFunction((p) => Array.from(document.querySelectorAll('#toasts .toast')).some((t) => t.textContent.indexOf(p) >= 0), part, { timeout: 8000 });
+
+test('手機的「選商品」視窗：有選東西時「完成」左邊出現「清空」；按了不會問，直接清掉，牌上的數字與「已選」都消失，視窗還開著可以接著選', async () => {
+  const page = await h.open(PHONE, ALL);
+  await page.locator('#btnPick').click();
+  await waitVisible(page, '#dlgPicker');
+  assert.equal(await page.locator('#btnPickerClear').isVisible(), false, '沒選東西時不出現');
+  await tileOf(page, '木質杯墊').click();
+  await tileOf(page, '帆布提袋').click();
+  await tileOf(page, '帆布提袋').click();
+  await waitText(page, '#pickerPicked', '已選 2 項・3 件');
+  assert.equal(await page.locator('#btnPickerClear').isVisible(), true);
+  assert.equal(await textOf(page, '#btnPickerClear'), '清空');
+  await clearToastsNow(page);
+  await page.locator('#btnPickerClear').click();
+  await waitCount(page, '#pickerList .tile.picked', 0);
+  assert.equal(await page.locator('#pickerPicked').textContent(), '');
+  assert.equal(await page.locator('#btnPickerClear').isVisible(), false, '清完就收起來');
+  assert.equal(await page.locator('#dlgConfirm').evaluate((d) => d.open), false, '不先問');
+  assert.equal(await page.locator('#dlgPicker').evaluate((d) => d.open), true, '視窗還開著');
+  await hasToast(page, '已清空');
+  // 焦點不留在已經收起來的按鈕上（回到視窗本身，和剛打開時一樣）。
+  assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), 'dlgPicker');
+  // 接著選、接著刷都照常。
+  await tileOf(page, '束口收納袋').click();
+  await waitText(page, '#pickerPicked', '已選 1 項・1 件');
+  await scan(page, TOTE.barcode);
+  await waitText(page, '#pickerPicked', '已選 2 項・2 件');
+  assert.equal(await page.locator('#btnPickerClear').isVisible(), true);
+  await page.locator('#btnPickerDone').click();
+  await waitHidden(page, '#dlgPicker');
+  await waitCount(page, '#cartLines .line', 2);
+  await waitText(page, '#cartTotal', '$1,230');
+  noErrors(page);
+});
+
+test('「選商品」的「清空」清的是整張清單：刷條碼加的、自訂品項也一起清；回到收銀頁清單是空的、不能結帳，重新整理也還是空的', async () => {
+  const page = await h.open(PHONE, ALL);
+  await scan(page, TOTE.barcode);
+  await scan(page, TOTE.barcode);
+  await page.locator('#btnCustom').click();
+  await tapPad(page, '#customPad', '120');
+  await page.locator('#btnCustomAdd').click();
+  await waitCount(page, '#cartLines .line', 2);
+  await page.locator('#btnPick').click();
+  await waitVisible(page, '#dlgPicker');
+  await waitText(page, '#pickerPicked', '已選 2 項・3 件');
+  await page.locator('#btnPickerClear').click();
+  await waitCount(page, '#pickerList .tile.picked', 0);
+  await page.locator('#btnPickerDone').click();
+  await waitHidden(page, '#dlgPicker');
+  await waitCount(page, '#cartLines .line', 0);
+  assert.equal(await page.locator('#cartEmpty').isVisible(), true);
+  await waitText(page, '#cartTotal', '$0');
+  await waitText(page, '#cartQty', '0 件');
+  assert.equal(await page.locator('#btnPay').isDisabled(), true);
+  assert.equal(await page.locator('#btnClear').isDisabled(), true);
+  await page.reload();
+  await waitVisible(page, '#btnPick');
+  await page.waitForFunction(() => document.querySelector('#cartQty').textContent === '0 件');
+  assert.equal(await page.locator('#cartLines .line').count(), 0, '存著的清單也清掉了');
+  assert.equal((await dbSales(page)).length, 0, '清空不是結帳，不會有交易');
+  noErrors(page);
+});
+
+test('窄手機（寬 360）：標題、「已選」、「清空」、「完成」排在同一列，互不重疊、不超出畫面；「清空」夠大好按，和「完成」之間有間隔', async () => {
+  const page = await h.open({ width: 360, height: 640 }, ALL);
+  await scan(page, TOTE.barcode);
+  await scan(page, TOTE.barcode);
+  await scan(page, POUCH.barcode);
+  await page.locator('#btnPick').click();
+  await waitVisible(page, '#dlgPicker');
+  await waitText(page, '#pickerPicked', '已選 2 項・3 件');
+  const measure = () => page.evaluate(() => {
+    const box = (sel) => document.querySelector(sel).getBoundingClientRect();
+    const title = box('#pickerTitle'), picked = box('#pickerPicked'), clear = box('#btnPickerClear'), done = box('#btnPickerDone');
+    const el = document.querySelector('#pickerPicked');
+    const words = document.createRange();
+    words.selectNodeContents(document.querySelector('#btnPickerClear'));
+    const text = words.getBoundingClientRect();
+    return {
+      order: title.right <= picked.left && picked.right <= clear.left && clear.right <= done.left,
+      sameRow: Math.abs((clear.top + clear.bottom) / 2 - (done.top + done.bottom) / 2) <= 1,
+      whole: el.scrollWidth <= el.clientWidth,
+      big: clear.width >= 44 && clear.height >= 44,
+      gap: Math.round(done.left - clear.right) >= 8,
+      textInside: text.left >= clear.left && text.right <= clear.right,
+      inView: done.right <= window.innerWidth && document.documentElement.scrollWidth <= document.documentElement.clientWidth
+    };
+  });
+  assert.deepEqual(await measure(), { order: true, sameRow: true, whole: true, big: true, gap: true, textInside: true, inView: true });
+  // 把帆布提袋的數量改成 qty，再回到「選商品」視窗。
+  const setFirstQty = async (qty) => {
+    await page.locator('#btnPickerDone').click();
+    await waitHidden(page, '#dlgPicker');
+    await page.locator('#cartLines .line', { hasText: '帆布提袋' }).locator('.line-qty').click();
+    await waitVisible(page, '#dlgPad');
+    await page.locator('#padKeys [data-pad="clear"]').click();
+    await tapPad(page, '#padKeys', qty);
+    await page.locator('#btnPadOk').click();
+    await waitHidden(page, '#dlgPad');
+    await page.locator('#btnPick').click();
+    await waitVisible(page, '#dlgPicker');
+  };
+  // 「清空」做得比「完成」窄，就是為了這個：件數到三位數，「已選」那一段還是整段看得到。
+  await setFirstQty('887');
+  await waitText(page, '#pickerPicked', '已選 2 項・888 件');
+  assert.deepEqual(await measure(), { order: true, sameRow: true, whole: true, big: true, gap: true, textInside: true, inView: true });
+  // 數字再大：「已選」那一段放不下就用「…」收尾，兩顆鍵還是完整、不重疊、不超出畫面。
+  await setFirstQty('9998');
+  await waitText(page, '#pickerPicked', '已選 2 項・9999 件');
+  const crowded = await measure();
+  assert.deepEqual({ order: crowded.order, sameRow: crowded.sameRow, big: crowded.big, gap: crowded.gap, textInside: crowded.textInside, inView: crowded.inView },
+    { order: true, sameRow: true, big: true, gap: true, textInside: true, inView: true });
+  noErrors(page);
+});
+
+test('平板橫式（清單就在旁邊）：沒有另外的「清空」；清單旁原本那顆照舊，要先確認才清', async () => {
+  const page = await h.open(TABLET, ALL);
+  await waitCount(page, '#pickerList .tile', 3);
+  await tileOf(page, '帆布提袋').click();
+  await waitCount(page, '#cartLines .line', 1);
+  assert.equal(await page.locator('#btnPickerClear').isVisible(), false);
+  await page.locator('#btnClear').click();
+  await waitVisible(page, '#dlgConfirm');
+  await page.locator('#btnConfirmCancel').click();
+  await waitCount(page, '#cartLines .line', 1);
+  noErrors(page);
+});
+
+test('「選商品」正在調整位置時按「清空」：清單清掉，調整位置照常進行（還在調整模式）', async () => {
+  const page = await h.open(PHONE, ALL);
+  await page.locator('#btnPick').click();
+  await waitVisible(page, '#dlgPicker');
+  await tileOf(page, '帆布提袋').click();
+  await waitText(page, '#pickerPicked', '已選 1 項・1 件');
+  await page.locator('#btnArrange').click();
+  await waitVisible(page, '#arrangeBar');
+  await page.locator('#btnPickerClear').click();
+  await waitCount(page, '#pickerList .tile.picked', 0);
+  assert.equal(await page.locator('#arrangeBar').isVisible(), true);
+  assert.equal(await page.locator('#picker').evaluate((el) => el.classList.contains('arranging-mode')), true);
+  await page.locator('#btnArrangeDone').click();
+  await waitHidden(page, '#arrangeBar');
+  await page.locator('#btnPickerDone').click();
+  await waitHidden(page, '#dlgPicker');
+  await waitCount(page, '#cartLines .line', 0);
+  noErrors(page);
+});
+
 // ---------- 結帳：付款方式與「剛好」鍵 ----------
 
 const textFitsIn = (selector) => (page) => page.evaluate((sel) => Array.from(document.querySelectorAll(sel)).every((b) => {
