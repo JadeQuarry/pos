@@ -30,13 +30,20 @@ export function initPayDialog(ctx) {
     $all('button', methodsBox).forEach(function (b) {
       b.setAttribute('aria-pressed', b.getAttribute('data-method') === method ? 'true' : 'false');
     });
-    $('#payCash').hidden = !cash;
-    $('#payPaid').textContent = money(paid);
+    // 不是收現金（轉帳、LINE Pay、台灣Pay）：實收、數字鍵、找零那一塊留著，只是變淡、不能按。
+    // 以前是整塊收起來，視窗會縮小、下面的「取消」「完成結帳」跟著往上跑，手指容易按錯。
+    const cashBox = $('#payCash');
+    if (cash) cashBox.classList.remove('off');
+    else cashBox.classList.add('off');
+    $all('button', cashBox).forEach(function (b) { b.disabled = !cash; });
+    // 這時實收就是應收的金額、沒有找零（打到一半的現金金額留在數字鍵裡，切回現金還在）。
+    $('#payPaid').textContent = money(cash ? paid : total);
     const change = $('#payChange');
-    change.textContent = c.ok ? money(c.change) : '還差 ' + money(c.short);
-    if (c.ok) change.classList.remove('short');
-    else change.classList.add('short');
-    btnDone.disabled = busy || (cash && !c.ok);
+    const short = cash && !c.ok;
+    change.textContent = short ? '還差 ' + money(c.short) : money(cash ? c.change : 0);
+    if (short) change.classList.add('short');
+    else change.classList.remove('short');
+    btnDone.disabled = busy || short;
   }
 
   function showForm() {

@@ -1116,7 +1116,9 @@ test('用 LINE Pay、台灣Pay 結帳：不必輸入實收，完成畫面寫出�
     await page.locator('#btnPay').click();
     await waitVisible(page, '#dlgPay');
     await page.locator('#payMethods [data-method="' + m + '"]').click();
-    assert.equal(await page.locator('#payCash').isVisible(), false);
+    // 實收、數字鍵、找零那一塊留著（視窗才不會縮小），只是不能按。
+    assert.equal(await page.locator('#payCash').isVisible(), true);
+    assert.equal(await page.locator('#payCash button:not([disabled])').count(), 0);
     assert.equal(await page.locator('#btnPayDone').isDisabled(), false);
     await page.locator('#btnPayDone').click();
     await waitVisible(page, '#payDone');
@@ -1127,6 +1129,89 @@ test('用 LINE Pay、台灣Pay 結帳：不必輸入實收，完成畫面寫出�
   }
   const sales = await dbSales(page);
   assert.deepEqual(sales.map(s => [s.payMethod, s.paid, s.change]).sort(), [['LINE Pay', 880, 0], ['台灣Pay', 880, 0]]);
+  noErrors(page);
+});
+
+// 結帳視窗、「取消」「完成結帳」兩顆鍵現在在畫面上的位置與大小。
+const payLayout = (page) => page.evaluate(() => {
+  const box = (sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map((n) => Math.round(n * 10) / 10); };
+  const cash = document.querySelector('#payCash');
+  return {
+    dialog: box('#dlgPay'), cancel: box('#btnPayCancel'), done: box('#btnPayDone'), pad: box('#payPad'),
+    faded: Number(getComputedStyle(cash).opacity),
+    usable: cash.querySelectorAll('button:not([disabled])').length,
+    keys: cash.querySelectorAll('button').length,
+    short: document.querySelector('#payChange').classList.contains('short'),
+    inView: document.querySelector('#dlgPay').getBoundingClientRect().bottom <= window.innerHeight
+  };
+});
+
+test('選轉帳、LINE Pay、台灣Pay：結帳視窗和選現金時一樣大，「取消」「完成結帳」不會跑掉；數字鍵留著但變淡、不能按；切回現金，原本打的金額還在', async () => {
+  for (const vp of [PHONE, { width: 360, height: 640 }, TABLET]) {
+    const page = await h.open(vp, ALL);
+    await scan(page, POUCH.barcode);
+    await page.locator('#btnPay').click();
+    await waitVisible(page, '#dlgPay');
+    // 現金、還沒輸入：還差 $880（紅字）。
+    await waitText(page, '#payChange', '還差 $880');
+    const cash = await payLayout(page);
+    assert.deepEqual([cash.faded, cash.usable, cash.keys, cash.short, cash.inView], [1, 16, 16, true, true]);
+    for (const m of ['轉帳', 'LINE Pay', '台灣Pay']) {
+      await page.locator('#payMethods [data-method="' + m + '"]').click();
+      await page.waitForFunction(() => document.querySelector('#payCash').classList.contains('off'));
+      const other = await payLayout(page);
+      assert.deepEqual([other.dialog, other.cancel, other.done, other.pad], [cash.dialog, cash.cancel, cash.done, cash.pad], vp.width + ' ' + m + '：視窗與按鍵的位置、大小都不變');
+      assert.ok(other.faded > 0.2 && other.faded < 0.6, m + '：那一塊要變淡（' + other.faded + '）');
+      assert.deepEqual([other.usable, other.keys, other.inView], [0, 16, true], m + '：16 顆鍵都還在，但都不能按');
+      // 不是收現金：實收就是應收的金額、沒有找零；不會留著紅色的「還差」。
+      await waitText(page, '#payPaid', '$880');
+      await waitText(page, '#payChange', '$0');
+      assert.equal(other.short, false);
+      assert.equal(await page.locator('#btnPayDone').isDisabled(), false);
+    }
+    // 變淡的鍵按了沒有反應。
+    await page.locator('#payPad [data-pad="5"]').click({ force: true });
+    await page.locator('#payQuick [data-quick="1000"]').click({ force: true });
+    await waitText(page, '#payPaid', '$880');
+    // 切回現金：鍵恢復、不再變淡，還是還沒輸入的樣子。
+    await page.locator('#payMethods [data-method="現金"]').click();
+    await waitText(page, '#payChange', '還差 $880');
+    const back = await payLayout(page);
+    assert.deepEqual([back.dialog, back.done, back.faded, back.usable, back.short], [cash.dialog, cash.done, 1, 16, true]);
+    noErrors(page);
+  }
+});
+
+test('現金打到一半改成轉帳再改回來：打過的金額還在；改成轉帳直接結帳的話，記的是應收的金額，不是剛才打的', async () => {
+  const page = await h.open(PHONE, ALL);
+  await scan(page, POUCH.barcode);
+  await page.locator('#btnPay').click();
+  await waitVisible(page, '#dlgPay');
+  await tapPad(page, '#payPad', '1000');
+  await waitText(page, '#payChange', '$120');
+  await page.locator('#payMethods [data-method="轉帳"]').click();
+  await waitText(page, '#payPaid', '$880');
+  await waitText(page, '#payChange', '$0');
+  await page.locator('#payMethods [data-method="現金"]').click();
+  await waitText(page, '#payPaid', '$1,000');
+  await waitText(page, '#payChange', '$120');
+  await page.locator('#payMethods [data-method="轉帳"]').click();
+  await page.locator('#btnPayDone').click();
+  await waitVisible(page, '#payDone');
+  await waitText(page, '#payDoneLabel', '轉帳收款');
+  await waitText(page, '#payDoneChange', '$880');
+  const sales = await dbSales(page);
+  assert.deepEqual(sales.map((s) => [s.payMethod, s.paid, s.change, s.total]), [['轉帳', 880, 0, 880]]);
+  // 下一筆：回到現金、鍵都可以按、沒有留著上一筆打的金額。
+  await page.locator('#btnPayNext').click();
+  await waitHidden(page, '#dlgPay');
+  await scan(page, TOTE.barcode);
+  await page.locator('#btnPay').click();
+  await waitVisible(page, '#dlgPay');
+  await waitText(page, '#payPaid', '$0');
+  const again = await payLayout(page);
+  assert.deepEqual([again.faded, again.usable], [1, 16]);
+  assert.equal(await page.locator('#payMethods [aria-pressed="true"]').textContent(), '現金');
   noErrors(page);
 });
 
