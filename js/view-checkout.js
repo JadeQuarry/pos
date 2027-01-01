@@ -3,10 +3,10 @@
 import {
   cashierCart, emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, setLineLoc,
   searchProducts, orderProducts, mergeOrder, starFirst, isStarred, categoriesOf, CART_STORAGE_KEY,
-  MODE_STORAGE_KEY, dayKey, isDay, vendorPrice, wholesalePrice, repriceCart
+  MODE_STORAGE_KEY, EDIT_STORAGE_KEY, cartOfSale, isWholesale, isReturn, isSettled, dayKey, isDay, vendorPrice, wholesalePrice, repriceCart
 } from './core.js';
 import { initArrange, canArrange } from './arrange.js';
-import { lineTag, priceCart } from './promo.js';
+import { lineTag, markedIdsFor, priceCart } from './promo.js';
 import { vendorMenu } from './view-vendors.js';
 import { $, $all, h, clear, money, oldPrice, toast, beep, openDialog, closeDialog, confirmBox, numberPad, createPad, isSubmitEnter } from './ui.js';
 
@@ -45,6 +45,30 @@ function loadMode() {
   return modeOf(false);
 }
 
+// 正在修改的那一筆：{ id, no, ws, back 是不是退貨, vendorName, shipDay, total, settled, payMethod, paid, promoId 原本套用的優惠,
+//   was 原本的清單（用來看有沒有改）, keep { cart, mode } 修改之前的清單與模式，改完放回去 }。沒有在修改是 null。
+// 和清單一樣存著：改到一半重新開啟，還是在修改，不會變成另外結一筆。
+function loadEdit() {
+  try {
+    const e = JSON.parse(localStorage.getItem(EDIT_STORAGE_KEY));
+    return e && typeof e.id === 'string' && e.keep && e.keep.cart && Array.isArray(e.keep.cart.lines) && e.keep.mode ? e : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function saveEdit(edit) {
+  try {
+    if (edit) localStorage.setItem(EDIT_STORAGE_KEY, JSON.stringify(edit));
+    else localStorage.removeItem(EDIT_STORAGE_KEY);
+  } catch (e) { /* 存不了就只留在記憶體 */ }
+}
+
+// 清單的內容，用來看有沒有改過。
+function linesText(cart) {
+  return JSON.stringify(cart.lines.map(function (l) { return [l.productId, l.name, l.price, l.qty]; }));
+}
+
 // 看起來像條碼（英數符號、沒有空白），才值得開新增表單；中文關鍵字找不到就只提示。
 function looksLikeBarcode(text) {
   return /^[\x21-\x7E]{3,}$/.test(text);
@@ -62,6 +86,7 @@ export function initCheckout(ctx) {
   let pickerCat = '';
   let mode = loadMode();
   let shipping = false;
+  let edit = loadEdit();
 
   // ---------- 零售與批發 ----------
 
@@ -106,8 +131,16 @@ export function initCheckout(ctx) {
       b.setAttribute('aria-pressed', (b.getAttribute('data-mode') === 'wholesale') === mode.wholesale ? 'true' : 'false');
     });
     document.body.classList.toggle('wholesale', mode.wholesale);   // 各頁的優惠跟著藏起來（見 app.css）
-    $('#wsBar').hidden = $('#wsPay').hidden = !mode.wholesale;
+    $('#wsPay').hidden = !mode.wholesale;
+    $('#wsBar').hidden = !mode.wholesale || !!edit;   // 修改時公司和日期照原單
     $('#btnPay').hidden = mode.wholesale;
+    $('#editBar').hidden = !edit;
+    $('#editWhat').textContent = edit ? edit.no + (edit.ws ? '　' + edit.vendorName + ' ' + (edit.back ? '退貨' : '出貨') : '') : '';
+    $('#payLabel').textContent = edit ? '儲存修改' : '結帳';
+    $('#btnShip').hidden = !!edit && edit.back;
+    $('#btnReturn').hidden = !!edit && !edit.back;
+    $('#btnShip').textContent = edit ? '儲存修改' : '出貨';
+    $('#btnReturn').textContent = edit ? '儲存修改' : '退貨';
     $('#cartEmpty').textContent = mode.wholesale ? '選公司，刷條碼或點「選商品」，再按「出貨」或「退貨」。' : '刷條碼，或點「選商品」開始結帳。';
     showVendorMenu(mode.vendorId, '請選擇');
     wsShipDay.value = shipDayNow();
@@ -129,6 +162,7 @@ export function initCheckout(ctx) {
     const btn = e.target.closest('[data-mode]');
     if (!btn) return;
     showModeMenu(false);
+    if (edit) { toast('正在修改 ' + edit.no + '，改完或按「不改了」之後再切換。', 'warn'); return; }
     const wholesale = btn.getAttribute('data-mode') === 'wholesale';
     if (wholesale !== mode.wholesale) setMode(modeOf(wholesale));
   }
@@ -171,6 +205,7 @@ export function initCheckout(ctx) {
     if (ctx.isCashier()) {
       setArranging(false);
       closeDialog(dlgCustom);
+      if (edit) { cart = edit.keep.cart; edit = null; saveEdit(null); }
       cart = cashierCart(cart, ctx.state.products);
       setMode(modeOf(false));
     }
@@ -226,8 +261,115 @@ export function initCheckout(ctx) {
     }
   }
 
-  $('#btnShip').addEventListener('click', function () { ship(false); });
-  $('#btnReturn').addEventListener('click', function () { ship(true); });
+  $('#btnShip').addEventListener('click', function () { if (edit) saveWholesale(); else ship(false); });
+  $('#btnReturn').addEventListener('click', function () { if (edit) saveWholesale(); else ship(true); });
+
+  // ---------- 修改交易 ----------
+  // 把原單的內容帶到清單上改；按「儲存修改」才作廢原單、存成新的一筆，中途不改了，原單就完全沒動。
+
+  // 修改時照原單套用的優惠算，不管現在開著哪一個；那個優惠已經刪掉了就沒有折扣。
+  function editPromoInput() {
+    const promo = ctx.state.promos.filter(function (p) { return p.id === edit.promoId; })[0] || null;
+    return { promo: promo, markedIds: promo ? markedIdsFor(ctx.state.products, promo.id) : {} };
+  }
+
+  function priceNow() {
+    if (mode.wholesale) return priceCart(cart, null, {});
+    if (!edit) return ctx.price(cart);
+    const input = editPromoInput();
+    return priceCart(cart, input.promo, input.markedIds);
+  }
+
+  // 回傳有沒有開始。
+  function startEdit(sale) {
+    if (edit) { toast('正在修改 ' + edit.no + '，先改完或按「不改了」。', 'warn'); ctx.switchTab('checkout'); return false; }
+    const ws = isWholesale(sale);
+    const was = cartOfSale(sale);
+    edit = {
+      id: sale.id, no: sale.no, ws: ws, back: isReturn(sale), total: sale.total, settled: isSettled(sale),
+      vendorName: ws ? sale.wholesale.vendorName : '', shipDay: ws ? sale.wholesale.shipDay : '',
+      payMethod: sale.payMethod, paid: sale.paid, promoId: sale.promo ? sale.promo.id : '',
+      was: linesText(was), keep: { cart: cart, mode: mode }
+    };
+    saveEdit(edit);
+    cart = was;
+    const known = ws && ctx.state.vendors.some(function (v) { return v.id === sale.wholesale.vendorId; });
+    setMode(ws ? { wholesale: true, vendorId: known ? sale.wholesale.vendorId : '', shipDay: '' } : modeOf(false));
+    ctx.switchTab('checkout');
+    const now = priceNow().total;
+    if (!ws && now !== sale.total) toast('當初的優惠改過或刪掉了，合計從 ' + money(sale.total) + ' 變成 ' + money(now) + '，請確認。', 'warn');
+    return true;
+  }
+
+  function endEdit() {
+    const keep = edit.keep;
+    edit = null;
+    cart = keep.cart;
+    setMode(keep.mode);
+    saveEdit(null);
+  }
+
+  async function saveNew(input) {
+    return ctx.store.replaceSale(edit.id, Object.assign({ cart: cart, time: Date.now(), by: ctx.sync.access().name }, input));
+  }
+
+  async function saved(sale) {
+    const no = edit.no;
+    endEdit();
+    toast('已把 ' + no + ' 改成 ' + sale.no);
+    await ctx.afterSale(sale);
+    ctx.switchTab('sales');
+  }
+
+  async function saveWholesale() {
+    if (shipping) return;
+    shipping = true;
+    try {
+      const total = priceNow().total * (edit.back ? -1 : 1);
+      const gap = Math.abs(total) - Math.abs(edit.total);
+      const answer = await confirmBox({
+        title: '儲存修改？',
+        message: '「' + edit.vendorName + '」' + (edit.back ? '退貨' : '出貨') + '，' + (gap === 0 ? '合計 ' + money(total) + '，金額沒變。'
+          : '合計從 ' + money(edit.total) + ' 改成 ' + money(total) + '。') +
+          (edit.settled && gap !== 0 ? '\n原單已經結清，這次差 ' + money(Math.abs(gap)) + '，記得跟公司算清楚。' : '') + '\n原單會作廢，留在紀錄裡。',
+        check: {
+          text: '已結清', on: edit.settled && gap === 0,
+          hint: edit.settled && gap !== 0 ? '差額也算清楚了再勾。沒勾就記「未結清」。' : '沒勾就記「未結清」，之後在紀錄頁勾。'
+        },
+        okText: '儲存修改'
+      });
+      if (!answer) return;
+      if (linesText(cart) === edit.was && answer.checked === edit.settled) { toast('內容沒有改，不用儲存。', 'warn'); return; }
+      const sale = await saveNew({ settled: answer.checked });
+      beep('ok');
+      await saved(sale);
+    } catch (e) {
+      beep('error');
+      toast('沒有存成：' + e.message, 'error');
+    } finally {
+      shipping = false;
+    }
+  }
+
+  function saveRetail() {
+    ctx.pay.open(cart, saved, {
+      promoIn: editPromoInput(), payMethod: edit.payMethod, paid: edit.paid,
+      save: function (pay) {
+        if (linesText(cart) === edit.was && pay.payMethod === edit.payMethod && (pay.paid === null || pay.paid === edit.paid)) {
+          return Promise.reject(new Error('內容沒有改'));
+        }
+        const input = editPromoInput();
+        return saveNew({ payMethod: pay.payMethod, paid: pay.paid, promo: input.promo, markedIds: input.markedIds });
+      }
+    });
+  }
+
+  $('#btnEditCancel').addEventListener('click', async function () {
+    if (linesText(cart) !== edit.was &&
+      !(await confirmBox({ title: '不改了？', message: '剛才改的不會存，原單 ' + edit.no + ' 維持原樣。', okText: '不改了' }))) return;
+    endEdit();
+    ctx.switchTab('sales');
+  });
 
   // ---------- 清單 ----------
 
@@ -243,9 +385,9 @@ export function initCheckout(ctx) {
 
   // 優惠貼紙行與「優惠」鍵：有建立優惠才有鍵；有開優惠才有貼紙行。
   function renderPromo(pricing) {
-    const promo = mode.wholesale ? null : ctx.activePromo();   // 批發不套用優惠
+    const promo = mode.wholesale ? null : edit ? editPromoInput().promo : ctx.activePromo();   // 批發不套用優惠
     const btn = $('#btnPromo');
-    btn.hidden = mode.wholesale || ctx.state.promos.length === 0;
+    btn.hidden = mode.wholesale || !!edit || ctx.state.promos.length === 0;
     btn.setAttribute('aria-pressed', promo ? 'true' : 'false');
     $('#cartPromo').hidden = !promo;
     if (!promo) return;
@@ -262,7 +404,7 @@ export function initCheckout(ctx) {
 
   function render(flashKey) {
     // 用目前開著的優惠算一次：每一行送幾件或折多少、整張單折多少。
-    const pricing = mode.wholesale ? priceCart(cart, null, {}) : ctx.price(cart);
+    const pricing = priceNow();
     const promoType = pricing.promo ? pricing.promo.type : '';
     clear(linesBox);
     const byId = Object.create(null);
@@ -320,7 +462,7 @@ export function initCheckout(ctx) {
     beep('ok');
     // 手機的選商品視窗會蓋住清單，另外提示一下有加進去。連點加數量時只提示第一下，其餘看右上角的數字。
     if (dlgPicker.open && isNew) toast('已加入「' + product.name + '」');
-    if (showsStock(product)) {
+    if (showsStock(product) && !edit) {   // 修改時，庫存已經扣過原單的數量，比不準
       const line = lineOf(key);
       if (line && line.qty > product.stock) {
         toast(product.stock > 0
@@ -384,6 +526,7 @@ export function initCheckout(ctx) {
 
   $('#btnPay').addEventListener('click', function () {
     if (cart.lines.length === 0) return;
+    if (edit) { saveRetail(); return; }
     ctx.pay.open(cart, function (sale) {
       cart = emptyCart();
       render();
@@ -741,6 +884,7 @@ export function initCheckout(ctx) {
 
   return {
     handleScan: handleScan,
+    startEdit: startEdit,
     // 商品資料有變（新增、改價、庫存變動、優惠標記）時重畫商品清單，折扣也重算。
     // 批發的清單照最新的價錢：出貨前常常是排到一半才發現還沒填這家公司的專案價，填完回來就要對。
     refreshProducts: function () {

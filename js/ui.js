@@ -116,7 +116,7 @@ export function toast(message, kind) {
 
 // ---------- 確認框 ----------
 
-// opts.check：多一個勾選框 { text, hint }，每次打開都是沒勾的；這時按確定回傳的是 { checked }，取消一樣是 false。
+// opts.check：多一個勾選框 { text, hint, on }，on 是一打開就勾著，省略是沒勾；這時按確定回傳的是 { checked }，取消一樣是 false。
 export function confirmBox(opts) {
   return new Promise(function (resolve) {
     const dlg = $('#dlgConfirm');
@@ -129,7 +129,7 @@ export function confirmBox(opts) {
     $('#confirmCheck').hidden = !opts.check;
     $('#confirmCheckText').textContent = opts.check ? opts.check.text : '';
     $('#confirmCheckHint').textContent = opts.check ? opts.check.hint : '';
-    box.checked = false;
+    box.checked = !!(opts.check && opts.check.on);
     ok.textContent = opts.okText || '確定';
     ok.className = opts.danger ? 'btn danger' : 'btn primary';
     function onOk() { result = opts.check ? { checked: box.checked } : true; closeDialog(dlg); }

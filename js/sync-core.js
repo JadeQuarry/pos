@@ -1,7 +1,7 @@
 // 多台共用的規則：連結碼、每一份資料的格式、庫存怎麼從交易算出來。
 // 純邏輯，不碰畫面、資料庫與網路；裝置與雲端小程式用的是同一套格式。
 
-import { cleanArea, cleanDeviceName, DEVICE_NAME_MAX, isWholesale, isReturn, isSettled, wholesaleBill } from './core.js';
+import { cleanArea, cleanDeviceName, DEVICE_NAME_MAX, shipDayLog, isWholesale, isReturn, isSettled, wholesaleBill } from './core.js';
 
 export const MAX_DOC_CHARS = 200000;   // 一份資料轉成文字後的上限
 export const PUSH_LIMIT = 100;         // 一次最多上傳幾份
@@ -91,10 +91,23 @@ export function stockDoc(productId, stock) {
   };
 }
 
-// 交易：會變的只有作廢與批發的結清，修改時間是這幾個時間裡最晚的。
+// 交易：會變的只有作廢、批發的結清與日期，修改時間是這幾個時間裡最晚的。
 export function saleStamp(sale) {
   const at = sale.voided && sale.voidedAt ? sale.voidedAt : sale.time;
-  return isWholesale(sale) && sale.settle && sale.settle.at > at ? sale.settle.at : at;
+  return Math.max(at, isWholesale(sale) && sale.settle ? sale.settle.at : 0, shipDayAt(sale));
+}
+
+// 批發的日期最後一次是什麼時候改的；沒改過是 0。
+function shipDayAt(sale) {
+  const days = shipDayLog(sale);
+  return days.length > 0 ? days[days.length - 1].at : 0;
+}
+
+// 兩份批發紀錄，x 的日期是不是比 y 晚改。同一時間改的就比內容，各台都會選到同一份。
+export function laterShipDay(x, y) {
+  const a = shipDayAt(x);
+  const b = shipDayAt(y);
+  return a !== b ? a > b : a > 0 && JSON.stringify(x.wholesale.days) > JSON.stringify(y.wholesale.days);
 }
 
 export function saleDoc(sale) {

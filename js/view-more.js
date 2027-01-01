@@ -1,6 +1,6 @@
 // 更多頁：匯出 CSV、備份與還原（沒連結多台共用時才顯示）、設定、資料與版本。
 
-import { dayKey, dateTimeText, monthStart, searchProducts, CART_STORAGE_KEY, MODE_STORAGE_KEY } from './core.js';
+import { dayKey, dateTimeText, monthStart, searchProducts, CART_STORAGE_KEY, EDIT_STORAGE_KEY, MODE_STORAGE_KEY } from './core.js';
 import {
   productsCsv, salesDetailCsv, salesListCsv, dailySummaryCsv,
   resolveRange, exportFileName, backupFileName, buildBackup, validateBackup
@@ -197,6 +197,7 @@ export function initMore(ctx) {
   function restart() {
     try {
       localStorage.removeItem(CART_STORAGE_KEY);
+      localStorage.removeItem(EDIT_STORAGE_KEY);
       localStorage.removeItem(MODE_STORAGE_KEY);
     } catch (e) { /* 沒有也沒關係 */ }
     location.reload();
