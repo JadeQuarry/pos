@@ -485,18 +485,18 @@ test('批發的商品頁：選公司之後，牌價旁邊多出這家公司的�
   await waitText(page, '#wsTotal', '$200');
   await tab(page, 'products');
   await waitText(page, '#prodVendor option:checked', '阿明商行');          // 跟著收銀頁選的那一家
-  await waitText(page, figures('a'), '牌價$350專案價$200庫存 5');
-  await waitText(page, figures('c'), '牌價$150專案價照牌價庫存 12');
+  await waitText(page, figures('a'), '專案價$200牌價 $350庫存 5');
+  await waitText(page, figures('c'), '牌價$150沒設專案價庫存 12');
   await shot(page, '商品頁');
 
   await page.locator('#prodVendor').selectOption({ label: '大同行' });
-  await waitText(page, figures('a'), '牌價$350專案價$180庫存 5');
+  await waitText(page, figures('a'), '專案價$180牌價 $350庫存 5');
   await page.locator('#prodList .row[data-id="c"] .row-main').click();
   await waitVisible(page, '#dlgProduct');
   await waitText(page, '#pfVendor option:checked', '大同行');              // 已經幫他選好，直接打
   await page.keyboard.type('90');
   await saveProduct(page);
-  await waitText(page, figures('c'), '牌價$150專案價$90庫存 12');
+  await waitText(page, figures('c'), '專案價$90牌價 $150庫存 12');
   await tab(page, 'checkout');
   await waitText(page, '#wsVendor option:checked', '阿明商行');            // 收銀頁那張單不受影響
   await waitText(page, '#wsTotal', '$200');
@@ -505,7 +505,7 @@ test('批發的商品頁：選公司之後，牌價旁邊多出這家公司的�
   await page.locator('#prodVendor').selectOption({ label: '＋ 新增公司' });
   await nameCompany(page, '乙商店');
   await waitText(page, '#prodVendor option:checked', '乙商店');
-  await waitText(page, figures('a'), '牌價$350專案價照牌價庫存 5');
+  await waitText(page, figures('a'), '牌價$350沒設專案價庫存 5');
   await setMode(page, 'retail');
   await tab(page, 'products');
   await waitHidden(page, '#prodWs');
@@ -816,6 +816,49 @@ test('出貨清單開著的時候才去填這家公司的專案價：回到收�
   }
   await tab(page, 'checkout');
   await waitText(page, '#wsTotal', '$900');
+  noErrors(page);
+});
+
+test('收銀清單和選商品：選了公司才標「專案價」「牌價」；改過單價的另外標；零售、自訂品項不標', async () => {
+  const LONG_NAME = Object.assign({}, POUCH, { name: '手工刺繡大容量束口收納袋' });
+  const page = await h.open({ width: 360, height: 800 }, [TOTE, LONG_NAME, COASTER], scale);
+  await addCompany(page, '阿明商行');
+  for (const [id, price] of [['a', '200'], ['b', '640']]) {
+    await openProduct(page, id);
+    await setOwn(page, '阿明商行', price);
+    await saveProduct(page);
+  }
+  await tab(page, 'checkout');
+  await scan(page, TOTE.barcode);
+  await waitCount(page, '.price-tag', 0);
+  await setMode(page, 'wholesale');
+  await waitCount(page, '.price-tag', 0);                // 還沒選公司
+  await page.locator('#wsVendor').selectOption({ label: '阿明商行' });
+  const kind = (id) => '#cartLines .line[data-key="p:' + id + '"] .price-kind';
+  await waitText(page, kind('a'), '專案價牌價 $350');
+
+  await page.locator('#btnPick').click();
+  await waitVisible(page, '#dlgPicker');
+  const tile = (id) => '#pickerList .tile[data-id="' + id + '"]';
+  await waitText(page, tile('b') + ' .price-kind', '專案價牌價 $880');
+  await waitText(page, tile('c') + ' .price-kind', '牌價');
+  await page.locator(tile('c')).click();
+  assert.match(await page.locator(tile('c')).getAttribute('aria-label'), /木質杯墊，牌價 \$150，已選 1 件/);
+  assert.match(await page.locator(tile('a')).getAttribute('aria-label'), /帆布提袋，專案價 \$200，已選 1 件/);
+  await shot(page, '標示-選商品');
+  await page.locator('#btnPickerDone').click();
+  await scan(page, POUCH.barcode);
+  await waitText(page, kind('c'), '牌價');
+  await page.locator('#cartLines .line[data-key="p:b"] .line-price').click();
+  await waitVisible(page, '#dlgPad');
+  await page.locator('#padKeys [data-pad="clear"]').click();
+  await tapPad(page, '#padKeys', '600');
+  await page.locator('#btnPadOk').click();
+  await waitText(page, kind('b'), '改過單價專案價 $640');
+  await shot(page, '標示-收銀');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 360));
+  await setMode(page, 'retail');
+  await waitCount(page, '.price-tag', 0);
   noErrors(page);
 });
 

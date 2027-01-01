@@ -23,6 +23,7 @@
   --ink-soft: #56695F;     /* 紙上的次要文字 */
   --sticker: #FFD23F;      /* 價格貼紙：金額與主要動作 */
   --sticker-press: #F0BC1B;
+  --deal: #1B5299;         /* 批發：這家公司的專案價 */
   --alert: #C8372D;        /* 警示：作廢、刪除、缺貨 */
   --alert-wash: #FBE9E7;
   --sans: "Noto Sans TC", "Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
@@ -1356,12 +1357,21 @@ html:not([data-ready]) #app { visibility: hidden; }
 #pfVendorsSet { display: -webkit-box; margin-top: 6px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 #pfVendorsSet[hidden] { display: none; }
 #prodWs { margin-top: 8px; }
-/* 商品頁選了公司：牌價和專案價上下兩行，標題對齊、金額靠右。 */
-.row-list, .row-own { display: flex; align-items: baseline; justify-content: space-between; color: var(--ink-soft); font-size: 13px; }
-.row-list b, .row-own b { margin-left: 8px; font-weight: inherit; }
-.row-list b { font-size: 17px; }
-.row-own b { color: var(--ink); font-size: 25px; line-height: 1.2; }
-.row-own.none b { color: inherit; font-size: 15px; }
+/* 批發的價錢是哪一種：專案價藍底白字，牌價灰框，自己改過的虛線框。 */
+.price-tag { flex: none; padding: 0 6px; border: 1px solid var(--ink-soft); border-radius: 3px; background: var(--paper); color: var(--ink-soft); font-family: var(--sans); font-size: 13px; font-weight: 700; line-height: 18px; white-space: nowrap; }
+.price-tag.own { border-color: var(--deal); background: var(--deal); color: #fff; }
+.price-tag.edited { border-style: dashed; border-color: var(--ink); color: var(--ink); }
+.price-kind { display: flex; flex-wrap: wrap; align-items: center; margin-top: 2px; }
+.price-ref { margin-left: 6px; color: var(--ink-soft); font-size: 13px; font-weight: 400; line-height: 18px; }
+.line .price-kind { margin-bottom: 4px; }
+.tile .price-kind { margin-top: auto; padding-top: 6px; }
+.tile .price-kind + .tile-foot { margin-top: 0; padding-top: 0; }
+.tile.picked .price-ref { color: var(--ink); }
+/* 商品頁選了公司：大字是這家實際用的價錢，下面小字對照。 */
+.row-used { display: flex; align-items: center; justify-content: flex-end; }
+.row-used b { margin-left: 8px; font-size: 25px; line-height: 1.2; }
+.row-used.own b { color: var(--deal); }
+.row-ref { display: block; color: var(--ink-soft); font-size: 13px; }
 /* 1.8.0 在單裡退貨、只收一部分的單，明細多列四個金額。 */
 #saleSums { flex-wrap: wrap; }
 #saleSums div { flex: 1 0 auto; margin-right: 10px; }

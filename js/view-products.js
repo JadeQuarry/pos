@@ -3,7 +3,7 @@
 import { searchProducts, categoriesOf, duplicateBarcodes, isStarred, vendorPrice, uid } from './core.js';
 import { decodeCsvBytes, parseCsv, mapImportRows, productTemplateCsv } from './csv.js';
 import { vendorMenu } from './view-vendors.js';
-import { $, h, clear, money, toast, openDialog, closeDialog, downloadFile } from './ui.js';
+import { $, h, clear, money, priceTag, toast, openDialog, closeDialog, downloadFile } from './ui.js';
 
 const MAX_ROWS = 500;
 const MAX_ERRORS_SHOWN = 5;
@@ -60,15 +60,15 @@ export function initProducts(ctx) {
     render();
   });
 
-  // 價錢：選了公司就是牌價和它的專案價兩個，沒選就只有牌價。
+  // 價錢：選了公司，大字是這家實際用的價錢，前面標出是專案價還是牌價，下面小字對照；沒選公司就只有牌價。
   function pricesOf(p) {
     if (!vendorNow()) return [h('span', { class: 'row-price num', text: money(p.price) })];
     const own = vendorPrice(p, vendorNow());
     return [
-      h('span', { class: 'row-list' }, ['牌價', h('b', { class: 'num', text: money(p.price) })]),
-      h('span', { class: 'row-own' + (own === null ? ' none' : '') }, [
-        '專案價', own === null ? h('b', { text: '照牌價' }) : h('b', { class: 'num', text: money(own) })
-      ])
+      h('span', { class: 'row-used' + (own === null ? '' : ' own') }, [
+        priceTag(own === null ? '牌價' : '專案價'), h('b', { class: 'num', text: money(own === null ? p.price : own) })
+      ]),
+      h('span', { class: 'row-ref', text: own === null ? '沒設專案價' : '牌價 ' + money(p.price) })
     ];
   }
 
