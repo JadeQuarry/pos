@@ -298,12 +298,16 @@ export function initSync(ctx) {
       $('#syncDeviceName').textContent = acc.name;
       $('#syncNameNote').textContent = '名稱在連結後就固定，交易紀錄會記下它。' +
         (sync.linkCode() === '' ? '要改的話，請擁有人到試算表「裝置-POS」分頁改「裝置名稱」。' : '');
+      // 這台的權限：照現在真的能做的寫（改回管理、資料還沒收完的那一段還是收銀）。
+      const cashier = acc.role === 'cashier';
+      $('#syncRole').textContent = cashier ? '收銀' : '管理';
+      $('#syncRoleNote').textContent = (cashier ? '這台只能零售結帳，看得到自己今天的銷售。要改的話，請擁有人' : '這台什麼都能做。要改的話，') + '到試算表「裝置-POS」分頁改「權限」。';
       $('#syncGate').hidden = !gated;
       $('#syncGate').textContent = gated ? describeGate(acc, st.pending, true) : '';
       $('#syncStatus').hidden = gated;
       $('#syncStatus').textContent = gated ? '' : describeSync(st, online());
       // 收銀的裝置不能自己解除連結（解除之後就不再上傳）；已經被取消、移除的才可以。
-      $('#btnSyncUnlink').hidden = acc.role === 'cashier' && !gated;
+      $('#btnSyncUnlink').hidden = cashier && !gated;
       $('#syncHeldNote').hidden = st.held === 0;
       $('#syncHeldNote').textContent = '這台還有 ' + st.held + ' 筆以前是管理時留下、還沒上傳的批發、作廢或自訂品項，收銀不能傳。請擁有人先把權限改回「管理」，等它傳完再改成「收銀」。';
       // 卡住的時候「立即同步」「連結新裝置」都做不了：收起來，換成「重新檢查」。

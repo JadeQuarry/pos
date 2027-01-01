@@ -95,6 +95,8 @@ test('收銀的手機：只有收銀、紀錄、更多；零售照常結帳、�
   await linked(page);
   await shot(page, '更多');
   assert.equal(await shown(page, '#syncOn'), true);
+  assert.equal(await textOf(page, '#syncRole'), '收銀');
+  assert.match(await textOf(page, '#syncRoleNote'), /只能零售結帳/);
   for (const gone of ['#saleMode', '#promoSheet', '#vendorSheet', '#exportRange', '#btnWipe', '#btnSyncShare', '#btnSyncUnlink', '#modeChip', '#tabs [data-tab="products"]', '#syncRows']) {
     assert.equal(await shown(page, gone), false, gone);
   }
@@ -183,4 +185,9 @@ test('擁有人改權限：正停在商品頁、批發模式的手機，下一�
   await boss.waitForFunction(() => !document.body.classList.contains('cashier'));
   await tab(boss, 'more');
   await waitText(boss, '#vendorCount', '1 家');
+  assert.equal(await shown(boss, '#syncRole'), true);
+  await waitText(boss, '#syncRole', '管理');
+  assert.match(await textOf(boss, '#syncRoleNote'), /什麼都能做/);
+  await boss.locator('#syncRole').scrollIntoViewIfNeeded();
+  await shot(boss, '管理的更多');
 });
