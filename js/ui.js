@@ -42,6 +42,11 @@ export function money(n) {
   return (n < 0 ? '\u2212' : '') + '$' + formatMoney(Math.abs(n));
 }
 
+// 被取代的價錢，劃掉放在實際用的價錢前面（像特價標籤）：批發有專案價時劃掉牌價。兩個一樣就不用劃。
+export function oldPrice(old, now) {
+  return old === now ? null : h('s', { class: 'price-old num', text: money(old) });
+}
+
 // 真正要「送出」的 Enter。用注音等輸入法選字時按的 Enter 不算。
 export function isSubmitEnter(e) {
   return e.key === 'Enter' && !e.isComposing && e.keyCode !== 229;
