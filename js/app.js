@@ -452,7 +452,7 @@ async function main() {
   sync.onRole(async function (lost) {
     applyRole();
     try { await ctx.reloadAll(); } catch (e) { /* 讀取失敗：下次同步或切換分頁時會再更新 */ }
-    toast(ctx.isCashier() ? '這台的權限是「收銀」：只能零售結帳。' + (lost > 0 ? '還沒上傳的 ' + lost + ' 項修改（商品、優惠或設定）雲端沒有收。' : '')
+    toast(ctx.isCashier() ? '這台的權限是「收銀」。' + (lost > 0 ? '還沒上傳的 ' + lost + ' 項修改（商品、優惠或設定）雲端沒有收。' : '')
       : '這台的權限改成「管理」了。', lost > 0 ? 'warn' : undefined);
   });
   // 申請、核准、解除連結、擁有人改了名稱：同步的狀態一有變動，左上角的裝置名稱就跟著更新。

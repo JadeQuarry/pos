@@ -398,7 +398,7 @@ export function initCheckout(ctx) {
     const product = ctx.findByBarcode(code);
     if (product) { add(product); return; }
     beep('error');
-    if (ctx.isCashier()) { toast('找不到條碼 ' + code + '。這台不能新增商品，請管理的裝置建檔。', 'error'); return; }
+    if (ctx.isCashier()) { toast('找不到條碼 ' + code + '，請管理的裝置建檔。', 'error'); return; }
     ctx.productForm.open({
       barcode: code,
       note: '找不到條碼 ' + code + '。填好品名與牌價，儲存後會直接加入清單。',

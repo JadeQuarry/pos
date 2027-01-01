@@ -1411,6 +1411,7 @@ test('雲端紀錄超過 3 萬列：「更多」分頁出現提醒點，「更�
   await waitDot(a, false);
   assert.equal(await a.locator('#cloudFullNote').isHidden(), true);
   await waitText(a, '#syncRows', listed(30000));
+  await waitText(a, '#syncRowsLeft', '已經到 30,000 列，該封存舊交易了。');
   box.extra = 30001 - rows;
   await syncNow(a);
   await waitDot(a, true);
@@ -1486,7 +1487,7 @@ async function agedCloud() {
   return { cloud, a, b, floor: Date.now() - 365 * DAY };
 }
 
-test('雲端封存舊交易之後：已連結的裝置照常同步、舊交易還在這台；「多台共用」寫出雲端只留哪一天起的交易，列數變少', async () => {
+test('雲端封存舊交易之後：已連結的裝置照常同步、舊交易還在這台；「多台共用」的列數變少，離下次封存的列數跟著變多', async () => {
   const { cloud, a, b, floor } = await agedCloud();
   const rowsBefore = cloud.rows.length;
   const result = cloud.archive(floor);
@@ -1496,9 +1497,8 @@ test('雲端封存舊交易之後：已連結的裝置照常同步、舊交易�
     await syncNow(page);
     await waitChip(page, '已同步');
     await waitText(page, '#syncRows', listed(cloud.rows.length));
-    await waitVisible(page, '#syncFloorNote');
-    const note = await textOf(page, '#syncFloorNote');
-    assert.ok(note.indexOf('雲端只留 ' + (await keptFromOf(page, floor)) + ' 起的交易') >= 0, note);
+    await waitText(page, '#syncRowsLeft', '再 ' + listed(30000 - cloud.rows.length) + '就該封存舊交易（到 30,000 列時）。');
+    assert.equal(await page.locator('#syncRowsLeft').isVisible(), true);
     assert.equal((await dbSales(page)).length, 2, '舊交易還留在這台');
     await openTab(page, 'sales');
     await openTab(page, 'more');
@@ -1515,9 +1515,8 @@ test('雲端封存舊交易之後：已連結的裝置照常同步、舊交易�
   noErrors(b);
 });
 
-test('封存之後才連結的新裝置：商品一樣，交易只有界線之後的；沒封存過的雲端不會出現「只留哪一天起」那一行', async () => {
-  const { cloud, a, floor } = await agedCloud();
-  assert.equal(await a.locator('#syncFloorNote').evaluate((el) => el.hidden), true, '沒封存過：那一行是收起來的');
+test('封存之後才連結的新裝置：商品一樣，交易只有界線之後的', async () => {
+  const { cloud, floor } = await agedCloud();
   cloud.archive(floor);
   const c = await h.open(PHONE, [], { cloud });
   await linkByPaste(c);
@@ -1525,7 +1524,6 @@ test('封存之後才連結的新裝置：商品一樣，交易只有界線之�
   const sales = await dbSales(c);
   assert.equal(sales.length, 1);
   assert.ok(sales[0].time > floor);
-  await waitVisible(c, '#syncFloorNote');
   noErrors(c);
 });
 

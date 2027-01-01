@@ -2,7 +2,7 @@ process.env.TZ = 'Asia/Taipei';
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chipOf, agoText, describeSync, statusLine, rowsText, describeCloudFull, describeFloor, describeSkipped } from '../js/view-sync.js';
+import { chipOf, agoText, describeSync, statusLine, rowsText, describeCloudFull, describeRowsLeft, describeSkipped } from '../js/view-sync.js';
 
 const base = { state: 'idle', pending: 0, lastSyncAt: null, error: '', errorCode: '', clockOff: false, device: { no: 1, code: 'A' }, skipped: [], progress: null };
 const st = (over) => Object.assign({}, base, over);
@@ -225,14 +225,12 @@ test('快滿的提醒：超過 3 萬列才有字；寫出目前幾列、門檻�
   assert.match(text, /小程式更新/);
 });
 
-test('雲端封存到哪裡：沒封存過不寫；封存過寫出「只留哪一天起的交易」', () => {
-  assert.equal(describeFloor(0), '');
-  assert.equal(describeFloor(undefined), '');
-  const floor = new Date(2026, 0, 1, 0, 0, 0).getTime() - 1;   // 2026-01-01 零點的前一毫秒
-  const text = describeFloor(floor);
-  assert.match(text, /雲端只留 2026-01-01 起的交易/);
-  assert.match(text, /已經封存/);
-  assert.match(text, /原本就有它們的裝置/);
+test('再幾列就該封存：寫出還差幾列與門檻；到了改寫該封存了；還不知道幾列就不寫', () => {
+  [0, undefined, null, NaN, -1, 1.5].forEach((v) => assert.equal(describeRowsLeft(v), '', String(v)));
+  assert.equal(describeRowsLeft(1234), '再 28,766 列就該封存舊交易（到 30,000 列時）。');
+  assert.equal(describeRowsLeft(29999), '再 1 列就該封存舊交易（到 30,000 列時）。');
+  assert.equal(describeRowsLeft(30000), '已經到 30,000 列，該封存舊交易了。');
+  assert.equal(describeRowsLeft(45000), '已經到 30,000 列，該封存舊交易了。');
 });
 
 test('連結視窗：這台有比界線更早的交易時，寫出有幾筆、不會上傳、只留在這台；沒有就不寫', () => {

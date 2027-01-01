@@ -66,7 +66,7 @@ export function initSales(ctx) {
     if (mine !== ticket) return;   // 期間又換了日期，丟掉舊結果
     const mineOnly = ctx.isCashier() && who === 'mine';
     sales = mineOnly ? list.filter(ctx.madeHere) : list;
-    $('#salesTodayOnly').textContent = (mineOnly ? '這台今天的零售。' : '每一台今天的零售，別台的要同步之後才看得到。') + '過了今天就不再顯示，要查以前的請用管理的裝置。';
+    $('#salesTodayOnly').textContent = mineOnly ? '這台今天的零售。' : '每一台今天的零售，別台的要同步之後才看得到。';
 
     dayInput.value = day;
     $('#btnDayNext').disabled = day >= today();

@@ -96,7 +96,7 @@ test('收銀的手機：只有收銀、紀錄、更多；零售照常結帳、�
   await shot(page, '更多');
   assert.equal(await shown(page, '#syncOn'), true);
   assert.equal(await textOf(page, '#syncRole'), '收銀');
-  assert.match(await textOf(page, '#syncRoleNote'), /只能零售結帳/);
+  for (const gone of ['#syncRoleNote', '#syncNameNote', '#syncRowsLeft']) assert.equal(await shown(page, gone), false, gone);
   // 使用說明：有收銀自己的一段，做不到的事不寫。
   await page.evaluate(() => document.querySelectorAll('.help details').forEach((d) => { d.open = true; }));
   const help = await page.locator('.help').innerText();
@@ -125,13 +125,13 @@ test('收銀的手機：只有收銀、紀錄、更多；零售照常結帳、�
   await page.locator('#btnConfirmOk').click();
   await waitCount(page, '#cartLines .line', 0);
   await scan(page, '4719999999999');
-  await page.waitForFunction(() => Array.from(document.querySelectorAll('#toasts .toast')).some((t) => t.textContent.includes('不能新增商品')));
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('#toasts .toast')).some((t) => t.textContent.includes('請管理的裝置建檔')));
   assert.equal(await shown(page, '#dlgProduct'), false);
 
   await sell(page, TOTE);
   await tab(page, 'sales');
   await waitCount(page, '#salesList .row', 1);
-  assert.match(await textOf(page, '#salesTodayOnly'), /這台今天的零售/);
+  assert.equal(await textOf(page, '#salesTodayOnly'), '這台今天的零售。');
   assert.equal(await textOf(page, '#sumTotal'), '$315');
   assert.equal(await textOf(page, '#todayTotal'), '$315');
   for (const gone of ['#salesMode', '#btnDayPrev', '#salesDay']) assert.equal(await shown(page, gone), false, gone);
