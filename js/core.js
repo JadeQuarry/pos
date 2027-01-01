@@ -317,7 +317,7 @@ export function buildSale(input) {
 }
 
 // ---------- 批發 ----------
-// 公司（批發的客戶）：{ id, name }。商品上的 vendorPrices 是 { 公司編號: 專屬價 }，可以沒有；沒有設定的公司照牌價。
+// 公司（批發的客戶）：{ id, name }。商品上的 vendorPrices 是 { 公司編號: 專案價 }，可以沒有；沒有設定的公司照牌價。
 
 export const VENDOR_NAME_MAX = 20;
 
@@ -336,13 +336,17 @@ function priceOk(v) {
   return Number.isInteger(v) && v >= 0 && v <= MAX_AMOUNT;
 }
 
-// 這家公司拿這個商品的單價：有專屬價就用專屬價，沒有就照牌價。vendorId 空白是還沒選公司。
-export function wholesalePrice(product, vendorId) {
+// 這個商品給這家公司的專案價；沒有設定是 null。vendorId 空白是還沒選公司。
+export function vendorPrice(product, vendorId) {
   const own = product.vendorPrices;
-  if (vendorId && own && typeof own === 'object' && Object.prototype.hasOwnProperty.call(own, vendorId) && priceOk(own[vendorId])) {
-    return own[vendorId];
-  }
-  return product.price;
+  const set = vendorId && own && typeof own === 'object' && Object.prototype.hasOwnProperty.call(own, vendorId) && priceOk(own[vendorId]);
+  return set ? own[vendorId] : null;
+}
+
+// 這家公司拿這個商品的單價：有專案價就用專案價，沒有就照牌價。
+export function wholesalePrice(product, vendorId) {
+  const own = vendorPrice(product, vendorId);
+  return own === null ? product.price : own;
 }
 
 // 切換零售、批發或換了公司：清單上的商品照新的價格。自訂品項、手動改過單價的、商品已經不在的維持原樣。

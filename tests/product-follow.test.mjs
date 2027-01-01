@@ -36,7 +36,7 @@ function apply(cells, plan) {
   plan.drops.slice().reverse().forEach((row) => { out.splice(row - 2, 1); });
   return out;
 }
-const NOTHING = (after) => ({ names: null, sets: [], sides: [], adds: [], addSides: [], drops: [], after: after });
+const NOTHING = (after) => ({ names: null, sets: [], adds: [], drops: [], after: after });
 const baseOf = (cells) => JSON.parse(cells[COL.base]);
 const pending = (cells) => gs.pendingProducts(read(cells));
 // 送出的計畫（看「之後按送出會送什麼」）。

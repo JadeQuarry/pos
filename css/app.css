@@ -1222,7 +1222,7 @@ html:not([data-ready]) #app { visibility: hidden; }
 /* 深綠底上的提醒（商品頁：條碼重複） */
 .leaf-note { margin: 0 0 10px; border-radius: 4px; color: var(--ink); }
 @media (min-width: 900px) {
-  .sheet-view > .leaf-note { max-width: 760px; }
+  .sheet-view > .leaf-note, .sheet-view > .ws-bar { max-width: 760px; }
 }
 
 .help a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
@@ -1257,8 +1257,18 @@ html:not([data-ready]) #app { visibility: hidden; }
 .vendor-list { margin: 0; padding: 0; list-style: none; }
 .vendor-row { display: flex; align-items: center; padding: 8px 0; border-top: 1px dashed var(--rule); }
 .vendor-row b { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
-.field .vendor-prices label { display: flex; align-items: center; margin-bottom: 8px; color: var(--ink); font-size: 16px; }
-.vendor-prices span { flex: 1; min-width: 0; margin-right: 10px; overflow-wrap: anywhere; }
-.field .vendor-prices input { flex: none; width: 130px; }
+.vendor-price { display: flex; }
+.vendor-price select { flex: 1; min-width: 0; margin-right: 10px; }
+.field .vendor-price input { flex: none; width: 120px; }
+/* 已設定的公司很多時只留兩行，其他的在選單裡看。 */
+#pfVendorsSet { display: -webkit-box; margin-top: 6px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+#pfVendorsSet[hidden] { display: none; }
+#prodWs { margin-top: 8px; }
+/* 商品頁選了公司：牌價和專案價上下兩行，標題對齊、金額靠右。 */
+.row-list, .row-own { display: flex; align-items: baseline; justify-content: space-between; color: var(--ink-soft); font-size: 13px; }
+.row-list b, .row-own b { margin-left: 8px; font-weight: inherit; }
+.row-list b { font-size: 17px; }
+.row-own b { color: var(--ink); font-size: 25px; line-height: 1.2; }
+.row-own.none b { color: inherit; font-size: 15px; }
 #wsList .row { display: flex; }
 #wsList .row-main { flex: 1; width: auto; min-width: 0; }

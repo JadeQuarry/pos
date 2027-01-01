@@ -82,12 +82,12 @@ function drawn(options, docs) {
   return g;
 }
 
-test('選單「商品表」底下有兩個動作：重新整理、把修改送到各台', () => {
+test('選單「商品表」底下有三個動作：重新整理、把修改送到各台、新增公司', () => {
   const g = ready();
   g.api.onOpen();
   const item = g.ui.menus[0].items.find((one) => one[0] === '商品表');
   assert.ok(item, '選單裡有「商品表」');
-  assert.deepEqual(item[1], [['重新整理（各台改的帶回來）', 'productsRefresh'], ['把修改送到各台', 'productsSend']]);
+  assert.deepEqual(item[1], [['重新整理（各台改的帶回來）', 'productsRefresh'], ['把修改送到各台', 'productsSend'], ['新增公司', 'productsAddVendor']]);
 });
 
 test('重新整理（第一次）：建立「商品」分頁，一列一個商品，照分類、品名排；庫存與交易不在裡面；log 不動', () => {

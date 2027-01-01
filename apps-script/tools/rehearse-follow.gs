@@ -33,42 +33,46 @@ function tryFollowTmp() {
     return String(v.getCriteriaType()) + (values.length > 0 && values[0] && typeof values[0].getA1Notation === 'function' ? ' ' + values[0].getA1Notation() : '');
   };
   var shortId = function (id) { return String(id).charAt(0) === 'g' ? 'g…' : String(id); };
-  // 分頁現在的樣子：有內容的列（前 8 格）、每一列「原本的內容」裡的牌價與優惠、名單、規則。
+  // 分頁現在的樣子：看得到的標題、有內容的列（到編號為止）、每一列「原本的內容」裡的牌價與優惠、名單、規則。
   var look = function (sheet) {
     var width = sheet.getMaxColumns();
     var last = sheet.getLastRow();
-    var cells = last > 1 ? sheet.getRange(2, 1, last - 1, PRODUCT_CELLS).getValues() : [];
+    var head = readTitles_(sheet);
+    var col = colsOf(head.keys.length);
+    var cells = last > 1 ? sheet.getRange(2, 1, last - 1, col.base).getValues() : [];
     var rows = [];
     var bases = [];
     cells.forEach(function (line) {
-      if (cellText(line[PCOL.name - 1]) === '' && cellText(line[PCOL.id - 1]) === '') return;
-      var shown = line.slice(0, 8);
-      shown[7] = shortId(shown[7]);
+      if (cellText(line[col.name - 1]) === '' && cellText(line[col.id - 1]) === '') return;
+      var shown = line.slice(0, col.id);
+      shown[col.id - 1] = shortId(shown[col.id - 1]);
       rows.push(shown);
       var base = null;
-      try { base = JSON.parse(String(line[PCOL.base - 1])); } catch (err) { base = null; }
+      try { base = JSON.parse(String(line[col.base - 1])); } catch (err) { base = null; }
       bases.push(base ? [base.n, base.p, base.o] : null);
     });
-    var boxes = checkboxRows_(sheet);
+    var boxes = checkboxRows_(sheet, col.star);
     return {
       cols: width,
-      list: sheet.getRange(1, PROMO_COL, 1, width - PROMO_COL + 1).getValues()[0],
+      titles: head.titles.slice(0, col.del),
+      list: sheet.getRange(1, col.promos + 1, 1, width - col.promos).getValues()[0],
       rows: rows,
       bases: bases,
       boxes: boxes,
       lastRow: last,
       rules: {
-        promoFirst: ruleAt(sheet, 2, PCOL.promo), promoLast: ruleAt(sheet, 1 + boxes, PCOL.promo), promoBelow: ruleAt(sheet, 2 + boxes, PCOL.promo),
-        starLast: ruleAt(sheet, 1 + boxes, PCOL.star), delLast: ruleAt(sheet, 1 + boxes, PCOL.del), starBelow: ruleAt(sheet, 2 + boxes, PCOL.star)
+        promoFirst: ruleAt(sheet, 2, col.promo), promoLast: ruleAt(sheet, 1 + boxes, col.promo), promoBelow: ruleAt(sheet, 2 + boxes, col.promo),
+        starLast: ruleAt(sheet, 1 + boxes, col.star), delLast: ruleAt(sheet, 1 + boxes, col.del), starBelow: ruleAt(sheet, 2 + boxes, col.star)
       },
-      formats: [sheet.getRange(1 + boxes, PCOL.barcode).getNumberFormat(), sheet.getRange(1 + boxes, PCOL.price).getNumberFormat()],
-      hidden: [PCOL.del, PCOL.id, width].map(function (c) { return sheet.isColumnHiddenByUser(c); }),
-      reads: promoRuleOf_(sheet),
+      // 有公司的時候看第一個公司欄（沒有的話那一格是「常用」，所以看牌價）。
+      formats: [sheet.getRange(1 + boxes, col.barcode).getNumberFormat(), sheet.getRange(1 + boxes, head.keys.length > 0 ? col.price + 1 : col.price).getNumberFormat()],
+      hidden: [col.del, col.id, width].map(function (c) { return sheet.isColumnHiddenByUser(c); }),
+      reads: promoRuleOf_(sheet, col.promo),
       pending: pendingProducts(readProductRows_(sheet))
     };
   };
   var rowOfId = function (sheet, id) {
-    var ids = sheet.getRange(2, PCOL.id, sheet.getLastRow() - 1, 1).getValues();
+    var ids = sheet.getRange(2, colsOf(readTitles_(sheet).keys.length).id, sheet.getLastRow() - 1, 1).getValues();
     for (var n = 0; n < ids.length; n++) {
       if (cellText(ids[n][0]) === id) return n + 2;
     }
@@ -160,7 +164,29 @@ function tryFollowTmp() {
     var after = look(sheet);
     report.many = { count: after.rows.length, lastThree: after.rows.slice(-3), boxes: after.boxes, lastRow: after.lastRow, rules: after.rules, formats: after.formats, pending: after.pending, reads: after.reads };
 
-    // 9. 最後記一件事：下拉選單擋不擋小程式寫進去、不在名單裡的字（真的 Google 上的行為；放最後，不影響前面的結果）。
+    // 9. 「裝置」新增兩家公司、替 p1 填了其中一家的專案價；同時擁有人改了 p2 的牌價還沒送。
+    //    牌價右邊要多兩欄，後面的欄（勾選格、下拉選單、隱藏）跟著往右移。公司名稱故意取成「0012」，看標題會不會變成數字。
+    var vendor = function (id, name, at, out) {
+      return { k: 'setting', i: 'vendor:' + id, a: at, s: name, v: { value: out ? { name: name, gone: true } : { name: name } } };
+    };
+    sheet.getRange(rowOfId(sheet, 'p2'), PCOL.price).setValue(1250);
+    device([vendor('v1', '演練公司', 5000), vendor('v2', '0012', 5000), product('p1', '演練大提袋', '0012345678905', '提袋', 400, 900000000000000, { vendorPrices: { v1: 300 } })]);
+    report.companyDone = followProducts_(book, app, env);
+    report.company = look(sheet);
+    report.company.rows = report.company.rows.slice(0, 2);
+    report.companyAgain = followProducts_(book, app, env);
+
+    // 10. 刪掉一家、另一家改名，再把剩下的也刪掉：欄跟著減少，最後回到沒有公司的樣子。
+    device([vendor('v2', '0012', 6000, true), vendor('v1', '演練公司（改）', 6000)]);
+    followProducts_(book, app, env);
+    report.renamed = look(sheet);
+    report.renamed.rows = report.renamed.rows.slice(0, 2);
+    device([vendor('v1', '演練公司（改）', 7000, true)]);
+    followProducts_(book, app, env);
+    report.companyGone = look(sheet);
+    report.companyGone.rows = report.companyGone.rows.slice(0, 2);
+
+    // 11. 最後記一件事：下拉選單擋不擋小程式寫進去、不在名單裡的字（真的 Google 上的行為；放最後，不影響前面的結果）。
     var probe = sheet.getRange(rowOfId(sheet, 'p2'), PCOL.promo);
     var kept = probe.getValue();
     try {

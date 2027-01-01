@@ -461,7 +461,7 @@ test('一台開啟優惠，另一台同步後收銀頁套用同一個優惠', as
   await waitText(b, '#cartPromoOff', '\u2212$350');
 });
 
-test('一台新增的公司，另一台同步後就有；正在打它的專屬價時，別台開關優惠、再加一家公司傳過來，都不會打斷', async () => {
+test('一台新增的公司，另一台同步後就有；正在打它的專案價時，別台開關優惠、再加一家公司傳過來，都不會打斷', async () => {
   const cloud = newCloud();
   const a = await h.open(PHONE, [TOTE], { cloud });
   await seedPromos(a, [B2G1], null);
@@ -481,7 +481,8 @@ test('一台新增的公司，另一台同步後就有；正在打它的專屬�
 
   await openTab(b, 'products');
   await b.locator('#prodList .row[data-id="a"] .row-main').click();
-  await b.locator('#pfVendors label', { hasText: '阿明商行' }).locator('input').click();
+  await b.locator('#pfVendor').selectOption({ label: '阿明商行' });
+  await b.locator('#pfVendorPrice').click();
   await b.keyboard.type('2');
   await a.locator('#promoList .promo-row .promo-on').check();
   await syncNow(a);
@@ -491,7 +492,7 @@ test('一台新增的公司，另一台同步後就有；正在打它的專屬�
   await b.keyboard.type('0');
   await addCompany('大同行');
   await b.evaluate(() => window.dispatchEvent(new Event('online')));
-  await waitCount(b, '#pfVendors input', 2);
+  await waitCount(b, '#pfVendor option', 4);      // 選公司、兩家、新增公司
   await b.keyboard.type('0');
   await b.locator('#pfSave').click();
   await waitHidden(b, '#dlgProduct');

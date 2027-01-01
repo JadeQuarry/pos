@@ -78,6 +78,9 @@
         <input id="prodSearch" class="searchbox" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="搜尋品名、條碼、分類" aria-label="搜尋商品">
         <button id="btnProdAdd" type="button" class="btn primary">新增商品</button>
       </div>
+      <div id="prodWs" class="ws-bar" hidden>
+        <label>看哪一家公司的專案價<select id="prodVendor"></select></label>
+      </div>
       <div id="prodCats" class="chips on-leaf" role="group" aria-label="分類"></div>
       <p id="prodDupNote" class="note leaf-note" hidden></p>
       <div class="sheet sheet-flush">
@@ -149,7 +152,7 @@
           <button type="button" data-mode="retail" aria-pressed="true">零售</button>
           <button type="button" data-mode="wholesale" aria-pressed="false">批發</button>
         </div>
-        <p class="hint">零售照牌價結帳收款；批發照公司的專屬價出貨，先記成未收。最上面會一直顯示現在是哪一種。每台裝置各自切換，不會影響別台。</p>
+        <p class="hint">零售照牌價結帳收款；批發照公司的專案價出貨，先記成未收。最上面會一直顯示現在是哪一種。每台裝置各自切換，不會影響別台。</p>
       </div>
 
       <div class="sheet">
@@ -167,7 +170,7 @@
           <h2 class="sheet-title">公司名單</h2>
           <button id="btnVendorAdd" type="button" class="btn primary">新增公司</button>
         </div>
-        <p id="vendorEmpty" class="hint">還沒有公司。新增之後，批發時就能選；每個商品可以替各家公司設定專屬價，沒設定的照牌價。</p>
+        <p id="vendorEmpty" class="hint">還沒有公司。新增之後，批發時就能選；每個商品可以替各家公司設定專案價，沒設定的照牌價。</p>
         <ul id="vendorList" class="vendor-list"></ul>
       </div>
 
@@ -343,12 +346,12 @@
           <summary>批發</summary>
           <ul>
             <li>在這一頁最上面的「收銀模式」切換零售或批發。每一頁的最上面都會顯示現在是哪一種，點它就會回到這裡。</li>
-            <li>專屬價：到「商品」點商品，每家公司可以填一個專屬價，留空就照牌價。要加新的公司，按那裡的「新增公司」，接著填它的價錢；這一頁的「公司名單」、出貨時選公司的選單也都能加。</li>
+            <li>專案價：到「商品」點商品，每家公司可以填一個專案價，留空就照牌價。要加新的公司，按那裡的「新增公司」，接著填它的價錢；這一頁的「公司名單」、出貨時選公司的選單也都能加。</li>
             <li>出貨：切到「批發」，在收銀頁選公司和出貨日（沒選就是今天），刷商品後按「出貨」。這時不用收錢，紀錄會標「未收」。批發不套用優惠。</li>
             <li>收到錢：到「紀錄 → 公司」找到那一筆，勾「已收款」，就會變成「已結帳」並記下結帳時間。勾錯了，把勾拿掉就改回未收。</li>
             <li>「紀錄 → 公司」可以搜尋公司，也可以只看未收，最上面是列出來的這些還沒收的總額。</li>
             <li>出貨當天就算進當日營業額（付款方式寫「批發」），不管錢收到了沒有；之後勾已收款不會再算一次。</li>
-            <li>連結多台共用之後，試算表的「商品」分頁右邊會多出每家公司一欄，可以整批填專屬價；填完一樣要按「把修改送到各台」。公司的名單在 App 裡管，不在表上加。</li>
+            <li>連結多台共用之後，試算表的「商品」分頁右邊會多出每家公司一欄，可以整批填專案價；填完一樣要按「把修改送到各台」。公司的名單在 App 裡管，不在表上加。</li>
           </ul>
         </details>
         <details>
@@ -596,10 +599,13 @@
     </div>
   </div>
   <div class="field">
-    <span class="field-label">各公司的專屬價（留空就照牌價）</span>
-    <div id="pfVendors" class="vendor-prices"></div>
+    <label for="pfVendor">各公司的專案價（留空就照牌價）</label>
+    <div class="vendor-price">
+      <select id="pfVendor"></select>
+      <input id="pfVendorPrice" type="text" inputmode="numeric" autocomplete="off" maxlength="9" aria-label="這家公司的專案價">
+    </div>
     <p id="pfVendorsError" class="field-error" hidden></p>
-    <button id="pfVendorAdd" type="button" class="btn">新增公司</button>
+    <p id="pfVendorsSet" class="hint" hidden></p>
   </div>
   <div class="field">
     <label for="pfCategory">分類</label>

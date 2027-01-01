@@ -1,7 +1,8 @@
 // 商品頁：清單、搜尋、分類篩選、新增與修改、CSV 批次匯入。
 
-import { searchProducts, categoriesOf, duplicateBarcodes, isStarred, uid } from './core.js';
+import { searchProducts, categoriesOf, duplicateBarcodes, isStarred, vendorPrice, uid } from './core.js';
 import { decodeCsvBytes, parseCsv, mapImportRows, productTemplateCsv } from './csv.js';
+import { vendorMenu } from './view-vendors.js';
 import { $, h, clear, money, toast, openDialog, closeDialog, downloadFile } from './ui.js';
 
 const MAX_ROWS = 500;
@@ -30,6 +31,47 @@ export function initProducts(ctx) {
   let pending = null;
   let importing = false;
 
+  // ---------- 批發：看哪一家公司的專案價 ----------
+
+  // 和收銀頁選的公司分開記：在這裡看別家的價錢，不會動到收銀頁排到一半的單。
+  let vendorId = ctx.state.mode.vendorId;
+  let checkoutVendorId = vendorId;
+  const showVendorMenu = vendorMenu(ctx, $('#prodVendor'), function (id) {
+    vendorId = id;
+    render();
+  });
+
+  // 現在要看哪一家；零售、還沒選都是空白。
+  function vendorNow() {
+    return ctx.state.mode.wholesale ? vendorId : '';
+  }
+
+  // 收銀頁換了一家公司，這裡就跟著看那一家；收銀頁清空（出貨完）的時候不動。
+  ctx.on('mode', function () {
+    const chosen = ctx.state.mode.vendorId;
+    if (chosen && chosen !== checkoutVendorId) vendorId = chosen;
+    checkoutVendorId = chosen;
+    render();
+  });
+
+  // 名單有變（別台也可能改）：看著的那家被刪掉了就回到「請選擇」。
+  ctx.on('vendors', function () {
+    if (!ctx.state.vendors.some(function (v) { return v.id === vendorId; })) vendorId = '';
+    render();
+  });
+
+  // 價錢：選了公司就是牌價和它的專案價兩個，沒選就只有牌價。
+  function pricesOf(p) {
+    if (!vendorNow()) return [h('span', { class: 'row-price num', text: money(p.price) })];
+    const own = vendorPrice(p, vendorNow());
+    return [
+      h('span', { class: 'row-list' }, ['牌價', h('b', { class: 'num', text: money(p.price) })]),
+      h('span', { class: 'row-own' + (own === null ? ' none' : '') }, [
+        '專案價', own === null ? h('b', { text: '照牌價' }) : h('b', { class: 'num', text: money(own) })
+      ])
+    ];
+  }
+
   // ---------- 清單 ----------
 
   // 多台合併之後，可能有兩個商品用了同一個條碼：提醒使用者處理。
@@ -48,6 +90,8 @@ export function initProducts(ctx) {
 
   function render() {
     const products = ctx.state.products;
+    $('#prodWs').hidden = !ctx.state.mode.wholesale;
+    showVendorMenu(vendorId, '請選擇');
     renderDupNote(products);
     const cats = categoriesOf(products);
     if (cat && cats.indexOf(cat) < 0) cat = '';
@@ -78,7 +122,7 @@ export function initProducts(ctx) {
       if (promo) {
         meta.push(h('span', { class: 'row-promo' + (promo.id === ctx.state.activePromoId ? '' : ' off'), text: promo.name }));
       }
-      const figures = [h('span', { class: 'row-price num', text: money(p.price) })];
+      const figures = pricesOf(p);
       if (tracksStock(p)) {
         figures.push(h('span', { class: 'row-stock' + (p.stock <= 0 ? ' out' : ''), text: '庫存 ' + p.stock }));
       }
@@ -160,16 +204,16 @@ export function initProducts(ctx) {
       return;
     }
     const product = productOf(id);
-    if (product) ctx.productForm.open({ product: product });
+    if (product) ctx.productForm.open({ product: product, vendorId: vendorNow() });
   });
 
-  $('#btnProdAdd').addEventListener('click', function () { ctx.productForm.open({}); });
+  $('#btnProdAdd').addEventListener('click', function () { ctx.productForm.open({ vendorId: vendorNow() }); });
 
   // 在商品頁刷條碼：已建檔就開來修改，沒建檔就開新增表單。
   function handleScan(code) {
     const product = ctx.findByBarcode(code);
-    if (product) ctx.productForm.open({ product: product });
-    else ctx.productForm.open({ barcode: code, note: '條碼 ' + code + ' 還沒建檔。' });
+    if (product) ctx.productForm.open({ product: product, vendorId: vendorNow() });
+    else ctx.productForm.open({ barcode: code, note: '條碼 ' + code + ' 還沒建檔。', vendorId: vendorNow() });
   }
 
   // ---------- CSV 匯入 ----------

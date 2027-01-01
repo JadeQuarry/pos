@@ -1,4 +1,4 @@
-// 批發：切換模式、建公司、填專屬價，到出貨、搜尋、勾已收款。
+// 批發：切換模式、建公司、填專案價，到出貨、搜尋、勾已收款。
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -14,7 +14,24 @@ after(async () => { await h.close(); });
 const scale = process.env.SHOTS ? { deviceScaleFactor: 2 } : {};
 const shot = async (page, name) => { if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/' + name + '.png' }); };
 const tab = (page, name) => page.locator('#tabs [data-tab="' + name + '"]').click();
-const priceBox = (page, company) => page.locator('#pfVendors label', { hasText: company }).locator('input');
+// 商品表單的「各公司的專案價」：先在選單選公司，旁邊那一格就是它的價錢。
+const ownBox = (page) => page.locator('#pfVendorPrice');
+async function pickInForm(page, company) {
+  const id = await page.locator('#pfVendor option', { hasText: company }).first().getAttribute('value');
+  await page.locator('#pfVendor').selectOption(id);
+}
+async function setOwn(page, company, price) {
+  await pickInForm(page, company);
+  await ownBox(page).fill(price);
+}
+async function ownOf(page, company) {
+  await pickInForm(page, company);
+  return ownBox(page).inputValue();
+}
+async function addInForm(page, name) {
+  await page.locator('#pfVendor').selectOption({ label: '＋ 新增公司' });
+  await nameCompany(page, name);
+}
 const openProduct = async (page, id) => {
   await tab(page, 'products');
   await page.locator('#prodList .row[data-id="' + id + '"] .row-main').click();
@@ -72,48 +89,119 @@ test('最上面一直看得到現在是零售還是批發；點它會到「更�
   noErrors(page);
 });
 
-test('修改商品：沒有批發價，只有各公司的專屬價；隨時可以加新公司和它的價錢，填到一半的不會不見', async () => {
+test('修改商品：沒有批發價，只有各公司的專案價；公司用選單選，再多也只有一格；隨時可以加新公司，填到一半的不會不見', async () => {
   const page = await h.open(PHONE, [TOTE], scale);
   await openProduct(page, 'a');
   assert.match(await page.locator('#dlgProduct label[for="pfPrice"]').textContent(), /^牌價$/);
   assert.doesNotMatch(await page.locator('#dlgProduct').textContent(), /批發價|售價|大盤/);
   await page.locator('#pfPrice').fill('360');
 
-  await page.locator('#pfVendorAdd').click();                 // 一家公司都還沒有的時候也能加
-  await nameCompany(page, '阿明商行');
+  await waitText(page, '#pfVendor option:checked', '還沒有公司');
+  assert.equal(await ownBox(page).isDisabled(), true);        // 沒選公司就不能打，免得不知道打到哪一家
+  await waitHidden(page, '#pfVendorsSet');
+
+  await addInForm(page, '阿明商行');                          // 一家公司都還沒有的時候也能加
   await page.keyboard.type('200');                            // 加完直接打它的價錢
-  assert.equal(await priceBox(page, '阿明商行').inputValue(), '200');
-  await page.locator('#pfVendorAdd').click();
-  await nameCompany(page, '大同行');
-  assert.equal(await priceBox(page, '阿明商行').inputValue(), '200');
+  assert.equal(await ownBox(page).inputValue(), '200');
+  await waitText(page, '#pfVendorsSet', '已設定：阿明商行 $200');
+  await addInForm(page, '大同行');
+  assert.equal(await ownBox(page).inputValue(), '');
+  assert.equal(await ownBox(page).getAttribute('placeholder'), '照牌價');
   assert.equal(await page.locator('#pfPrice').inputValue(), '360');
-  assert.equal(await priceBox(page, '大同行').getAttribute('placeholder'), '照牌價');
-  await page.locator('#pfVendorAdd').scrollIntoViewIfNeeded();
+  await page.locator('#pfVendor').selectOption({ label: '＋ 新增公司' });      // 按了又取消：還是原本那一家
+  await waitVisible(page, '#dlgVendor');
+  await page.locator('#vdCancel').click();
+  await waitHidden(page, '#dlgVendor');
+  await waitText(page, '#pfVendor option:checked', '大同行');
+  await page.locator('#pfVendor').scrollIntoViewIfNeeded();
   await shot(page, '商品');
+  await ownBox(page).fill('1080');
+  await waitText(page, '#pfVendorsSet', '已設定：大同行 $1,080、阿明商行 $200');
+  assert.deepEqual(await page.locator('#pfVendor option').allTextContents(), ['選公司', '大同行（$1,080）', '阿明商行（$200）', '＋ 新增公司']);
+  assert.equal(await page.locator('#dlgProduct .vendor-price input').count(), 1);
+  await setOwn(page, '大同行', '');
   await saveProduct(page);
   const tote = (await dbProducts(page))[0];
   assert.equal(tote.price, 360);
   assert.deepEqual(Object.values(tote.vendorPrices), [200]);
 
   await openProduct(page, 'a');
-  assert.equal(await priceBox(page, '阿明商行').inputValue(), '200');
-  await priceBox(page, '大同行').fill('八十');
-  await page.locator('#pfSave').click();
-  await waitText(page, '#pfVendorsError', '專屬價請輸入 0 以上的整數，或留空');
-  await priceBox(page, '大同行').fill('');
-  await priceBox(page, '阿明商行').fill('');
+  await waitText(page, '#pfVendorsSet', '已設定：阿明商行 $200');
+  assert.equal(await ownOf(page, '阿明商行'), '200');
+  await page.keyboard.type('190');                            // 選了公司就直接打，蓋掉原本的價錢
+  assert.equal(await ownOf(page, '阿明商行'), '190');
+  await setOwn(page, '大同行', '八十');
+  await pickInForm(page, '阿明商行');
+  await page.locator('#pfSave').click();                      // 填錯的那一家不在畫面上：跳過去給他看
+  await waitText(page, '#pfVendorsError', '「大同行」的專案價請輸入 0 以上的整數，或留空');
+  await waitText(page, '#pfVendor option:checked', '大同行');
+  assert.equal(await ownBox(page).inputValue(), '八十');
+  await setOwn(page, '大同行', '');
+  await setOwn(page, '阿明商行', '');
   await saveProduct(page);
   assert.equal((await dbProducts(page))[0].vendorPrices, undefined);
   noErrors(page);
 });
 
-test('批發整個流程：選公司換成專屬價、留空照牌價、出貨未收、搜尋、勾已收款、改回未收', async () => {
+test('批發的商品頁：選公司之後，牌價旁邊多出這家公司的專案價；點商品直接改這一家；不會動到收銀頁排好的單', async () => {
+  const page = await h.open(PHONE, [TOTE, COASTER], scale);
+  await addCompany(page, '阿明商行');
+  await addCompany(page, '大同行');
+  await openProduct(page, 'a');
+  assert.equal(await page.locator('#pfVendor').inputValue(), '');         // 零售的時候沒有先選哪一家
+  await setOwn(page, '阿明商行', '200');
+  await setOwn(page, '大同行', '180');
+  await saveProduct(page);
+  const figures = (id) => '#prodList .row[data-id="' + id + '"] .row-figures';
+  await waitHidden(page, '#prodWs');
+  await waitText(page, figures('a'), '$350庫存 5');
+
+  await setMode(page, 'wholesale');
+  await tab(page, 'products');
+  await waitVisible(page, '#prodWs');
+  await waitText(page, '#prodVendor option:checked', '請選擇');
+  await waitText(page, figures('a'), '$350庫存 5');                        // 還沒選公司：只有牌價
+  await tab(page, 'checkout');
+  await page.locator('#wsVendor').selectOption({ label: '阿明商行' });
+  await scan(page, TOTE.barcode);
+  await waitText(page, '#cartTotal', '$200');
+  await tab(page, 'products');
+  await waitText(page, '#prodVendor option:checked', '阿明商行');          // 跟著收銀頁選的那一家
+  await waitText(page, figures('a'), '牌價$350專案價$200庫存 5');
+  await waitText(page, figures('c'), '牌價$150專案價照牌價庫存 12');
+  await shot(page, '商品頁');
+
+  await page.locator('#prodVendor').selectOption({ label: '大同行' });
+  await waitText(page, figures('a'), '牌價$350專案價$180庫存 5');
+  await page.locator('#prodList .row[data-id="c"] .row-main').click();
+  await waitVisible(page, '#dlgProduct');
+  await waitText(page, '#pfVendor option:checked', '大同行');              // 已經幫他選好，直接打
+  await page.keyboard.type('90');
+  await saveProduct(page);
+  await waitText(page, figures('c'), '牌價$150專案價$90庫存 12');
+  await tab(page, 'checkout');
+  await waitText(page, '#wsVendor option:checked', '阿明商行');            // 收銀頁那張單不受影響
+  await waitText(page, '#cartTotal', '$200');
+
+  await tab(page, 'products');
+  await page.locator('#prodVendor').selectOption({ label: '＋ 新增公司' });
+  await nameCompany(page, '乙商店');
+  await waitText(page, '#prodVendor option:checked', '乙商店');
+  await waitText(page, figures('a'), '牌價$350專案價照牌價庫存 5');
+  await setMode(page, 'retail');
+  await tab(page, 'products');
+  await waitHidden(page, '#prodWs');
+  await waitText(page, figures('a'), '$350庫存 5');
+  noErrors(page);
+});
+
+test('批發整個流程：選公司換成專案價、留空照牌價、出貨未收、搜尋、勾已收款、改回未收', async () => {
   const page = await h.open(PHONE, [TOTE, COASTER], scale);
   await addCompany(page, '阿明商行');
   await addCompany(page, '大同行');
   await waitCount(page, '#vendorList .vendor-row', 2);
   await openProduct(page, 'a');
-  await priceBox(page, '阿明商行').fill('200');
+  await setOwn(page, '阿明商行', '200');
   await saveProduct(page);
 
   await tab(page, 'checkout');
@@ -178,7 +266,7 @@ test('批發整個流程：選公司換成專屬價、留空照牌價、出貨�
   noErrors(page);
 });
 
-test('出貨清單開著的時候才去填這家公司的專屬價：回到收銀頁就是新的價錢；自己改過單價的不動', async () => {
+test('出貨清單開著的時候才去填這家公司的專案價：回到收銀頁就是新的價錢；自己改過單價的不動', async () => {
   const page = await h.open(PHONE, [TOTE, POUCH]);
   await addCompany(page, '阿明商行');
   await setMode(page, 'wholesale');
@@ -193,11 +281,28 @@ test('出貨清單開著的時候才去填這家公司的專屬價：回到收�
   await waitText(page, '#cartTotal', '$1,050');
   for (const id of ['a', 'b']) {
     await openProduct(page, id);
-    await priceBox(page, '阿明商行').fill('200');
+    await setOwn(page, '阿明商行', '200');
     await saveProduct(page);
   }
   await tab(page, 'checkout');
   await waitText(page, '#cartTotal', '$900');
+  noErrors(page);
+});
+
+test('批發收銀刷到沒建檔的條碼：新增商品的表單已經選好這張單的公司，填了專案價就照它加進清單', async () => {
+  const page = await h.open(PHONE, [TOTE]);
+  await addCompany(page, '阿明商行');
+  await setMode(page, 'wholesale');
+  await page.locator('#wsVendor').selectOption({ label: '阿明商行' });
+  await scan(page, '4710000000099');
+  await waitVisible(page, '#dlgProduct');
+  await waitText(page, '#pfVendor option:checked', '阿明商行');
+  await page.keyboard.type('陶杯');                           // 新商品還是從品名開始填
+  assert.equal(await page.locator('#pfName').inputValue(), '陶杯');
+  await page.locator('#pfPrice').fill('300');
+  await ownBox(page).fill('210');
+  await saveProduct(page);
+  await waitText(page, '#cartTotal', '$210');
   noErrors(page);
 });
 

@@ -167,6 +167,7 @@ async function main() {
     promos: [],            // 優惠清單
     vendors: [],           // 公司名單 [{ id, name }]
     activePromoId: null,   // 目前開著哪一個優惠（一次只開一個）
+    mode: null,            // 現在是零售還是批發、選了哪一家公司（收銀頁管，見 view-checkout.js 的 modeOf）
     tab: 'checkout',
     settings: {
       sound: await store.getMeta('sound', true),
@@ -223,7 +224,7 @@ async function main() {
       ctx.emit('promos');
     },
 
-    // 名單真的有變才通知：別台改任何共用的設定都會走到這裡，不能每次都把正在打的專屬價、選公司的選單重畫。
+    // 名單真的有變才通知：別台改任何共用的設定都會走到這裡，不能每次都把正在打的專案價、選公司的選單重畫。
     reloadVendors: async function () {
       const before = JSON.stringify(state.vendors);
       state.vendors = await store.getVendors();

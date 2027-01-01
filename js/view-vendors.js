@@ -1,7 +1,31 @@
-// 公司名單（批發的客戶）：更多頁的清單，以及新增、改名、刪除的視窗（收銀頁、商品表單也會開）。
+// 公司名單（批發的客戶）：更多頁的清單、新增改名刪除的視窗，以及各頁共用的「選公司」選單。
 
 import { uid, cleanVendorName } from './core.js';
 import { $, h, clear, toast, openDialog, closeDialog, confirmBox, isSubmitEnter } from './ui.js';
+
+const NEW_VENDOR = '+';   // 選單最後一項「新增公司」的值（公司的編號不會有這個字）
+
+// 選公司的選單（收銀頁、商品頁、商品表單共用）。最後一項是「＋ 新增公司」，加好就直接選上它，按取消就維持原本那一家。
+// onPick(公司編號)：使用者選了哪一家（空白是不選）。
+// 回傳 show(編號, 還沒選的時候寫什麼, 每家寫什麼)：照現在的名單重畫；第三個省略就只寫公司名稱。
+export function vendorMenu(ctx, select, onPick) {
+  let shown = '';
+  select.addEventListener('change', function () {
+    if (select.value !== NEW_VENDOR) { onPick(select.value); return; }
+    select.value = shown;
+    ctx.vendors.openNew(function (v) { onPick(v.id); });
+  });
+  return function (id, blank, textOf) {
+    shown = id;
+    clear(select);
+    select.appendChild(h('option', { value: '', text: blank }));
+    ctx.state.vendors.forEach(function (v) {
+      select.appendChild(h('option', { value: v.id, text: textOf ? textOf(v) : v.name }));
+    });
+    select.appendChild(h('option', { value: NEW_VENDOR, text: '＋ 新增公司' }));
+    select.value = id;
+  };
+}
 
 export function initVendors(ctx) {
   const dlg = $('#dlgVendor');
@@ -71,7 +95,7 @@ export function initVendors(ctx) {
     if (!target) return;
     const yes = await confirmBox({
       title: '刪除「' + target.name + '」？',
-      message: '之後不能再選這家公司，它的專屬價也不再使用。以前的出貨紀錄和未收款都還在。',
+      message: '之後不能再選這家公司，它的專案價也不再使用。以前的出貨紀錄和未收款都還在。',
       okText: '刪除',
       danger: true
     });
