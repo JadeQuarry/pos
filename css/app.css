@@ -1368,6 +1368,8 @@ html:not([data-ready]) #app { visibility: hidden; }
 .tile .price-kind + .tile-foot { margin-top: 0; padding-top: 0; }
 .tile.picked .price-ref { color: var(--ink); }
 /* 商品頁選了公司：大字是這家實際用的價錢，下面小字對照。 */
+.field label .price-tag { display: inline-block; }
+#pfVendorPrice { color: var(--deal); font-weight: 700; }
 .row-used { display: flex; align-items: center; justify-content: flex-end; }
 .row-used b { margin-left: 8px; font-size: 25px; line-height: 1.2; }
 .row-used.own b { color: var(--deal); }

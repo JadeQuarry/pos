@@ -478,7 +478,8 @@ test('批發的商品頁：選公司之後，牌價旁邊多出這家公司的�
   await tab(page, 'products');
   await waitVisible(page, '#prodWs');
   await waitText(page, '#prodVendor option:checked', '請選擇');
-  await waitText(page, figures('a'), '$350庫存 5');                        // 還沒選公司：只有牌價
+  await waitText(page, figures('a'), '牌價$350庫存 5');                    // 還沒選公司：只有牌價
+  await shot(page, '標示-沒選公司');
   await tab(page, 'checkout');
   await page.locator('#wsVendor').selectOption({ label: '阿明商行' });
   await scan(page, TOTE.barcode);
@@ -488,6 +489,11 @@ test('批發的商品頁：選公司之後，牌價旁邊多出這家公司的�
   await waitText(page, figures('a'), '專案價$200牌價 $350庫存 5');
   await waitText(page, figures('c'), '牌價$150沒設專案價庫存 12');
   await shot(page, '商品頁');
+  await page.locator('#prodList .row[data-id="a"] .row-main').click();
+  await waitVisible(page, '#dlgProduct');
+  assert.deepEqual(await page.locator('#dlgProduct .price-tag').allTextContents(), ['牌價', '專案價']);
+  await shot(page, '標示-修改商品');
+  await saveProduct(page);
 
   await page.locator('#prodVendor').selectOption({ label: '大同行' });
   await waitText(page, figures('a'), '專案價$180牌價 $350庫存 5');
@@ -830,9 +836,9 @@ test('收銀清單和選商品：選了公司才標「專案價」「牌價」�
   }
   await tab(page, 'checkout');
   await scan(page, TOTE.barcode);
-  await waitCount(page, '.price-tag', 0);
+  await waitCount(page, '#cartLines .price-tag, #pickerList .price-tag', 0);
   await setMode(page, 'wholesale');
-  await waitCount(page, '.price-tag', 0);                // 還沒選公司
+  await waitCount(page, '#cartLines .price-tag, #pickerList .price-tag', 0);                // 還沒選公司
   await page.locator('#wsVendor').selectOption({ label: '阿明商行' });
   const kind = (id) => '#cartLines .line[data-key="p:' + id + '"] .price-kind';
   await waitText(page, kind('a'), '專案價牌價 $350');
@@ -858,7 +864,7 @@ test('收銀清單和選商品：選了公司才標「專案價」「牌價」�
   await shot(page, '標示-收銀');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 360));
   await setMode(page, 'retail');
-  await waitCount(page, '.price-tag', 0);
+  await waitCount(page, '#cartLines .price-tag, #pickerList .price-tag', 0);
   noErrors(page);
 });
 

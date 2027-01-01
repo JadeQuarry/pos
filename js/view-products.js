@@ -60,9 +60,10 @@ export function initProducts(ctx) {
     render();
   });
 
-  // 價錢：選了公司，大字是這家實際用的價錢，前面標出是專案價還是牌價，下面小字對照；沒選公司就只有牌價。
+  // 價錢：選了公司，大字是這家實際用的價錢，前面標出是專案價還是牌價，下面小字對照。批發還沒選公司只有牌價，也標出來；零售不標。
   function pricesOf(p) {
-    if (!vendorNow()) return [h('span', { class: 'row-price num', text: money(p.price) })];
+    if (!ctx.state.mode.wholesale) return [h('span', { class: 'row-price num', text: money(p.price) })];
+    if (!vendorNow()) return [h('span', { class: 'row-used' }, [priceTag('牌價'), h('b', { class: 'num', text: money(p.price) })])];
     const own = vendorPrice(p, vendorNow());
     return [
       h('span', { class: 'row-used' + (own === null ? '' : ' own') }, [
