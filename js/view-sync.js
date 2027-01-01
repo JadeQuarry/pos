@@ -178,9 +178,22 @@ export function describeSync(st, online) {
   } else {
     parts.push('已同步' + (st.lastSyncAt ? '（' + timeOf(st.lastSyncAt) + '）' : '') + '。');
   }
+  return parts.join('') + extraNotes(st);
+}
+
+// 不管同步得順不順利都要提醒的事。
+function extraNotes(st) {
+  const parts = [];
   if (st.clockOff) parts.push('這台裝置的時間和雲端差了 5 分鐘以上，請檢查日期與時間設定；時間不準的話，「以比較晚修改的為準」會判斷錯。');
   if (st.skipped.length > 0) parts.push('有 ' + st.skipped.length + ' 筆資料內容太長，沒有上傳。');
   return parts.join('');
+}
+
+// 「更多 → 多台共用」最下面那一行。正常時（含每分鐘一次的同步）不寫，上面的「上次同步」已經說了；有事要說才寫。
+export function statusLine(st, online) {
+  const c = chipOf(st, online);
+  const quiet = c.kind === 'ok' || (st.state === 'syncing' && progressText(st) === '');
+  return quiet ? extraNotes(st) : describeSync(st, online);
 }
 
 // 把文字畫成 QR 碼。每一格是整數個像素，邊緣才不會糊。
@@ -325,8 +338,9 @@ export function initSync(ctx) {
       $('#syncRoleNote').textContent = (cashier ? '這台只能零售結帳，看得到今天的零售。要改的話，請擁有人' : '這台什麼都能做。要改的話，') + '到試算表「裝置-POS」分頁改「權限」。';
       $('#syncGate').hidden = !gated;
       $('#syncGate').textContent = gated ? describeGate(acc, st.pending, true) : '';
-      $('#syncStatus').hidden = gated;
-      $('#syncStatus').textContent = gated ? '' : describeSync(st, online());
+      const line = gated ? '' : statusLine(st, online());
+      $('#syncStatus').hidden = line === '';
+      $('#syncStatus').textContent = line;
       // 收銀的裝置不能自己解除連結（解除之後就不再上傳）；已經被取消、移除的才可以。
       $('#btnSyncUnlink').hidden = cashier && !gated;
       $('#syncHeldNote').hidden = st.held === 0;
