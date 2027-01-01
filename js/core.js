@@ -80,6 +80,11 @@ export function shiftDay(day, delta) {
   return dayKey(d.getTime());
 }
 
+// 從 from 到 to 隔幾天（都是 'YYYY-MM-DD'）。
+export function daysBetween(from, to) {
+  return Math.round((Date.parse(to) - Date.parse(from)) / 86400000);
+}
+
 export function monthStart(day) {
   return day.slice(0, 8) + '01';
 }
@@ -488,6 +493,56 @@ export function findWholesale(sales, query, filter) {
   const owing = list.filter(isOwed);
   const sum = function (some) { return some.reduce(function (n, s) { return n + wholesaleBill(s).left; }, 0); };
   return { list: list, count: owing.length, owed: sum(owing), back: sum(owing.filter(isReturn)) };
+}
+
+// 這家公司各品項出了幾個、退了幾個、店面還有幾個（出貨減退貨；店家賣掉幾個系統不知道，沒有扣）。作廢的不算。
+// 自訂品項不列：沒有商品可以對，退貨時也拿它記少付的差額。名稱用現在的，商品刪掉了就用最近一張單上的。
+// 回傳 { rows: [{ id, name, out, back, left }] 照品名排, out, back, left 合計, lastShip 最近的出貨日（沒有是空白）, perMonth }。
+// perMonth：估計每 30 天賣幾個，當作再次補貨時前面的貨大致賣完了：最後一次出貨之前出的，扣掉到那天為止退的，除以第一次到最後一次隔的天數。
+// 出貨不到 3 天，或前後不到 28 天，估不準，是 null。
+export function vendorStock(sales, vendorId, products) {
+  const names = Object.create(null);
+  products.forEach(function (p) { names[p.id] = p.name; });
+  const byId = Object.create(null);
+  const moves = [];         // 每張單：{ day 日期, out 出貨, back 退貨 }
+  sales.forEach(function (s) {
+    if (!isWholesale(s) || s.voided || s.wholesale.vendorId !== vendorId) return;
+    const inside = wholesaleBill(s).back;   // 1.8.0 在出貨單裡退的
+    const day = s.wholesale.shipDay;
+    const move = { day: day, out: 0, back: 0 };
+    moves.push(move);
+    s.items.forEach(function (it, n) {
+      if (!it.productId) return;
+      const row = byId[it.productId] || (byId[it.productId] = { id: it.productId, name: '', out: 0, back: 0, left: 0, at: -1 });
+      if (s.time > row.at) { row.at = s.time; row.name = it.name; }
+      const out = Math.max(it.qty, 0);
+      const back = Math.max(-it.qty, 0) + inside[n];
+      row.out += out;
+      row.back += back;
+      move.out += out;
+      move.back += back;
+    });
+  });
+  const sum = { rows: [], out: 0, back: 0, left: 0, lastShip: '', perMonth: null };
+  Object.keys(byId).forEach(function (id) {
+    const r = byId[id];
+    const row = { id: id, name: names[id] || r.name, out: r.out, back: r.back, left: r.out - r.back };
+    sum.rows.push(row);
+    sum.out += row.out;
+    sum.back += row.back;
+    sum.left += row.left;
+  });
+  sum.rows.sort(byName);
+  const days = moves.filter(function (m) { return m.out > 0; }).map(function (m) { return m.day; }).sort();
+  if (days.length === 0) return sum;
+  const last = days[days.length - 1];
+  const span = daysBetween(days[0], last);
+  sum.lastShip = last;
+  if (new Set(days).size >= 3 && span >= 28) {
+    const sold = moves.reduce(function (n, m) { return n + (m.day < last ? m.out : 0) - (m.day <= last ? m.back : 0); }, 0);
+    sum.perMonth = Math.round(Math.max(sold, 0) * 30 / span);
+  }
+  return sum;
 }
 
 // ---------- 裝置名稱 ----------

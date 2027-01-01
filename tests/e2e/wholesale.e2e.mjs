@@ -244,11 +244,11 @@ test('「更多」的公司名單：公司再多也只有一行，寫著有幾�
   assert.equal(await page.locator('#vdName').inputValue(), '');
   await page.locator('#vdCancel').click();
 
-  await page.locator(rows + ' button').click();
+  await page.locator(rows + ' .btn').click();
   await waitText(page, '#vdTitle', '修改公司');
   await nameCompany(page, '龍門貿易');
   await waitText(page, rows + ' b', '龍門貿易');
-  await page.locator(rows + ' button').click();
+  await page.locator(rows + ' .btn').click();
   await page.locator('#vdDelete').click();
   await page.locator('#btnConfirmOk').click();
   await waitHidden(page, '#dlgVendor');
@@ -257,6 +257,67 @@ test('「更多」的公司名單：公司再多也只有一行，寫著有幾�
   await waitText(page, '#vendorCount', '30 家');
   await openCompanies(page);                                  // 再打開是全部，不是上次搜尋的
   await waitCount(page, rows, 30);
+  noErrors(page);
+});
+
+test('公司名單點公司名稱：看各品項的出貨、退貨、店面庫存；品項很多也放得下；「修改」照舊', async () => {
+  const page = await h.open(PHONE, [TOTE, COASTER], scale);
+  await addCompany(page, '阿明商行');
+  const names = '#vendorList .vendor-open';
+  const table = () => page.locator('#vendorStockTable tr').evaluateAll((trs) => trs.slice(1).map((tr) => Array.from(tr.children, (c) => c.textContent).join(' ')));
+  await openCompanies(page);
+  await page.locator(names).click();
+  await waitText(page, '#vendorStockTitle', '阿明商行');
+  await waitVisible(page, '#vendorStockEmpty');
+  await waitHidden(page, '#vendorStockTable');
+  await page.locator('#btnVendorStockClose').click();
+  await closeCompanies(page);
+
+  await setMode(page, 'wholesale');
+  const send = async (key, codes) => {
+    await page.locator('#wsVendor').selectOption({ label: '阿明商行' });
+    for (const code of codes) await scan(page, code);
+    await submit(page, key);
+    await lastToast(page, (key === SHIP ? '已出貨給「阿明商行」，$1,050' : '「阿明商行」已退貨，$350') + ' 未結清');
+  };
+  await send(SHIP, [TOTE.barcode, TOTE.barcode, TOTE.barcode]);
+  await send(BACK, [TOTE.barcode]);
+  await openCompanies(page);
+  await page.locator(names).click();
+  await waitVisible(page, '#vendorStockTable');
+  assert.deepEqual(await table(), ['帆布提袋 3 1 2', '合計 3 1 2']);
+  assert.deepEqual(await page.locator('#vendorStockFacts b').allTextContents(), ['33%', '今天', '資料還不夠']);
+
+  // 很多品項、退得比出貨多：表頭、合計、關閉一直看得到，左右不會超出。
+  await page.evaluate(async () => {
+    const store = await (await import('./js/store.js')).openStore();
+    const core = await import('./js/core.js');
+    const id = (await store.getVendors())[0].id;
+    const make = (n, qty, isReturn) => store.createSale({
+      cart: core.addProduct(core.emptyCart(), { id: 'x' + n, barcode: '', name: '很長很長的品名要換行的商品 ' + n, category: '', price: 10 }, qty), time: Date.now() + n,
+      wholesale: { vendorId: id, vendorName: '阿明商行', shipDay: '2026-12-25', isReturn }
+    });
+    for (let n = 10; n < 40; n++) await make(n, 1000, false);
+    await make(40, 5, true);
+  });
+  await page.reload();
+  await ready(page);
+  await openCompanies(page);
+  await page.locator(names).click();
+  await waitCount(page, '#vendorStockRows tr', 32);
+  await waitText(page, '#vendorStockRows .short', '\u22125');
+  for (const at of [0, 9999]) {
+    await page.locator('#vendorStockBody').evaluate((el, y) => { el.scrollTop = y; }, at);
+    for (const key of ['#vendorStockTable thead th >> nth=0', '#vendorStockSum td >> nth=2', '#btnVendorStockClose']) {
+      const box = await page.locator(key).boundingBox();
+      const body = await page.locator('#dlgVendorStock').boundingBox();
+      assert.ok(box.y >= body.y && box.y + box.height <= body.y + body.height && box.x + box.width <= body.x + body.width, key);
+    }
+  }
+  assert.ok(await page.locator('#vendorStockBody').evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await page.locator('#btnVendorStockClose').click();
+  await page.locator('#vendorList .btn').click();
+  await waitText(page, '#vdTitle', '修改公司');
   noErrors(page);
 });
 
@@ -313,17 +374,17 @@ test('公司用縣市分地區：新增、修改時用選的；名單和選公�
   // 把未分類的一家一家分好：分好就從畫面上拿掉，全部分完回到全部地區。
   await page.locator('#vendorArea').selectOption({ label: '未分類（2）' });
   await waitCount(page, rows, 2);
-  await page.locator(rows + ' button').first().click();
+  await page.locator(rows + ' .btn').first().click();
   assert.equal(await page.locator('#vdArea').inputValue(), '');
   assert.equal(await focused(), 'dlgVendor');                 // 修改時不跳出鍵盤，才不會擋住地區
   await fill('', '高雄市');
   assert.deepEqual(await shown(), ['未分類（1）', '小森雜貨']);
-  await page.locator(rows + ' button').first().click();
+  await page.locator(rows + ' .btn').first().click();
   await fill('', '台北市');
   const all = ['台北市（2）', '大同行', '小森雜貨', '台中市（3）', '天天百貨', '阿明商行', '龍門商號', '高雄市（1）', '丁丁文具', '花蓮縣（1）', '光復書局'];
   assert.deepEqual(await shown(), all);
   assert.equal(await page.locator('#vendorArea').inputValue(), '*');
-  await page.locator(rows, { hasText: '丁丁文具' }).locator('button').click();      // 修改時是原本選的地區
+  await page.locator(rows, { hasText: '丁丁文具' }).locator('.btn').click();      // 修改時是原本選的地區
   assert.equal(await page.locator('#vdArea').inputValue(), '高雄市');
   await page.locator('#vdCancel').click();
   await closeCompanies(page);

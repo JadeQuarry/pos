@@ -1,6 +1,6 @@
-// 公司名單（批發的客戶）：更多頁的那一行、打開的名單、新增修改刪除的視窗，以及各頁共用的「選公司」選單。
+// 公司名單（批發的客戶）：更多頁的那一行、打開的名單、一家公司的出貨退貨與店面庫存、新增修改刪除的視窗，以及各頁共用的「選公司」選單。
 
-import { uid, cleanVendorName, findVendors, vendorsByArea, AREAS } from './core.js';
+import { uid, cleanVendorName, findVendors, vendorsByArea, vendorStock, dayKey, daysBetween, AREAS } from './core.js';
 import { $, h, clear, toast, openDialog, closeDialog, confirmBox, isSubmitEnter } from './ui.js';
 
 const NEW_VENDOR = '+';   // 選單最後一項「新增公司」的值（公司的編號不會有這個字）
@@ -49,6 +49,9 @@ export function initVendors(ctx) {
   let editing = null;
   let onSaved = null;
   let saving = false;
+  const dlgStock = $('#dlgVendorStock');
+  let stockOf = null;       // 正在看哪一家的店面庫存
+  let stockTurn = 0;
 
   // 「更多」只寫有幾家，名單在自己的視窗裡：公司再多，「更多」也不會變長。
   function render() {
@@ -65,7 +68,7 @@ export function initVendors(ctx) {
       if (split) list.appendChild(h('li', { class: 'vendor-area', text: areaText(g) }));
       g.list.forEach(function (v) {
         list.appendChild(h('li', { class: 'vendor-row', dataset: { id: v.id } }, [
-          h('b', { text: v.name }),
+          h('button', { type: 'button', class: 'vendor-open', 'aria-label': v.name + '，看出貨、退貨、店面庫存' }, [h('b', { text: v.name })]),
           h('button', { type: 'button', class: 'btn', text: '修改', 'aria-label': '修改 ' + v.name })
         ]));
       });
@@ -90,6 +93,62 @@ export function initVendors(ctx) {
     search.value = '';
     area = value;
     render();
+  }
+
+  // ---------- 一家公司的出貨、退貨、店面庫存 ----------
+
+  function openStock(vendor) {
+    stockOf = vendor;
+    // 先清空：上一家的數字不能在讀取的時候留在畫面上。
+    clear($('#vendorStockRows'));
+    $('#vendorStockFacts').hidden = $('#vendorStockTable').hidden = $('#vendorStockEmpty').hidden = true;
+    $('#vendorStockTitle').textContent = vendor.name;
+    openDialog(dlgStock);
+    $('#vendorStockBody').scrollTop = 0;
+    renderStock();
+  }
+
+  async function renderStock() {
+    const id = stockOf.id;
+    const turn = ++stockTurn;
+    let sales;
+    try {
+      sales = await ctx.store.getAllSales();
+    } catch (e) {
+      toast('讀取失敗：' + e.message, 'error');
+      return;
+    }
+    if (turn !== stockTurn) return;   // 讀的時候又換了一家，或有更新的
+    const now = ctx.state.vendors.filter(function (v) { return v.id === id; })[0] || stockOf;
+    const sum = vendorStock(sales, id, ctx.state.products);
+    $('#vendorStockTitle').textContent = now.name;
+    $('#vendorStockArea').textContent = now.area || '';
+    const body = $('#vendorStockRows');
+    clear(body);
+    sum.rows.forEach(function (r) { body.appendChild(stockRow(r.name, r)); });
+    const foot = $('#vendorStockSum');
+    clear(foot);
+    foot.appendChild(stockRow('合計', sum));
+    $('#vendorStockRate').textContent = sum.out > 0 ? Math.round(sum.back * 100 / sum.out) + '%' : '—';
+    $('#vendorStockLast').textContent = sum.lastShip === '' ? '—' : agoText(sum.lastShip);
+    $('#vendorStockPace').textContent = sum.perMonth === null ? '資料還不夠' : '約 ' + sum.perMonth + ' 個';
+    $('#vendorStockFacts').hidden = $('#vendorStockTable').hidden = sum.rows.length === 0;
+    $('#vendorStockEmpty').hidden = sum.rows.length > 0;
+  }
+
+  // 出貨日可以自己選，選到以後的日期就直接寫日期。
+  function agoText(day) {
+    const n = daysBetween(day, dayKey(Date.now()));
+    return n < 0 ? day : n === 0 ? '今天' : n + ' 天前';
+  }
+
+  function stockRow(name, r) {
+    return h('tr', {}, [
+      h('th', { scope: 'row', text: name }),
+      h('td', { class: 'num', text: String(r.out) }),
+      h('td', { class: 'num', text: String(r.back) }),
+      h('td', { class: 'num left' + (r.left < 0 ? ' short' : ''), text: String(r.left).replace('-', '−') })
+    ]);
   }
 
   function setError(text) {
@@ -155,8 +214,16 @@ export function initVendors(ctx) {
     const row = e.target.closest('.vendor-row');
     if (!row) return;
     const found = ctx.state.vendors.filter(function (v) { return v.id === row.getAttribute('data-id'); })[0];
-    if (found) open(found);
+    if (!found) return;
+    if (e.target.closest('.btn')) open(found);
+    else openStock(found);
   });
+  $('#btnVendorStockClose').addEventListener('click', function () { closeDialog(dlgStock); });
+  // 看著的時候別台出貨、退貨、作廢，改了公司或商品名稱：數字跟著換。
+  ['sales', 'products', 'vendors'].forEach(function (name) {
+    ctx.on(name, function () { if (dlgStock.open) renderStock(); });
+  });
+  ctx.on('role', function () { if (ctx.isCashier()) closeDialog(dlgStock); });
   $('#btnVendors').addEventListener('click', function () {
     showArea(ALL_AREAS);
     openDialog(dlgList);

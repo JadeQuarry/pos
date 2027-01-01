@@ -1333,6 +1333,21 @@ html:not([data-ready]) #app { visibility: hidden; }
 /* 地區的標題捲到最上面就停住，往下捲也知道現在看的是哪一區。 */
 .vendor-area { position: sticky; top: 0; z-index: 1; padding: 4px 8px; background: var(--paper-shade); color: var(--ink-soft); font-size: 14px; font-weight: 700; line-height: 22px; }
 .vendor-area + .vendor-row { border-top: 0; }
+.vendor-open { flex: 1; min-width: 0; display: flex; align-items: center; min-height: 44px; margin-right: 8px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.vendor-open::after { content: ""; flex: none; width: 8px; height: 8px; margin: 0 8px; border: solid var(--ink-soft); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+/* 一家公司的店面庫存：表頭和合計停在上下，中間捲。 */
+.stock-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.stock-facts { margin: 0 0 14px; padding: 0 0 10px; border-top: 0; border-bottom: 1px dashed var(--rule); }
+.stock-table { width: 100%; border-collapse: separate; border-spacing: 0; }
+.stock-table th, .stock-table td { padding: 10px 0 10px 10px; border-top: 1px solid var(--rule); text-align: right; }
+.stock-table th:first-child { width: 100%; padding-left: 0; font-weight: 500; text-align: left; overflow-wrap: anywhere; }
+.stock-table thead th { position: sticky; top: 0; padding-top: 4px; padding-bottom: 6px; border-top: 0; border-bottom: 1px solid var(--ink); background: var(--paper); color: var(--ink-soft); font-size: 14px; font-weight: 400; white-space: nowrap; }
+.stock-table tbody tr:first-child > * { border-top: 0; }
+.stock-table td { font-size: 22px; line-height: 1.2; }
+.stock-table .left { font-size: 27px; }
+.stock-table .short { color: var(--alert); }
+.stock-table tfoot > tr > * { position: sticky; bottom: 0; border-top-color: var(--ink); background: var(--paper); }
+.stock-note { padding: 8px 0; }
 .vendor-row b { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
 .vendor-price { display: flex; }
 .vendor-price select { flex: 1; min-width: 0; margin-right: 10px; }

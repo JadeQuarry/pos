@@ -6,7 +6,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openStore } from '../js/store.js';
-import { emptyCart, addProduct, addCustomItem, setPrice, wholesalePrice, repriceCart, AREAS, vendorsByArea, findVendors, findWholesale, wholesaleBill, isReturn, isOwed, isDay } from '../js/core.js';
+import { emptyCart, addProduct, addCustomItem, setPrice, wholesalePrice, repriceCart, AREAS, vendorsByArea, findVendors, findWholesale, wholesaleBill, vendorStock, isReturn, isOwed, isDay } from '../js/core.js';
 import { isSaleRecord, dailySummary, dailySummaryCsv, salesListCsv, salesDetailCsv, parseCsv } from '../js/csv.js';
 import { saleDoc, settingDoc, laterSettle } from '../js/sync-core.js';
 import { gs } from './mock-cloud.mjs';
@@ -888,4 +888,53 @@ test('以前畫的「商品」分頁標題還是「單價」：照樣認得，�
   sync(g, VENDORS);
   assertShape(g, ['大同行', '阿明商行'], 2, []);
   noProblem(g);
+});
+
+// ---------- 各公司的店面庫存 ----------
+
+test('店面庫存：同一家的出貨、退貨照品項加總；作廢的、別家的、零售的、自訂品項不算', async () => {
+  const store = await fresh();
+  await shipTwo(store);                       // 提袋 3、杯子 2
+  await giveBack(store, T + DAY);             // 退提袋 2、杯子 1
+  await ship(store, T + 2 * DAY, 4);          // 提袋 4
+  const gone = await ship(store, T + 3 * DAY, 9);
+  await store.voidSale(gone.id, T + 3 * DAY + 1);
+  await store.createSale({ cart: addProduct(emptyCart(), TOTE, 7), time: T, wholesale: { vendorId: 'v2', vendorName: '大同行', shipDay: '2026-12-30' } });
+  await store.createSale({ cart: addProduct(emptyCart(), TOTE, 1), time: T, payMethod: 'cash', paid: 350 });
+  await store.createSale({ cart: addCustomItem(emptyCart(), '少付的差額', 50), time: T, wholesale: Object.assign({ isReturn: true }, WS) });
+  const sales = await store.getAllSales();
+  assert.deepEqual(vendorStock(sales, 'v1', [TOTE, MUG]), {
+    rows: [{ id: 'a', name: '帆布提袋', out: 7, back: 2, left: 5 }, { id: 'c', name: '隨行杯', out: 2, back: 1, left: 1 }], out: 9, back: 3, left: 6, lastShip: '2026-12-30', perMonth: null
+  });
+  assert.deepEqual(vendorStock(sales, 'v2', [TOTE]).rows, [{ id: 'a', name: '帆布提袋', out: 7, back: 0, left: 7 }]);
+  assert.deepEqual(vendorStock(sales, 'v9', [TOTE]), { rows: [], out: 0, back: 0, left: 0, lastShip: '', perMonth: null });
+});
+
+test('店面庫存：1.8.0 在出貨單裡退的也算；商品改名用新的，刪掉了用單上的；退得比出貨多是負的', async () => {
+  const store = await fresh();
+  const sale = await shipTwo(store);
+  const old = Object.assign({}, sale, { settle: { paidAt: null, at: T + 5, log: [{ at: T + 5, paid: 0, back: [{ n: 0, q: 2 }] }] } });
+  assert.deepEqual(vendorStock([old], 'v1', [Object.assign({}, TOTE, { name: '大提袋' })]).rows.map((r) => [r.name, r.out, r.back, r.left]),
+    [['大提袋', 3, 2, 1], ['隨行杯', 2, 0, 2]]);
+  const back = await giveBack(store, T + DAY);
+  assert.deepEqual(vendorStock([back], 'v1', []).rows.map((r) => [r.name, r.left]), [['帆布提袋', -2], ['隨行杯', -1]]);
+});
+
+test('估計每月賣出：最後一次出貨之前出的，扣掉到那天為止退的；出貨不到 3 天、前後不到 28 天不估', async () => {
+  const store = await fresh();
+  let n = 0;
+  const move = (day, qty, isReturn) => store.createSale({ cart: addProduct(emptyCart(), TOTE, qty), time: T + ++n, wholesale: { vendorId: 'v1', vendorName: '阿明商行', shipDay: day, isReturn } });
+  const pace = async () => { const s = vendorStock(await store.getAllSales(), 'v1', [TOTE]); return [s.lastShip, s.perMonth]; };
+  await move('2026-10-01', 20);
+  await move('2026-10-21', 20);
+  assert.deepEqual(await pace(), ['2026-10-21', null], '只出貨 2 天');
+  await move('2026-10-28', 10);
+  assert.deepEqual(await pace(), ['2026-10-28', null], '前後只有 27 天');
+  await move('2026-10-28', 2, true);
+  await move('2026-11-30', 30);
+  assert.deepEqual(await pace(), ['2026-11-30', 24], '60 天賣了 20＋20＋10−2 ＝ 48 個');
+  await move('2026-12-05', 9, true);
+  assert.deepEqual(await pace(), ['2026-11-30', 24], '最後一次出貨之後才退的，是還沒估進去的那一批');
+  await move('2026-11-01', 90, true);
+  assert.deepEqual(await pace(), ['2026-11-30', 0], '退得比出貨多，不會是負的');
 });
