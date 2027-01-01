@@ -1,7 +1,7 @@
 // 多台共用的規則：連結碼、每一份資料的格式、庫存怎麼從交易算出來。
 // 純邏輯，不碰畫面、資料庫與網路；裝置與雲端小程式用的是同一套格式。
 
-import { cleanArea, cleanDeviceName, DEVICE_NAME_MAX, isWholesale, isReturn, isSettled, wholesaleBill } from './core.js';
+import { cleanArea, cleanDeviceName, DEVICE_NAME_MAX, isWholesale, isReturn, isSettled, stageOf, stageName, wholesaleBill } from './core.js';
 
 export const MAX_DOC_CHARS = 200000;   // 一份資料轉成文字後的上限
 export const PUSH_LIMIT = 100;         // 一次最多上傳幾份
@@ -113,7 +113,7 @@ function dollars(n) {
 function wholesaleText(sale) {
   const bill = wholesaleBill(sale);
   return (isReturn(sale) ? ' 退貨 ' : ' 出貨 ') + sale.wholesale.vendorName + (bill.backTotal > 0 ? ' 單裡退貨 $' + bill.backTotal : '') +
-    (isSettled(sale) ? ' 已結清' : ' 未結清 ' + dollars(bill.left));
+    ' ' + stageName(stageOf(sale)) + (isSettled(sale) ? '' : ' ' + dollars(bill.left));
 }
 
 // 兩份收款紀錄（sale.settle），x 是不是比 y 晚改。同一時間改的以已結清的為準，再一樣就比內容：各台都會選到同一份。

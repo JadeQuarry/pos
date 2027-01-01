@@ -3,7 +3,7 @@
 import {
   cashierCart, emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, setLineLoc,
   searchProducts, orderProducts, mergeOrder, starFirst, isStarred, categoriesOf, CART_STORAGE_KEY,
-  MODE_STORAGE_KEY, dayKey, isDay, vendorPrice, wholesalePrice, repriceCart
+  MODE_STORAGE_KEY, dayKey, isDay, vendorPrice, wholesalePrice, repriceCart, STAGES, stageName
 } from './core.js';
 import { initArrange, canArrange } from './arrange.js';
 import { lineTag, priceCart } from './promo.js';
@@ -188,7 +188,7 @@ export function initCheckout(ctx) {
     if (document.visibilityState === 'visible') renderMode();
   });
 
-  // 批發的「出貨」「退貨」：清單記成一張單，不收錢。確認時可以順便勾「已結清」，沒勾就先記未結清。
+  // 批發的「出貨」「退貨」：清單記成一張單，不收錢。確認時順便選狀態，沒選就是待請款。
   async function ship(isReturn) {
     const vendor = vendorNow();
     if (!vendor) { toast('請先選公司', 'warn'); wsVendor.focus(); return; }
@@ -202,21 +202,21 @@ export function initCheckout(ctx) {
       const answer = await confirmBox({
         title: isReturn ? '「' + vendor.name + '」退貨？' : '出貨給「' + vendor.name + '」？',
         message: verb + '日 ' + shipDay + '\n' + totals.qty + ' 件，合計 ' + money(totals.total),
-        check: { text: '已結清', hint: '沒勾就先記「未結清」，之後在紀錄頁勾。' },
+        choice: { label: '狀態', options: STAGES, hint: '之後在紀錄頁可以改。' },
         okText: '確定' + verb
       });
       if (!answer) return;
       const sale = await ctx.store.createSale({
         cart: sold,
         time: Date.now(),
-        wholesale: { vendorId: vendor.id, vendorName: vendor.name, shipDay: shipDay, isReturn: isReturn, settled: answer.checked },
+        wholesale: { vendorId: vendor.id, vendorName: vendor.name, shipDay: shipDay, isReturn: isReturn, stage: answer.choice },
         loc: ctx.currentLoc(),
         deviceName: ctx.sync.access().name
       });
       cart = emptyCart();
       setMode(modeOf(true));   // 還是批發；公司要重新選，免得下一張沿用這一家的價錢
       beep('ok');
-      toast((isReturn ? '「' + vendor.name + '」已退貨，' : '已出貨給「' + vendor.name + '」，') + money(totals.total) + (answer.checked ? ' 已結清' : ' 未結清'));
+      toast((isReturn ? '「' + vendor.name + '」已退貨，' : '已出貨給「' + vendor.name + '」，') + money(totals.total) + ' ' + stageName(answer.choice));
       ctx.afterSale(sale);
     } catch (e) {
       beep('error');

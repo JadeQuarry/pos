@@ -120,19 +120,24 @@ export function toast(message, kind) {
 export function confirmBox(opts) {
   return new Promise(function (resolve) {
     const dlg = $('#dlgConfirm');
-    const box = $('#confirmCheckBox');
+    const choices = $('#confirmChoices');
     const ok = $('#btnConfirmOk');
     const cancel = $('#btnConfirmCancel');
     let result = false;
     $('#confirmTitle').textContent = opts.title;
     $('#confirmMessage').textContent = opts.message || '';
-    $('#confirmCheck').hidden = !opts.check;
-    $('#confirmCheckText').textContent = opts.check ? opts.check.text : '';
-    $('#confirmCheckHint').textContent = opts.check ? opts.check.hint : '';
-    box.checked = false;
+    $('#confirmChoice').hidden = !opts.choice;
+    $('#confirmChoice').setAttribute('aria-label', opts.choice ? opts.choice.label : '');
+    $('#confirmChoiceHint').textContent = opts.choice ? opts.choice.hint : '';
+    clear(choices);
+    (opts.choice ? opts.choice.options : []).forEach(function (one, n) {
+      const radio = h('input', { type: 'radio', name: 'confirmChoice', value: one[0] });
+      radio.checked = n === 0;
+      choices.appendChild(h('label', { class: 'switch' }, [radio, h('span', { class: 'switch-text', text: one[1] })]));
+    });
     ok.textContent = opts.okText || '確定';
     ok.className = opts.danger ? 'btn danger' : 'btn primary';
-    function onOk() { result = opts.check ? { checked: box.checked } : true; closeDialog(dlg); }
+    function onOk() { result = opts.choice ? { choice: $('input:checked', choices).value } : true; closeDialog(dlg); }
     function onCancel() { closeDialog(dlg); }
     function onClose() {
       ok.removeEventListener('click', onOk);
