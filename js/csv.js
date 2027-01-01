@@ -1,6 +1,6 @@
 // CSV 的編碼與解析、各種匯出、商品匯入對應、每日彙總、備份格式。純邏輯，不碰畫面。
 
-import { PAY_METHODS, WHOLESALE_METHOD, OLD_PAY_METHODS, ALL_PAY_METHODS, isDay, isWholesale, isSettled, wholesaleBill, saleNet, payMethodOf, dayKey, timeText, dateTimeText, monthStart, validateProduct, toHalfWidth, cleanLoc, cleanDeviceName } from './core.js';
+import { PAY_METHODS, WHOLESALE_METHOD, OLD_PAY_METHODS, ALL_PAY_METHODS, isDay, isWholesale, isReturn, isSettled, wholesaleBill, saleNet, payMethodOf, dayKey, timeText, dateTimeText, monthStart, validateProduct, toHalfWidth, cleanLoc, cleanDeviceName } from './core.js';
 import { isPromo } from './promo.js';
 
 const BOM = '\uFEFF';
@@ -143,21 +143,29 @@ export function productsCsv(products, promos) {
   return toCsv(rows);
 }
 
-// 批發的欄位：匯出的期間裡有批發才多出來，放在最後。零售的那幾列留空。
-// 營業額 ＝ 合計 − 退貨金額 − 少收（結清時不收了的差額）。
-const WHOLESALE_HEAD = ['公司', '出貨日', '退貨金額', '少收', '結帳時間'];
+// 批發的欄位：匯出的期間裡有批發才多出來，放在最後。零售的那幾列留空。退貨單的件數與金額是負的，加總就是淨額。
+const WHOLESALE_HEAD = ['公司', '單別', '出貨/退貨日', '結清時間'];
+// 1.8.0 可以在出貨單裡退貨、差額不收：匯出的期間裡有這種單才多這兩欄。營業額 ＝ 合計 − 退貨金額 − 少收。
+const INSIDE_HEAD = ['退貨金額', '少收'];
 
-function wholesaleCells(sale) {
-  if (!isWholesale(sale)) return WHOLESALE_HEAD.map(function () { return ''; });
+function hasInside(sale) {
+  if (!isWholesale(sale)) return false;
   const bill = wholesaleBill(sale);
-  return [nameCell(sale.wholesale.vendorName), sale.wholesale.shipDay, bill.backTotal, bill.waived,
-    isSettled(sale) ? dateTimeText(sale.settle.paidAt) : ''];
+  return bill.backQty !== 0 || bill.waived !== 0;
+}
+
+function wholesaleCells(sale, inside) {
+  const head = inside ? WHOLESALE_HEAD.concat(INSIDE_HEAD) : WHOLESALE_HEAD;
+  if (!isWholesale(sale)) return head.map(function () { return ''; });
+  const bill = wholesaleBill(sale);
+  return [nameCell(sale.wholesale.vendorName), isReturn(sale) ? '退貨' : '出貨', sale.wholesale.shipDay,
+    isSettled(sale) ? dateTimeText(sale.settle.paidAt) : ''].concat(inside ? [bill.backTotal, bill.waived] : []);
 }
 
 export function salesDetailCsv(sales) {
-  const ws = sales.some(isWholesale);
+  const inside = sales.some(hasInside);
   const rows = [['單號', '日期', '時間', '狀態', '付款方式', '條碼', '品名', '分類', '單價', '數量', '小計',
-    '折扣', '折後小計', '優惠'].concat(LOC_HEAD, DEVICE_HEAD, ws ? ['退貨數量'] : [])];
+    '折扣', '折後小計', '優惠'].concat(LOC_HEAD, DEVICE_HEAD, inside ? ['退貨數量'] : [])];
   sales.forEach(function (s) {
     const back = isWholesale(s) ? wholesaleBill(s).back : [];
     s.items.forEach(function (it, n) {
@@ -166,7 +174,7 @@ export function salesDetailCsv(sales) {
         s.no, dayKey(s.time), timeText(s.time), statusText(s), s.payMethod,
         excelSafeCode(it.barcode), it.name, it.category, it.price, it.qty, it.subtotal,
         off, it.subtotal - off, off > 0 ? promoNameOf(s) : ''
-      ].concat(locCells(it.loc), [deviceCell(s)], ws ? [isWholesale(s) ? back[n] : ''] : []));
+      ].concat(locCells(it.loc), [deviceCell(s)], inside ? [isWholesale(s) ? back[n] : ''] : []));
     });
   });
   return toCsv(rows);
@@ -175,15 +183,16 @@ export function salesDetailCsv(sales) {
 // 「合計」是實際收的金額（折扣後）；折扣前的金額另列在「原價合計」。
 export function salesListCsv(sales) {
   const ws = sales.some(isWholesale);
+  const inside = sales.some(hasInside);
   const rows = [['單號', '日期', '時間', '狀態', '付款方式', '品項數', '件數', '合計', '實收', '找零',
-    '原價合計', '折扣', '優惠'].concat(LOC_HEAD, DEVICE_HEAD, ws ? WHOLESALE_HEAD : [])];
+    '原價合計', '折扣', '優惠'].concat(LOC_HEAD, DEVICE_HEAD, ws ? WHOLESALE_HEAD : [], inside ? INSIDE_HEAD : [])];
   sales.forEach(function (s) {
     const off = discountOf(s);
     rows.push([
       s.no, dayKey(s.time), timeText(s.time), statusText(s), s.payMethod,
       s.items.length, s.qty, s.total, isWholesale(s) ? wholesaleBill(s).paid : s.paid, s.change,
       s.total + off, off, off > 0 ? promoNameOf(s) : ''
-    ].concat(locCells(s.loc), [deviceCell(s)], ws ? wholesaleCells(s) : []));
+    ].concat(locCells(s.loc), [deviceCell(s)], ws ? wholesaleCells(s, inside) : []));
   });
   return toCsv(rows);
 }
@@ -196,7 +205,7 @@ export function dailySummary(sales) {
       d = byDay[s.day] = { day: s.day, count: 0, qty: 0, total: 0, byMethod: {}, voidCount: 0, voidTotal: 0, discount: 0 };
       ALL_PAY_METHODS.forEach(function (m) { d.byMethod[m] = 0; });
     }
-    const net = saleNet(s);      // 批發的退貨、少收，都算回出貨那一天
+    const net = saleNet(s);      // 退貨單是負的，從退貨那一天扣
     if (s.voided) {
       d.voidCount += 1;
       d.voidTotal += net.total;
@@ -215,7 +224,7 @@ export function dailySummaryCsv(sales) {
   const days = dailySummary(sales);
   // 批發與以前的付款方式：匯出的期間裡有金額才列出那一欄，這樣各欄加起來一定等於營業額。
   const methods = PAY_METHODS.concat([WHOLESALE_METHOD].concat(OLD_PAY_METHODS).filter(function (m) {
-    return days.some(function (d) { return d.byMethod[m] > 0; });
+    return days.some(function (d) { return d.byMethod[m] !== 0; });
   }));
   const rows = [['日期', '交易筆數', '銷售件數', '營業額'].concat(methods, ['作廢筆數', '作廢金額', '折扣合計'])];
   days.forEach(function (d) {
@@ -405,16 +414,19 @@ function wholesaleOk(s) {
       return !!one && whole(one.at) && one.at >= 1 && whole(one.paid) &&
         Array.isArray(one.back) && one.back.every(function (b) { return !!b && whole(b.n) && whole(b.q) && !!s.items[b.n]; });
     });
-  if (!shaped || !s.items.every(function (it) { return !!it && whole(it.price) && whole(it.qty); })) return false;
-  // 帳要對得起來：退的不比出貨多，收的不比應收多。
+  // 出貨單的數量都是正的，退貨單（1.9.0 起）都是負的，不會混在一張裡。
+  const sign = isReturn(s) ? -1 : 1;
+  if (!shaped || !s.items.every(function (it) { return !!it && whole(it.price) && whole(it.qty) && it.qty * sign > 0; })) return false;
+  // 帳要對得起來：單裡退的不比出貨多（退貨單不會再退），收的不比應收多。
   const bill = wholesaleBill(s);
-  return bill.paid >= 0 && bill.paid <= bill.due && bill.back.every(function (q, n) { return q >= 0 && q <= s.items[n].qty; });
+  return bill.paid * sign >= 0 && bill.paid * sign <= bill.due * sign &&
+    bill.back.every(function (q, n) { return q >= 0 && q <= Math.max(0, s.items[n].qty); });
 }
 
 export function isSaleRecord(s) {
   return !!s && typeof s === 'object' && typeof s.id === 'string' && Array.isArray(s.items) && s.items.length > 0 &&
     typeof s.total === 'number' && typeof s.time === 'number' && typeof s.day === 'string' &&
-    amountOk(s.discount) && amountOk(s.subtotal) && locOk(s.loc) && wholesaleOk(s) &&
+    amountOk(s.discount) && amountOk(isReturn(s) ? -s.subtotal : s.subtotal) && locOk(s.loc) && wholesaleOk(s) &&
     (absent(s.promo) || (typeof s.promo === 'object' && typeof s.promo.name === 'string')) &&
     s.items.every(function (it) {
       return !!it && amountOk(it.discount) && amountOk(it.gift) && locOk(it.loc);

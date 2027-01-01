@@ -95,7 +95,7 @@ export function initVendors(ctx) {
     if (!target) return;
     const yes = await confirmBox({
       title: '刪除「' + target.name + '」？',
-      message: '之後不能再選這家公司，它的專案價也不再使用。以前的出貨紀錄和未收款都還在。',
+      message: '之後不能再選這家公司，它的專案價也不再使用。以前的出貨、退貨和未結清的都還在。',
       okText: '刪除',
       danger: true
     });

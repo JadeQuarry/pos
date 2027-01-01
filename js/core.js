@@ -249,18 +249,20 @@ export function payMethodOf(name) {
 }
 
 // input：{ id, cart, payMethod, paid, time, seq, pricing, loc, wholesale }
-// wholesale：批發才有，{ vendorId, vendorName, shipDay }。這時不看付款方式與實收，記成還沒收款。
+// wholesale：批發才有，{ vendorId, vendorName, shipDay, isReturn 是不是退貨, settled 是不是已經結清 }。
+// 這時不看付款方式與實收；清單上的數量一律是正的，退貨單存的時候才變成負的。
 // pricing 是 priceCart 的結果（沒開優惠可省略）；loc 是結帳當下的位置（沒有可省略）。
 export function buildSale(input) {
   const cart = input.cart;
   if (!cart || cart.lines.length === 0) throw new Error('清單是空的');
   const ws = input.wholesale || null;
   if (ws && (typeof ws.vendorId !== 'string' || ws.vendorId === '' || cleanVendorName(ws.vendorName) === '')) throw new Error('請先選公司');
-  if (ws && !isDay(ws.shipDay)) throw new Error('請填出貨日');
+  if (ws && !isDay(ws.shipDay)) throw new Error('請填日期');
+  const sign = ws && ws.isReturn === true ? -1 : 1;
   const method = ws ? WHOLESALE_METHOD : payMethodOf(input.payMethod);
   const pricing = input.pricing || plainPricing(cart);
   checkPricing(cart, pricing);
-  const total = pricing.total;
+  const total = sign * pricing.total;
   let paid = ws ? 0 : total;
   let change = 0;
   if (method === '現金') {
@@ -285,17 +287,17 @@ export function buildSale(input) {
         name: l.name,
         category: l.category,
         price: l.price,
-        qty: l.qty,
-        subtotal: l.price * l.qty,
+        qty: sign * l.qty,
+        subtotal: sign * l.price * l.qty,
         discount: pricing.lines[i].discount,
         gift: pricing.lines[i].gift,
         loc: cleanLoc(l.loc) || saleLoc
       };
     }),
-    subtotal: pricing.subtotal,
+    subtotal: sign * pricing.subtotal,
     discount: pricing.discount,
     total: total,
-    qty: cartTotal(cart).qty,
+    qty: sign * cartTotal(cart).qty,
     // 優惠開著但這一筆沒折到，就不記。
     promo: pricing.discount > 0 && promo ? { id: promo.id, name: promo.name, type: promo.type, text: promo.text } : null,
     payMethod: method,
@@ -307,7 +309,8 @@ export function buildSale(input) {
   };
   if (ws) {
     sale.wholesale = { vendorId: ws.vendorId, vendorName: cleanVendorName(ws.vendorName), shipDay: ws.shipDay };
-    sale.settle = { paidAt: null, at: input.time, log: [] };   // 見下面「批發的收款與退貨」
+    sale.settle = { paidAt: null, at: input.time, log: [] };   // 見下面「批發的結清」
+    if (ws.settled === true) sale.settle = settleNext(sale, true, input.time);
   }
   // 是哪一台結帳的：那台當下的名稱。那台還沒有名稱（沒連結，或用以前的版本連結、當時沒取名）就不寫這一欄。
   const deviceName = cleanDeviceName(input.deviceName);
@@ -364,23 +367,29 @@ export function isWholesale(sale) {
   return !!sale && !!sale.wholesale && typeof sale.wholesale === 'object';
 }
 
+// 退貨單：和出貨單一樣，只是數量和金額都是負的，庫存與營業額照著加減就對。
+export function isReturn(sale) {
+  return isWholesale(sale) && sale.qty < 0;
+}
+
 export function isSettled(sale) {
   return isWholesale(sale) && !!sale.settle && Number.isInteger(sale.settle.paidAt);
 }
 
-// 還沒收到錢的批發（作廢的不算）。
+// 還沒結清的批發（作廢的不算）。
 export function isOwed(sale) {
   return isWholesale(sale) && !sale.voided && !isSettled(sale);
 }
 
-// ---------- 批發的收款與退貨 ----------
+// ---------- 批發的結清 ----------
 //
-// sale.settle：{ paidAt 結帳時間（null 是還沒結清）, at 這份紀錄什麼時候改的（各台以比較晚改的為準）, log 每一次的經過 }。
-// log 的每一筆：{ at 時間, paid 這次收了多少, back [{ n 第幾個品項（從 0 起）, q 這次退幾個 }] }。之前填錯、改回來的，用負數抵掉。
-// 記經過而不是只記總數，是因為庫存要知道每一次是什麼時候退的：盤點之後才退的，才要加回庫存。
+// sale.settle：{ paidAt 結清時間（null 是還沒結清）, at 這份紀錄什麼時候改的（各台以比較晚改的為準）, log 每一次的經過 }。
+// log 的每一筆：{ at 時間, paid 這次收了多少（退貨單是負的）, back [{ n 第幾個品項（從 0 起）, q 這次退幾個 }] }。
+// 1.8.0 可以在出貨單裡退貨、分次收款、差額不收；1.9.0 起退貨自己是一張單，只有已結清和未結清，back 一律是空的。
+// 那時候存下來的單照舊要算對，所以下面還是照經過算；庫存也要知道每一次是什麼時候退的：盤點之後才退的，才要加回庫存。
 
-// 這張出貨單現在的帳：{ back 每個品項一共退了幾個, backQty 一共退幾個, backTotal 退貨金額, due 應收（出貨 − 退貨）,
-//   paid 已經收了多少, left 還差多少, waived 結清時不收了的差額 }
+// 這張單現在的帳：{ back 每個品項在單裡退了幾個, backQty 一共退幾個, backTotal 退貨金額, due 應收（合計 − 單裡退的）,
+//   paid 已經收了多少, left 還差多少, waived 結清時不收了的差額 }。退貨單的 due、paid、left 是負的。
 export function wholesaleBill(sale) {
   const back = sale.items.map(function () { return 0; });
   let paid = 0;
@@ -400,45 +409,32 @@ export function wholesaleBill(sale) {
   return { back: back, backQty: backQty, backTotal: backTotal, due: due, paid: paid, left: closed ? 0 : gap, waived: closed ? gap : 0 };
 }
 
-// 收款視窗按了確定：算出新的收款紀錄（填錯就丟出說明）。內容和原本一樣的話，回傳原本的那一份。
-// input：{ back 每個品項一共退了幾個, paid 一共收了多少, waive 差額不收了 }。都填「一共」，改錯的直接填對的就好。
-export function settleNext(sale, input, time) {
+// 按了「已結清」（closed）或「改回未結清」：算出新的收款紀錄。本來就是那個狀態，回傳原本的那一份。
+export function settleNext(sale, closed, time) {
   const was = sale.settle;
-  const bill = wholesaleBill(sale);
-  const back = input.back;
-  if (!Array.isArray(back) || back.length !== sale.items.length) throw new Error('退貨的數量和品項對不起來');
-  let due = sale.total;
-  sale.items.forEach(function (it, n) {
-    if (!Number.isInteger(back[n]) || back[n] < 0 || back[n] > it.qty) {
-      throw new Error('「' + it.name + '」出貨 ' + it.qty + ' 個，退貨請填 0 到 ' + it.qty);
-    }
-    due -= it.price * back[n];
-  });
-  if (!Number.isInteger(input.paid) || input.paid < 0) throw new Error('實收請輸入 0 以上的整數');
-  if (input.paid > due) throw new Error('實收不能比應收 $' + formatMoney(due) + ' 多');
-  const closed = input.paid === due || input.waive === true;
+  if (closed === (was.paidAt !== null)) return was;
+  // 改回來：結清時（和之後）收的都拿掉；1.8.0 在那之前先收的、在單裡退的留著。
+  const log = closed ? was.log : was.log.map(function (one) {
+    return one.at < was.paidAt ? one : Object.assign({}, one, { paid: 0 });
+  }).filter(function (one) { return one.paid !== 0 || one.back.length > 0; });
+  const bill = wholesaleBill(Object.assign({}, sale, { settle: { paidAt: null, log: log } }));
+  // 結清：還差的一次收完。改回來時不用收；但 1.8.0 結清之後又在單裡退貨的，先收的可能比應收多，多的要扣掉。
+  const moved = closed || Math.abs(bill.paid) > Math.abs(bill.due) ? bill.left : 0;
   // 一定比上一次改的晚：這台的時鐘比別台慢時，各台還是會採用這一次。
   const at = Math.max(time, was.at + 1);
-  const one = { at: at, paid: input.paid - bill.paid, back: [] };
-  back.forEach(function (q, n) { if (q !== bill.back[n]) one.back.push({ n: n, q: q - bill.back[n] }); });
-  const moved = one.paid !== 0 || one.back.length > 0;
-  if (!moved && closed === (was.paidAt !== null)) return was;
-  return {
-    paidAt: closed ? (was.paidAt !== null ? was.paidAt : time) : null,
-    at: at,
-    log: moved ? was.log.concat([one]) : was.log
-  };
+  return { paidAt: closed ? time : null, at: at, log: moved === 0 ? log : log.concat([{ at: at, paid: moved, back: [] }]) };
 }
 
-// 這筆算多少營業額、幾件：零售就是合計；批發扣掉退貨，結清時不收了的差額也扣掉。
+// 這筆算多少營業額、幾件：就是合計（退貨單是負的）；1.8.0 在出貨單裡退的、不收了的差額也扣掉。
 export function saleNet(sale) {
   if (!isWholesale(sale)) return { total: sale.total, qty: sale.qty };
   const bill = wholesaleBill(sale);
   return { total: bill.due - bill.waived, qty: sale.qty - bill.backQty };
 }
 
-// 紀錄頁的公司清單：名稱找得到 query、狀態符合 filter（'all'、'owed'、'paid'），出貨日新的在前。
-// 作廢的只出現在「全部」。回傳 { list, count, owed }：owed 是列出來的這些還沒收的金額合計，count 是筆數。
+// 紀錄頁的公司清單：名稱找得到 query、狀態符合 filter（'all'、'owed'、'paid'），日期新的在前。
+// 作廢的只出現在「全部」。回傳 { list, count, owed, back }：owed 是列出來的這些未結清的金額（出貨減掉退貨），
+// back 是其中退貨的部分（負的），count 是筆數。
 export function findWholesale(sales, query, filter) {
   const q = str(query).trim().toLowerCase();
   const list = sales.filter(function (s) {
@@ -451,7 +447,8 @@ export function findWholesale(sales, query, filter) {
     return a.wholesale.shipDay === b.wholesale.shipDay ? b.time - a.time : (a.wholesale.shipDay < b.wholesale.shipDay ? 1 : -1);
   });
   const owing = list.filter(isOwed);
-  return { list: list, count: owing.length, owed: owing.reduce(function (sum, s) { return sum + wholesaleBill(s).left; }, 0) };
+  const sum = function (some) { return some.reduce(function (n, s) { return n + wholesaleBill(s).left; }, 0); };
+  return { list: list, count: owing.length, owed: sum(owing), back: sum(owing.filter(isReturn)) };
 }
 
 // ---------- 裝置名稱 ----------
