@@ -1272,8 +1272,14 @@ html:not([data-ready]) #app { visibility: hidden; }
 .row-paid { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 64px; border-left: 1px solid var(--rule); color: var(--ink-soft); font-size: 13px; cursor: pointer; }
 .row-paid input { width: 24px; height: 24px; margin: 0 0 2px; accent-color: var(--ink); }
 #wsFilter { margin: 10px -4px; }
-.vendor-list { margin: 0; padding: 0; list-style: none; }
-.vendor-row { display: flex; align-items: center; padding: 8px 0; border-top: 1px dashed var(--rule); }
+#vendorSheet .sheet-head { margin-bottom: 0; }
+/* 公司名單：只有名單在捲，搜尋、新增、關閉一直看得到。高度固定，搜尋時視窗才不會跟著變大變小。 */
+.dlg-list[open] { display: flex; flex-direction: column; height: calc(100% - 20px); max-height: 640px; }
+.dlg-list > * { flex: none; }
+.dlg-list .searchbox { margin-bottom: 10px; background: var(--paper-shade); }
+.dlg-list .dlg-actions { margin-top: 0; border-top: 1px solid var(--ink); }
+.vendor-list { flex: 1 1 auto; min-height: 0; margin: 0; padding: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; list-style: none; }
+.vendor-row { display: flex; align-items: center; padding: 5px 0; border-top: 1px dashed var(--rule); cursor: pointer; }
 .vendor-row b { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
 .vendor-price { display: flex; }
 .vendor-price select { flex: 1; min-width: 0; margin-right: 10px; }

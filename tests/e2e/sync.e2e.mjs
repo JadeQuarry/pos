@@ -470,10 +470,12 @@ test('一台新增的公司，另一台同步後就有；正在打它的專案�
   await linkByPaste(b);
   const addCompany = async (name) => {
     await openTab(a, 'more');
+    await a.locator('#btnVendors').click();
     await a.locator('#btnVendorAdd').click();
     await a.locator('#vdName').fill(name);
     await a.locator('#vdSave').click();
     await waitHidden(a, '#dlgVendor');
+    await a.locator('#btnVendorsClose').click();
     await syncNow(a);
   };
   await addCompany('阿明商行');

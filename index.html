@@ -171,13 +171,12 @@
         <ul id="promoList" class="promo-list"></ul>
       </div>
 
-      <div class="sheet">
+      <div id="vendorSheet" class="sheet">
         <div class="sheet-head">
           <h2 class="sheet-title">公司名單</h2>
-          <button id="btnVendorAdd" type="button" class="btn primary">新增公司</button>
+          <span id="vendorCount" class="hint"></span>
+          <button id="btnVendors" type="button" class="btn" aria-label="管理公司名單">管理</button>
         </div>
-        <p id="vendorEmpty" class="hint">還沒有公司。新增之後，批發時就能選；每個商品可以替各家公司設定專案價，沒設定的照牌價。</p>
-        <ul id="vendorList" class="vendor-list"></ul>
       </div>
 
       <div class="sheet">
@@ -356,7 +355,7 @@
             <li>出貨、退貨：切到「批發」，在收銀頁選公司和日期（沒選就是今天），刷條碼或點「選商品」，再按「出貨」或「退貨」。出貨會扣庫存，退貨會把庫存加回來。批發不套用優惠，切到批發時優惠會先收起來。</li>
             <li>退貨自己是一張單，金額是負的，不用先找當初那張出貨單。退貨的單價照這家公司的專案價，和當初出貨的不一樣時，點清單上的單價就能改。對方少付的差額，用「自訂品項」打金額再按「退貨」，就會從總額扣掉，不會動到庫存。</li>
             <li>已結清：按「出貨」「退貨」的時候可以順便勾；沒勾的先記「未結清」，錢算清楚之後到「紀錄 → 公司」勾「已結清」，會記下時間。勾錯了再點一次就能改回來。</li>
-            <li>新增公司：選公司的選單最下面都有「＋ 新增公司」，這一頁的「公司名單」也能加。連結多台共用的話，在電腦上打開試算表，用選單「POS 共用 → 商品表 → 新增公司」也可以。</li>
+            <li>新增公司：選公司的選單最下面都有「＋ 新增公司」，這一頁的「公司名單」按「管理」也能加，還可以搜尋、改名、刪除。連結多台共用的話，在電腦上打開試算表，用選單「POS 共用 → 商品表 → 新增公司」也可以。</li>
             <li>「紀錄 → 公司」可以搜尋公司，也可以只看未結清，最上面是列出來的這些還沒結清的總額（出貨減掉退貨）。</li>
             <li>營業額算在按「出貨」「退貨」的那一天，付款方式寫「批發」：出貨是加，退貨是扣。錢哪一天結清不影響。</li>
             <li>連結多台共用之後，試算表「商品」分頁的「牌價」右邊會多出每家公司一欄，可以整批填專案價；填完一樣要按「把修改送到各台」。</li>
@@ -726,6 +725,20 @@
     <span class="spacer"></span>
     <button id="prCancel" type="button" class="btn">取消</button>
     <button id="prSave" type="button" class="btn primary">儲存</button>
+  </div>
+</dialog>
+
+<!-- 公司名單 -->
+<dialog id="dlgVendors" class="dlg dlg-list" tabindex="-1" aria-labelledby="vendorsTitle">
+  <div class="dlg-head">
+    <h2 id="vendorsTitle" class="dlg-title">公司名單</h2>
+    <button id="btnVendorAdd" type="button" class="btn primary">新增公司</button>
+  </div>
+  <input id="vendorSearch" class="searchbox" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="搜尋公司" aria-label="搜尋公司" hidden>
+  <p id="vendorEmpty" class="hint" hidden></p>
+  <ul id="vendorList" class="vendor-list"></ul>
+  <div class="dlg-actions">
+    <button id="btnVendorsClose" type="button" class="btn">關閉</button>
   </div>
 </dialog>
 

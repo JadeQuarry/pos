@@ -6,7 +6,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openStore } from '../js/store.js';
-import { emptyCart, addProduct, addCustomItem, setPrice, wholesalePrice, repriceCart, findWholesale, wholesaleBill, isReturn, isOwed, isDay } from '../js/core.js';
+import { emptyCart, addProduct, addCustomItem, setPrice, wholesalePrice, repriceCart, findVendors, findWholesale, wholesaleBill, isReturn, isOwed, isDay } from '../js/core.js';
 import { isSaleRecord, dailySummary, dailySummaryCsv, salesListCsv, salesDetailCsv, parseCsv } from '../js/csv.js';
 import { saleDoc, laterSettle } from '../js/sync-core.js';
 import { gs } from './mock-cloud.mjs';
@@ -246,6 +246,12 @@ test('交易 CSV：有 1.8.0 在單裡退貨、少收的才多那幾欄；營業
   assert.deepEqual(['合計', '實收', '單別', '結清時間', '退貨金額', '少收'].map((k) => row[k]), ['780', '500', '出貨', '2026-12-29 10:01:00', '200', '80']);
   assert.equal(table(dailySummaryCsv(sales))[0]['營業額'], '500');
   assert.deepEqual(table(salesDetailCsv(sales)).map((one) => one['退貨數量']), ['1', '0']);
+});
+
+test('公司名單的搜尋：名稱裡有打的字就算，不分大小寫，頭尾空白不算；沒打就是全部，順序不變', () => {
+  const all = [{ id: '1', name: 'ABC 商行' }, { id: '2', name: '阿明商行' }, { id: '3', name: '大同行' }];
+  const ids = (query) => findVendors(all, query).map((v) => v.id);
+  assert.deepEqual([ids(''), ids('  '), ids(' abc '), ids('商行'), ids('乙')], [['1', '2', '3'], ['1', '2', '3'], ['1'], ['1', '2'], []]);
 });
 
 test('搜尋公司、只看未結清；未結清的總額是出貨減掉退貨，不含作廢的；日期新的在前', () => {
