@@ -97,6 +97,14 @@ test('收銀的手機：只有收銀、紀錄、更多；零售照常結帳、�
   assert.equal(await shown(page, '#syncOn'), true);
   assert.equal(await textOf(page, '#syncRole'), '收銀');
   assert.match(await textOf(page, '#syncRoleNote'), /只能零售結帳/);
+  // 使用說明：有收銀自己的一段，做不到的事不寫。
+  await page.evaluate(() => document.querySelectorAll('.help details').forEach((d) => { d.open = true; }));
+  const help = await page.locator('.help').innerText();
+  assert.match(help, /收銀可以做什麼[\s\S]*各台/);
+  for (const word of ['自訂品項', '調整位置', '批發', '專案價', '庫存', '建檔時', '備份檔']) assert.equal(help.includes(word), false, word);
+  await page.locator('#cashierHelp').scrollIntoViewIfNeeded();
+  await shot(page, '說明');
+  await page.evaluate(() => document.querySelectorAll('.help details').forEach((d) => { d.open = false; }));
   for (const gone of ['#saleMode', '#promoSheet', '#vendorSheet', '#exportRange', '#btnWipe', '#btnSyncShare', '#btnSyncUnlink', '#modeChip', '#modeMenu', '#tabs [data-tab="products"]', '#syncRows']) {
     assert.equal(await shown(page, gone), false, gone);
   }
@@ -123,10 +131,26 @@ test('收銀的手機：只有收銀、紀錄、更多；零售照常結帳、�
   await sell(page, TOTE);
   await tab(page, 'sales');
   await waitCount(page, '#salesList .row', 1);
+  assert.match(await textOf(page, '#salesTodayOnly'), /這台今天的零售/);
   assert.equal(await textOf(page, '#sumTotal'), '$315');
   assert.equal(await textOf(page, '#todayTotal'), '$315');
   for (const gone of ['#salesMode', '#btnDayPrev', '#salesDay']) assert.equal(await shown(page, gone), false, gone);
   await shot(page, '紀錄');
+  await page.locator('#salesWho [data-who="all"]').click();
+  await waitCount(page, '#salesList .row', 2);
+  assert.match(await textOf(page, '#salesTodayOnly'), /每一台今天的零售/);
+  assert.equal(await textOf(page, '#sumTotal'), '$1,107', '315 加上老闆手機的 792');
+  assert.equal(await textOf(page, '#todayTotal'), '$315', '最上面的還是這台的');
+  assert.match(await textOf(page, '#salesList'), /老闆手機/);
+  await shot(page, '各台');
+  await page.locator('#salesList .row-main', { hasText: '老闆手機' }).click();
+  await waitVisible(page, '#dlgSale');
+  assert.equal(await shown(page, '#btnSaleVoid'), false);
+  assert.match(await textOf(page, '#saleItems'), /束口收納袋/);
+  await shot(page, '別台明細');
+  await page.locator('#btnSaleClose').click();
+  await page.locator('#salesWho [data-who="mine"]').click();
+  await waitCount(page, '#salesList .row', 1);
   await page.locator('#salesList .row-main').click();
   await waitVisible(page, '#dlgSale');
   assert.equal(await shown(page, '#btnSaleVoid'), false);
@@ -137,6 +161,7 @@ test('收銀的手機：只有收銀、紀錄、更多；零售照常結帳、�
   await sync(boss);
   await tab(boss, 'sales');
   await waitCount(boss, '#salesList .row', 2);
+  assert.equal(await shown(boss, '#salesWho'), false);
   assert.equal(await shown(boss, '#salesTodayOnly'), false);
 });
 
@@ -190,6 +215,7 @@ test('擁有人改權限：正停在商品頁、批發模式的手機，下一�
   assert.equal(await shown(boss, '#syncRole'), true);
   await waitText(boss, '#syncRole', '管理');
   assert.match(await textOf(boss, '#syncRoleNote'), /什麼都能做/);
+  assert.equal(await shown(boss, '#cashierHelp'), false);
   await boss.locator('#syncRole').scrollIntoViewIfNeeded();
   await shot(boss, '管理的更多');
 });

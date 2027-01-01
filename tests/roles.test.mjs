@@ -115,31 +115,52 @@ test('收銀送上來的：新的零售交易照收；其他的都不收，不�
   assert.deepEqual(ask(g, { op: 'invite', device: D1 }), { ok: false, error: 'role' });
 });
 
-test('給收銀的：沒有銷售、庫存、專案價、公司名單、摘要；只有自己開的單被作廢時給單號和時間；流水號照樣接得下去', () => {
+test('給收銀的：沒有庫存、專案價、公司名單、批發、摘要；流水號照樣接得下去', () => {
   const g = ready();
+  g.clock.skew = (T + 60000) - Date.now();
   admit(g, D1, '管理');
   admit(g, D2, '收銀');
-  const own = { no: '20261229-B0001' };
-  const gone = { voided: true, voidedAt: T + 5 };
   const docs = [
     { k: 'product', i: 'a', a: 100, v: Object.assign({}, TOTE, { stock: 77 }), s: '帆布提袋 $350' },
     { k: 'stock', i: 'a', a: 100, v: { base: 88, baseAt: 100 }, s: '庫存 88' },
     { k: 'setting', i: 'vendor:v1', a: 100, v: { value: { name: '阿明商行' } }, s: '公司 阿明商行' },
-    sdoc(retail('s1', { no: '20261229-A0001', deviceName: '櫃台', loc: { lat: 1, lng: 2 } })),
-    sdoc(retail('s2', own)),
-    sdoc(retail('s3', Object.assign({ no: '20261229-A0002' }, gone))),
-    sdoc(retail('s4', Object.assign({ wholesale: WS, settle: { at: T + 3, paidAt: 0, log: [] } }, own, gone))),
-    sdoc(retail('s5', Object.assign({}, own, gone)))
+    sdoc(retail('ws', { no: '20261229-B0002', wholesale: WS, settle: { at: T + 3, paidAt: 0, log: [] } })),
+    { k: 'sale', i: 'gone', a: 200, d: 1 }
   ];
   assert.equal(sync(g, D1, { docs: docs }).refused, undefined);
   const res = sync(g, D2);
-  assert.deepEqual(res.docs.map((d) => d.r), [1, 2, 3, 4, 5, 6, 7, 8]);
   const hidden = (r) => ({ r: r, k: 'setting', i: 'hidden', a: 1, d: 1 });
   assert.equal(res.docs[0].v.price, 350, '牌價要結帳用，照給');
   assert.equal('stock' in res.docs[0].v || 'vendorPrices' in res.docs[0].v || 's' in res.docs[0], false);
-  assert.deepEqual(res.docs.slice(1, 7), [2, 3, 4, 5, 6, 7].map(hidden));
-  assert.deepEqual(res.docs[7], { r: 8, k: 'sale', i: 's5', a: T + 5, v: { void: 1, id: 's5', voidedAt: T + 5 } });
+  assert.deepEqual(res.docs.slice(1), [2, 3, 4, 5].map(hidden));
   assert.equal(sync(g, D1).docs[0].v.vendorPrices.v1, 200, '管理的照舊');
+});
+
+test('給收銀的銷售：只有小程式台灣時間的當天、只有零售，不看裝置寫的日期；沒有位置和認不得的欄位', () => {
+  const g = ready();
+  const dayStart = Date.UTC(2026, 11, 28, 16);   // 台灣 12/29 00:00
+  g.clock.skew = (dayStart + 5 * 3600000) - Date.now();
+  admit(g, D1, '管理');
+  admit(g, D2, '收銀');
+  const item = { productId: 'a', name: '帆布提袋', barcode: '1', category: '', price: 350, qty: 2, subtotal: 700, discount: 0, gift: 0 };
+  const at = (id, time, extra) => sdoc(retail(id, Object.assign({ time: time, deviceName: '櫃台' }, extra || {})));
+  const loc = { lat: 1, lng: 2, acc: 3 };
+  sync(g, D1, { docs: [
+    at('before', dayStart - 1),                       // 昨天最後一刻，日期卻寫 12/29
+    at('first', dayStart, { loc: loc, secret: 'x', items: [Object.assign({ loc: loc, secret: 'x' }, item)] }),
+    at('void', dayStart + 1, { voided: true, voidedAt: dayStart + 9 }),
+    at('last', dayStart + 24 * 3600000 - 1),
+    at('after', dayStart + 24 * 3600000)
+  ] });
+  const ids = (res) => res.docs.filter((d) => d.k === 'sale').map((d) => d.i);
+  const res = sync(g, D2, { day: '2026-12-28', today: '2026-12-28', time: 1 });
+  assert.deepEqual(ids(res), ['first', 'void', 'last']);
+  const first = res.docs[1];
+  assert.equal('s' in first, false);
+  assert.deepEqual(first.v, { id: 'first', no: '20261229-B0001', time: dayStart, day: '2026-12-29', total: 700, subtotal: 700, discount: 0, payMethod: '現金', paid: 1000, change: 300, voided: false, deviceName: '櫃台', items: [item], brief: 1 });
+  assert.deepEqual([res.docs[2].v.voided, res.docs[2].v.voidedAt], [true, dayStart + 9]);
+  g.clock.skew = (dayStart + 24 * 3600000) - Date.now();
+  assert.deepEqual(ids(sync(g, D2)), ['after'], '過了台灣的半夜，從頭要也拿不到昨天的');
 });
 
 test('收銀而且 App 還是舊版（不認得權限）：不給資料，問題紀錄寫一筆', () => {
@@ -220,11 +241,11 @@ test('連結成收銀：沒有專案價、公司名單和庫存；管理的功�
   assert.deepEqual(await boss.stock(), { a: 98, c: 50 });
 });
 
-test('收銀手上只有自己開的單，別台的一筆都沒有，也沒有庫存；管理作廢收銀今天的單，收銀看得到', async () => {
+test('收銀看得到各台今天的零售，沒有批發、位置和庫存；管理作廢的也跟著變', async () => {
   const w = world();
   const { boss, staff } = await pair(w);
   const own = await staff.sell(CUP, 3);
-  await boss.sell(TOTE, 1);
+  const other = await boss.sell(TOTE, 1, { loc: { lat: 25, lng: 121, acc: 5 } });
   await boss.sell(TOTE, 10, { wholesale: WS });
   await boss.sell(TOTE, 4, { wholesale: Object.assign({ isReturn: true }, WS) });
   const gone = await boss.sell(CUP, 5);
@@ -233,10 +254,39 @@ test('收銀手上只有自己開的單，別台的一筆都沒有，也沒有�
   const at = ++w.clock.now;
   await boss.store.voidSale(own.id, at);
   await settle(boss, staff);
-  assert.deepEqual((await staff.raw()).map((s) => [s.id, s.total, s.voided, s.voidedAt]), [[own.id, 270, true, at]]);
+  const got = await staff.store.getSalesByDay('2026-12-29');
+  assert.deepEqual(got.map((s) => [s.id, s.total, s.voided]), [[own.id, 270, true], [other.id, 350, false], [gone.id, 450, true]]);
+  assert.equal(got[0].voidedAt, at);
+  assert.equal((await staff.raw()).length, 3, '沒有批發');
+  assert.equal(JSON.stringify(got).includes('121'), false, '沒有位置');
+  await assert.rejects(() => staff.store.voidSale(other.id, T), /收銀/);
   assert.deepEqual(await staff.stock(), { a: null, c: null });
   assert.equal(await staff.store.getMeta('stock:a', 'none'), 'none');
   assert.deepEqual(await boss.stock(), { a: 93, c: 50 });
+
+  staff.role('管理');
+  await settle(staff);
+  assert.deepEqual(await staff.store.getAllSales(), await boss.store.getAllSales(), '改回管理換成完整的（有位置）');
+  assert.equal((await staff.store.getAllSales()).find((s) => s.id === other.id).loc.lat, 25);
+});
+
+test('收銀手上別台的交易：隔天清掉（沒有網路也清）；被取消核准後解除連結也清掉；再連到別的地方也不會傳上去', async () => {
+  const w = world();
+  const { boss, staff } = await pair(w);
+  await boss.sell(TOTE, 1);
+  const own = await staff.sell(CUP, 1);
+  await settle(boss, staff);
+  assert.equal((await staff.raw()).length, 2);
+  await staff.sync.unlink();
+  assert.deepEqual((await staff.raw()).map((s) => s.id), [own.id]);
+  await staff.sync.link(CODE, { mode: 'merge' });
+  await settle(staff);
+  assert.equal((await staff.raw()).length, 2);
+  w.clock.now = T + DAY;
+  const again = await device(w, staff);
+  again.online = false;
+  await again.sync.start();
+  assert.deepEqual(await again.raw(), []);
 });
 
 test('隔天：已上傳的整筆拿掉，還沒上傳的留到傳完；沒有網路重新開 App 也會清', async () => {
@@ -259,7 +309,7 @@ test('隔天：已上傳的整筆拿掉，還沒上傳的留到傳完；沒有�
   assert.deepEqual(await again.raw(), []);
 });
 
-test('管理改成收銀：別台的交易、庫存、專案價、公司都清掉；自己今天的零售留著；沒傳上去的修改丟掉、換回雲端的；批發和作廢先留著，改回管理就補傳', async () => {
+test('管理改成收銀：批發、庫存、專案價、公司都清掉；自己今天的零售留著，別台今天的換成沒有位置的；沒傳上去的修改丟掉、換回雲端的；批發和作廢先留著，改回管理就補傳', async () => {
   const w = world();
   const { boss, staff } = await pair(w);
   staff.role('管理');
@@ -284,9 +334,9 @@ test('管理改成收銀：別台的交易、庫存、專案價、公司都清�
   assert.deepEqual(await staff.store.getVendors(), []);
   assert.deepEqual([staff.sync.status().pending, staff.sync.status().held], [0, 1]);
   assert.deepEqual(await staff.stock(), { a: null, c: null });
-  assert.equal((await staff.raw()).length, 3, '自己的兩筆零售，加上先留著的批發');
+  assert.deepEqual((await staff.raw()).map((s) => [!!s.brief, !!s.wholesale]).sort(), [[false, false], [false, false], [false, true], [true, false]], '自己的兩筆零售、先留著的批發、別台今天的零售');
   const day = await staff.store.getSalesByDay('2026-12-29');
-  assert.deepEqual(day.map((s) => s.total), [90, 180], '今天的清單只有自己的零售');
+  assert.deepEqual(day.map((s) => s.total), [350, 90, 180], '今天的清單只有零售');
   assert.ok(w.cloud.rows.some((r) => r[4] === late.id));
   assert.ok(!w.cloud.rows.some((r) => r[4] === ws.id));
 
@@ -394,6 +444,6 @@ test('隨機操作：不管權限怎麼換、順序怎麼亂，改回管理後�
     await settle(staff);
     assert.deepEqual(await staff.stock(), { a: null, c: null });
     const code = JSON.parse(staff.box.saved).code;
-    assert.ok((await staff.raw()).every((s) => s.no.includes('-' + code)));
+    assert.ok((await staff.raw()).every((s) => !s.wholesale && (s.no.includes('-' + code) || (s.brief === 1 && s.loc === undefined))));
   }
 });

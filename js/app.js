@@ -1,7 +1,7 @@
 // 啟動程式：開資料庫、接上各分頁、切換分頁、處理掃描槍。
 
 import { openStore } from './store.js';
-import { dayKey, indexByBarcode } from './core.js';
+import { dayKey, madeBy, indexByBarcode } from './core.js';
 import { createSync } from './sync.js';
 import { guessDeviceName, cloudNearlyFull, lockWith } from './sync-core.js';
 import { dailySummary, backupDue } from './csv.js';
@@ -192,8 +192,10 @@ async function main() {
       (listeners[name] || []).forEach(function (fn) { fn(); });
     },
 
-    // 這台的權限是不是「收銀」（只能零售結帳、只看自己今天的）。
+    // 這台的權限是不是「收銀」（只能零售結帳、只看今天的零售）。
     isCashier: function () { return store.isCashier(); },
+    // 這筆是不是這台開的。
+    madeHere: function (sale) { const device = store.getSync(); return madeBy(sale, device ? device.code : ''); },
 
     findByBarcode: function (code) {
       return code && Object.prototype.hasOwnProperty.call(state.byBarcode, code) ? state.byBarcode[code] : null;
@@ -397,7 +399,9 @@ async function main() {
   }
 
   async function refreshToday() {
-    const summary = dailySummary(await store.getSalesByDay(dayKey(Date.now())))[0];
+    // 收銀看得到別台的交易，但這裡只算自己這台的，才對得上手邊的錢。
+    const list = await store.getSalesByDay(dayKey(Date.now()));
+    const summary = dailySummary(ctx.isCashier() ? list.filter(ctx.madeHere) : list)[0];
     $('#todayTotal').textContent = money(summary ? summary.total : 0);
   }
 

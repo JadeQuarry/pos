@@ -56,6 +56,7 @@ export function initSales(ctx) {
   let day = today();
   let followToday = true;   // 沒有特別選日期時，跨日後自動跟著換到新的一天
   let sales = [];
+  let who = 'mine';        // 收銀在看哪一台的：'mine' 這台、'all' 各台
   let viewing = null;
   let ticket = 0;
 
@@ -63,7 +64,9 @@ export function initSales(ctx) {
     const mine = ++ticket;
     const list = await ctx.store.getSalesByDay(day);
     if (mine !== ticket) return;   // 期間又換了日期，丟掉舊結果
-    sales = list;
+    const mineOnly = ctx.isCashier() && who === 'mine';
+    sales = mineOnly ? list.filter(ctx.madeHere) : list;
+    $('#salesTodayOnly').textContent = (mineOnly ? '這台今天的零售。' : '每一台今天的零售，別台的要同步之後才看得到。') + '過了今天就不再顯示，要查以前的請用管理的裝置。';
 
     dayInput.value = day;
     $('#btnDayNext').disabled = day >= today();
@@ -169,7 +172,7 @@ export function initSales(ctx) {
   }
 
   function renderPane() {
-    if (ctx.isCashier()) {       // 收銀：只看自己今天的
+    if (ctx.isCashier()) {       // 收銀：只看今天的零售
       pane = 'day';
       day = today();
       followToday = true;
@@ -185,6 +188,13 @@ export function initSales(ctx) {
     if (!btn) return;
     pane = btn.getAttribute('data-mode');
     renderPane();
+  });
+  $('#salesWho').addEventListener('click', function (e) {
+    const btn = e.target.closest('[data-who]');
+    if (!btn) return;
+    who = btn.getAttribute('data-who');
+    $all('button', $('#salesWho')).forEach(function (b) { b.setAttribute('aria-pressed', b === btn ? 'true' : 'false'); });
+    render();
   });
   wsSearch.addEventListener('input', drawWholesale);
   $('#wsFilter').addEventListener('click', function (e) {

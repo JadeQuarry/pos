@@ -301,7 +301,7 @@ export function initSync(ctx) {
       // 這台的權限：照現在真的能做的寫（改回管理、資料還沒收完的那一段還是收銀）。
       const cashier = acc.role === 'cashier';
       $('#syncRole').textContent = cashier ? '收銀' : '管理';
-      $('#syncRoleNote').textContent = (cashier ? '這台只能零售結帳，看得到自己今天的銷售。要改的話，請擁有人' : '這台什麼都能做。要改的話，') + '到試算表「裝置-POS」分頁改「權限」。';
+      $('#syncRoleNote').textContent = (cashier ? '這台只能零售結帳，看得到今天的零售。要改的話，請擁有人' : '這台什麼都能做。要改的話，') + '到試算表「裝置-POS」分頁改「權限」。';
       $('#syncGate').hidden = !gated;
       $('#syncGate').textContent = gated ? describeGate(acc, st.pending, true) : '';
       $('#syncStatus').hidden = gated;
@@ -613,7 +613,7 @@ export function initSync(ctx) {
       needMode = true;
       mode = 'replace';
     } else if (cashier) {
-      text = '這台的權限是「收銀」：連結後可以零售結帳，看得到自己今天的銷售。';
+      text = '這台的權限是「收銀」：連結後可以零售結帳，看得到今天的零售。';
     } else if (!hasCloud && hasLocal) {
       text = '雲端還沒有資料。連結後，這台的' + mine + '會上傳到雲端；之後其他裝置連結，就會拿到同一份。';
     } else if (!hasCloud) {
