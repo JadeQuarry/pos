@@ -1,7 +1,7 @@
 // 收銀頁：結帳清單、條碼輸入框、選商品、自訂品項。
 
 import {
-  emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, setLineLoc,
+  cashierCart, emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, setLineLoc,
   searchProducts, orderProducts, mergeOrder, starFirst, isStarred, categoriesOf, CART_STORAGE_KEY,
   MODE_STORAGE_KEY, dayKey, isDay, wholesalePrice, repriceCart
 } from './core.js';
@@ -45,10 +45,6 @@ function loadMode() {
   return modeOf(false);
 }
 
-function tracksStock(p) {
-  return p.stock !== null && p.stock !== undefined;
-}
-
 // 看起來像條碼（英數符號、沒有空白），才值得開新增表單；中文關鍵字找不到就只提示。
 function looksLikeBarcode(text) {
   return /^[\x21-\x7E]{3,}$/.test(text);
@@ -82,6 +78,11 @@ export function initCheckout(ctx) {
   // 沒有自己選日期就是今天：一直停在批發、放著過了一夜，也會跟著換成新的一天。
   function shipDayNow() {
     return mode.shipDay || dayKey(Date.now());
+  }
+
+  // 要不要顯示庫存。收銀不用知道（改回管理、資料還沒收完的那一段也不顯示）。
+  function showsStock(p) {
+    return !ctx.isCashier() && p.stock !== null && p.stock !== undefined;
   }
 
   // 這個商品現在該賣多少：零售照牌價；批發照公司的專案價，沒有設定的照牌價。
@@ -135,9 +136,14 @@ export function initCheckout(ctx) {
     setMode(Object.assign({}, mode, { shipDay: wsShipDay.value }));
   });
 
-  // 權限變成「收銀」：只剩零售。清單上改過的單價也回到牌價（換模式時本來就會重算）。
+  // 權限變成「收銀」：只剩零售，清單上自己打的金額（自訂品項、改過的單價）不留。
   ctx.on('role', function () {
-    if (ctx.isCashier()) { setArranging(false); setMode(modeOf(false)); }
+    if (ctx.isCashier()) {
+      setArranging(false);
+      closeDialog(dlgCustom);
+      cart = cashierCart(cart, ctx.state.products);
+      setMode(modeOf(false));
+    }
     else render();
   });
 
@@ -276,7 +282,7 @@ export function initCheckout(ctx) {
     beep('ok');
     // 手機的選商品視窗會蓋住清單，另外提示一下有加進去。連點加數量時只提示第一下，其餘看右上角的數字。
     if (dlgPicker.open && isNew) toast('已加入「' + product.name + '」');
-    if (tracksStock(product)) {
+    if (showsStock(product)) {
       const line = lineOf(key);
       if (line && line.qty > product.stock) {
         toast(product.stock > 0
@@ -468,7 +474,7 @@ export function initCheckout(ctx) {
     const found = starFirst(orderProducts(arrange.active() ? products : searchProducts(products, pickerSearch.value, pickerCat), ctx.state.productOrder));
     $('#arrangeStarHint').hidden = !products.some(isStarred);
     found.slice(0, MAX_TILES).forEach(function (p) {
-      const stock = tracksStock(p)
+      const stock = showsStock(p)
         ? h('span', { class: 'tile-stock' + (p.stock <= 0 ? ' out' : ''), text: p.stock > 0 ? '剩 ' + p.stock : '缺貨' })
         : null;
       const starred = isStarred(p);

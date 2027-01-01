@@ -104,10 +104,11 @@ test('收銀的手機：只有收銀、紀錄、更多；零售照常結帳、�
   await waitCount(page, '#cartLines .line', 1);
   await shot(page, '收銀');
   assert.equal(await textOf(page, '#cartTotal'), '$315', '優惠照算');
-  for (const gone of ['#btnPromo', '#btnShip', '#wsBar', 'button.line-price']) assert.equal(await shown(page, gone), false, gone);
+  for (const gone of ['#btnCustom', '#btnPromo', '#btnShip', '#wsBar', 'button.line-price']) assert.equal(await shown(page, gone), false, gone);
   await page.locator('#btnPick').click();
   await waitVisible(page, '#dlgPicker');
   assert.equal(await shown(page, '#btnArrange'), false);
+  assert.equal(await page.locator('#dlgPicker .tile-stock').count(), 0, '收銀看不到庫存');
   await shot(page, '選商品');
   await page.locator('#btnPickerDone').click();
   await page.locator('#btnClear').click();
@@ -152,16 +153,29 @@ test('這台本來有資料：說明收銀只能用雲端的，不能選合併',
 test('擁有人改權限：正停在商品頁、批發模式的手機，下一次同步就變成收銀；改回管理又都回來；重新開啟維持一樣', async () => {
   const { cloud, boss } = await shop();
   await tab(boss, 'more');
-  await boss.locator('#saleMode [data-mode="wholesale"]').click();
+  await tab(boss, 'checkout');
+  await scan(boss, POUCH.barcode);
+  await waitCount(boss, '#cartLines .line', 1);
+  await boss.locator('#btnCustom').click();
+  await waitVisible(boss, '#dlgCustom');
+  await boss.locator('#customPad button', { hasText: /^5$/ }).click();
+  await boss.locator('#btnCustomAdd').click();
+  await waitCount(boss, '#cartLines .line', 2);
+  await boss.locator('#btnCustom').click();   // 視窗開著的時候被改成收銀
+  await waitVisible(boss, '#dlgCustom');
+  await boss.evaluate(() => document.querySelector('#saleMode [data-mode="wholesale"]').click());
   cloud.setRole(cloud.devices[0].id, '收銀');
-  await tab(boss, 'products');
+  await boss.evaluate(() => document.querySelector('#tabs [data-tab="products"]').click());
   await boss.evaluate(() => window.dispatchEvent(new Event('online')));
   await boss.waitForFunction(() => document.body.classList.contains('cashier'));
   await waitVisible(boss, '#view-checkout');
+  await waitHidden(boss, '#dlgCustom');
   await waitVisible(boss, '#btnPay');
+  await waitCount(boss, '#cartLines .line', 1);
   assert.ok((await toastTexts(boss)).some((t) => t.includes('權限是「收銀」')));
   await boss.reload();
   await waitVisible(boss, '#btnPay');
+  await waitCount(boss, '#cartLines .line', 1);
   assert.equal(await shown(boss, '#tabs [data-tab="products"]'), false);
 
   cloud.setRole(cloud.devices[0].id, '管理');

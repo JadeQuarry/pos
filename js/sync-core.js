@@ -214,7 +214,6 @@ export function voidedEntry(sale) {
 
 // 這筆交易所有放回庫存的紀錄，寫法和 voidedEntry 一樣：1.8.0 在單裡的每一次退貨（v 是退貨的時間），以及作廢。
 export function backEntries(sale) {
-  if (isLight(sale)) return lightBack(sale);
   const out = [];
   if (isWholesale(sale)) {
     sale.settle.log.forEach(function (one) {
@@ -226,57 +225,9 @@ export function backEntries(sale) {
   return out;
 }
 
-// ---------- 收銀裝置上的精簡交易 ----------
-// 權限是「收銀」的裝置只留自己當天的交易；其他的（別台的、前幾天的）只留算庫存要用的品項、數量與時間：
-// { light: 1, id, time, items: [{ productId, qty }], rets: [{ at, p, q }] 單裡退的貨, sat 收款紀錄的時間, voidedAt }
-// 沒有金額、公司、位置，也沒有 day，所以照日期查的畫面看不到它。小程式的 lightSaleOf 是同一種寫法。
-
-export function isLight(sale) {
-  return !!sale && sale.light === 1;
-}
-
-const isQty = function (n) { return Number.isInteger(n); };
-const maybeTime = function (n) { return n === undefined || Number.isInteger(n); };
-
-export function isLightRecord(s) {
-  return isLight(s) && typeof s.id === 'string' && s.id !== '' && Number.isFinite(s.time) && maybeTime(s.sat) && maybeTime(s.voidedAt) &&
-    Array.isArray(s.items) && s.items.every(function (it) { return !!it && typeof it.productId === 'string' && isQty(it.qty); }) &&
-    Array.isArray(s.rets) && s.rets.every(function (b) { return !!b && typeof b.p === 'string' && isQty(b.q) && Number.isInteger(b.at); });
-}
-
-export function lightSale(sale) {
-  const out = { light: 1, id: sale.id, time: sale.time, items: byProduct(sale.items).map(function (it) { return { productId: it.p, qty: it.q }; }), rets: [] };
-  if (isWholesale(sale)) {
-    sale.settle.log.forEach(function (one) {
-      byProduct(returnedItems(sale, one)).forEach(function (b) { out.rets.push({ at: one.at, p: b.p, q: b.q }); });
-    });
-    out.sat = sale.settle.at;
-  }
-  if (sale.voided && sale.voidedAt) out.voidedAt = sale.voidedAt;
-  return out;
-}
-
-// 同一筆的兩個版本合起來：單裡退的貨以比較晚改的為準，作廢以比較早的時間為準（和完整的交易同一條規則）。
-export function mergeLight(x, y) {
-  const later = (y.sat || 0) > (x.sat || 0) ? y : x;
-  const out = Object.assign({}, later);
-  const gone = [x.voidedAt, y.voidedAt].filter(Number.isInteger);
-  if (gone.length > 0) out.voidedAt = Math.min.apply(null, gone);
-  return out;
-}
-
-function lightBack(sale) {
-  const out = sale.rets.map(function (b) { return { id: sale.id, t: sale.time, v: b.at, items: [{ p: b.p, q: b.q }] }; });
-  if (sale.voidedAt) {
-    const left = sale.items.concat(sale.rets.map(function (b) { return { productId: b.p, qty: -b.q }; }));
-    out.push({ id: sale.id, t: sale.time, v: sale.voidedAt, items: byProduct(left) });
-  }
-  return out;
-}
-
-// 收銀裝置可以上傳的：還沒作廢的零售交易（小程式的 cashierMaySend 也是這樣看）。
+// 收銀裝置可以上傳的：還沒作廢、沒有自訂品項（金額是自己打的）的零售交易（小程式的 cashierMaySend 也是這樣看）。
 export function cashierMaySend(sale) {
-  return !isLight(sale) && !isWholesale(sale) && !sale.voided;
+  return !isWholesale(sale) && !sale.voided && sale.items.every(function (it) { return !!it.productId; });
 }
 
 // 庫存 ＝ 最後一次填的數量 − 之後賣出的（不論後來有沒有作廢；退貨單是負的，等於加回來）＋ 之後作廢、在單裡退貨而放回來的。

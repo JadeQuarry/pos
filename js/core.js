@@ -391,6 +391,19 @@ export function repriceCart(cart, products, priceFor) {
   return { lines: lines };
 }
 
+// 裝置變成「收銀」時的清單：不能有自己打的金額。自訂品項拿掉；手動改過的單價回到牌價，商品已經不在、查不到牌價的也拿掉。
+export function cashierCart(cart, products) {
+  const byId = Object.create(null);
+  products.forEach(function (p) { byId[p.id] = p; });
+  const lines = cloneLines(cart).filter(function (l) { return l.productId && (!l.fixed || byId[l.productId]); });
+  lines.forEach(function (l) {
+    if (!l.fixed) return;
+    delete l.fixed;
+    l.price = byId[l.productId].price;
+  });
+  return { lines: lines };
+}
+
 export function isWholesale(sale) {
   return !!sale && !!sale.wholesale && typeof sale.wholesale === 'object';
 }

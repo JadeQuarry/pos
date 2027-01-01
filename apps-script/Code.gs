@@ -321,40 +321,30 @@ function cashierMaySend(doc) {
   var v = doc.v;
   if (doc.k !== 'sale' || doc.d === 1 || !saleUsable(v, doc.i)) return false;
   if (v.voided || v.wholesale || v.light || !isWhole(v.total) || v.total < 0) return false;
-  return v.items.every(function (it) { return it.qty > 0; });
+  return v.items.every(function (it) { return it.qty > 0 && typeof it.productId === 'string' && it.productId !== ''; });   // 自訂品項的金額是自己打的，不收
 }
 
-// 一筆交易只留算庫存要用的：{ light: 1, id, time, items: [{ productId, qty }], rets 單裡退的貨, sat 收款紀錄的時間, voidedAt }。
-// 和 App 的 js/sync-core.js 的 lightSale 同一種寫法。
-function lightSaleOf(v) {
-  var out = { light: 1, id: v.id, time: v.time, items: [], rets: [] };
-  v.items.forEach(function (it) {
-    if (it.productId !== null && it.productId !== undefined) out.items.push({ productId: String(it.productId), qty: it.qty });
-  });
-  if (v.wholesale && v.settle && typeof v.settle === 'object') {
-    out.rets = returnsOf(v);
-    if (isWhole(v.settle.at)) out.sat = v.settle.at;
-  }
-  if (v.voided) out.voidedAt = v.voidedAt;
-  return out;
-}
-
-// 給收銀裝置的一份資料。不能給的換成一列空的（裝置會略過），流水號才接得下去。
-function docForCashier(doc) {
-  var hidden = { r: doc.r, k: 'setting', i: 'hidden', a: 1, d: 1 };
+// 給收銀裝置的一份資料。不能給的（銷售、庫存、公司名單）換成一列空的（裝置會略過），流水號才接得下去。
+// 銷售只有一種情況會給：這台（代號 code）自己開的零售單被作廢了，給單號和作廢的時間，那台當天的合計才對得上。
+function docForCashier(doc, code) {
   if (doc.bad) return doc;
-  if (doc.k === 'setting' && doc.i.indexOf(VENDOR_KEY) === 0) return hidden;
+  var hidden = { r: doc.r, k: 'setting', i: 'hidden', a: 1, d: 1 };
+  var v = doc.v;
+  if (doc.k === 'stock' || (doc.k === 'setting' && doc.i.indexOf(VENDOR_KEY) === 0)) return hidden;
+  if (doc.k === 'sale') {
+    if (doc.d === 1 || !saleUsable(v, doc.i) || !v.voided || v.wholesale || !code) return hidden;
+    if (!new RegExp('-' + code + '\\d+$').test(String(v.no))) return hidden;
+    return { r: doc.r, k: 'sale', i: doc.i, a: doc.a, v: { void: 1, id: doc.i, voidedAt: v.voidedAt } };
+  }
   var out = { r: doc.r, k: doc.k, i: doc.i, a: doc.a };   // 摘要寫著金額，不給
   if (doc.d === 1) {
     out.d = 1;
     return out;
   }
-  out.v = doc.v;
-  if (doc.k === 'sale') {
-    if (!saleUsable(doc.v, doc.i)) return hidden;
-    out.v = lightSaleOf(doc.v);
-  } else if (doc.k === 'product' && doc.v) {
-    delete out.v.vendorPrices;
+  out.v = v;
+  if (doc.k === 'product' && v) {
+    delete v.vendorPrices;
+    delete v.stock;
   }
   return out;
 }
@@ -539,7 +529,7 @@ function serve(req, env, mine, state) {
   var cashier = roleOf(mine, env) === 'cashier';
   if (op === 'invite') return cashier ? refuse('role') : { ok: true, invite: env.invite };
 
-  // 收銀裝置的 App 要認得權限（1.11.0 起）：舊版看不懂精簡過的交易，庫存會算錯，也不會把以前下載的清掉。
+  // 收銀裝置的 App 要認得權限（1.11.0 起）：舊版不會把以前下載的銷售、庫存清掉，收銀也還能改商品。
   if (cashier && req.roles !== 1) {
     env.note('裝置要更新 App', roleUpdateProblemOf(mine));
     return refuse('update');
@@ -594,7 +584,7 @@ function serve(req, env, mine, state) {
       one = { bad: 1 };
     }
     one.r = req.since + g + 1;   // 流水號照位置算，不依賴儲存格裡的數字
-    out.push(cashier ? docForCashier(one) : one);
+    out.push(cashier ? docForCashier(one, mine.code) : one);
   }
   var reached = out.length > 0 ? out[out.length - 1].r : req.since;
   var answer = withRole(withEpoch({ ok: true, docs: out, rev: last, more: reached < last, name: shownNameOf(mine), time: env.now() }, env), mine, env);
@@ -3056,6 +3046,6 @@ if (typeof module !== 'undefined') {
     PCOL: PCOL, changedOf: changedOf, followPlan: followPlan, touchesProducts: touchesProducts, headRangeA1: headRangeA1,
     planText: planText, sentText: sentText, errorsText: errorsText, readCatalog: readCatalog, appendDocs: appendDocs,
     problemText: problemText, followWords: followWords, followLineOf: followLineOf, DEVICE_ID: DEVICE_ID, RISKY_FIRST: RISKY_FIRST,
-    TICKET_MS: TICKET_MS, lightSaleOf: lightSaleOf, docForCashier: docForCashier, dupNoteOf: dupNoteOf, dupProblemOf: dupProblemOf, updateProblemOf: updateProblemOf
+    TICKET_MS: TICKET_MS, docForCashier: docForCashier, dupNoteOf: dupNoteOf, dupProblemOf: dupProblemOf, updateProblemOf: updateProblemOf
   };
 }

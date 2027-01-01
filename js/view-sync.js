@@ -305,7 +305,7 @@ export function initSync(ctx) {
       // 收銀的裝置不能自己解除連結（解除之後就不再上傳）；已經被取消、移除的才可以。
       $('#btnSyncUnlink').hidden = acc.role === 'cashier' && !gated;
       $('#syncHeldNote').hidden = st.held === 0;
-      $('#syncHeldNote').textContent = '這台還有 ' + st.held + ' 筆以前是管理時留下、還沒上傳的批發或作廢，收銀不能傳。請擁有人先把權限改回「管理」，等它傳完再改成「收銀」。';
+      $('#syncHeldNote').textContent = '這台還有 ' + st.held + ' 筆以前是管理時留下、還沒上傳的批發、作廢或自訂品項，收銀不能傳。請擁有人先把權限改回「管理」，等它傳完再改成「收銀」。';
       // 卡住的時候「立即同步」「連結新裝置」都做不了：收起來，換成「重新檢查」。
       $('#btnSyncNow').hidden = gated;
       $('#btnSyncShare').hidden = gated;

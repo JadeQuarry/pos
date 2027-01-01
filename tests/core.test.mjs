@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseAmount, formatMoney, dayKey, timeText, dateTimeText, saleNo, uid, PAY_METHODS, OLD_PAY_METHODS, payMethodOf,
-  emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, cartTotal,
+  cashierCart, emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, cartTotal,
   calcChange, buildSale, stockChanges, validateProduct, findDuplicateBarcode,
   searchProducts, orderProducts, mergeOrder, starFirst, isStarred, categoriesOf, ean13CheckDigit, makeInternalBarcode, shiftDay, monthStart,
   cleanLoc, setLineLoc, distanceMeters, cleanDeviceName, DEVICE_NAME_MAX
@@ -609,4 +609,17 @@ test('mergeOrder：畫面上的新順序在前，沒列出來的接在後面、�
   assert.deepEqual(mergeOrder(['c', 'a', 'b'], ['a', 'b', 'c', 'd', 'e']), ['c', 'a', 'b', 'd', 'e']);
   assert.deepEqual(mergeOrder(['b', 'a'], ['a', 'b']), ['b', 'a']);
   assert.deepEqual(mergeOrder([], ['a']), ['a']);
+});
+
+test('cashierCart：拿掉自訂品項；手動改過的單價回到牌價，商品已經不在的改價行也拿掉；其他照舊', () => {
+  const p = (id, price) => ({ id, name: id, barcode: '', category: '', price });
+  let c = emptyCart();
+  for (const one of [p('a', 100), p('b', 200), p('gone', 300), p('gone2', 50)]) c = addProduct(c, one, 2);
+  c = addCustomItem(c, '客製', 500, 'c:1');
+  const key = (id) => c.lines.find((l) => l.productId === id).key;
+  c = setPrice(setPrice(c, key('b'), 1), key('gone'), 1);
+  const before = JSON.stringify(c);
+  const out = cashierCart(c, [p('a', 100), p('b', 200)]);
+  assert.deepEqual(out.lines.map((l) => [l.productId, l.price, l.qty, l.fixed]), [['a', 100, 2, undefined], ['b', 200, 2, undefined], ['gone2', 50, 2, undefined]]);
+  assert.equal(JSON.stringify(c), before, '不改到原本的清單');
 });

@@ -59,7 +59,7 @@
         </div>
         <div class="cart-actions">
           <button id="btnPick" type="button" class="btn on-leaf lead">選商品</button>
-          <button id="btnCustom" type="button" class="btn on-leaf">自訂品項</button>
+          <button id="btnCustom" type="button" class="btn on-leaf admin-only">自訂品項</button>
           <button id="btnPromo" type="button" class="btn on-leaf admin-only" aria-pressed="false" hidden>優惠</button>
           <span class="spacer"></span>
           <button id="btnClear" type="button" class="btn on-leaf quiet">清空</button>
@@ -386,7 +386,7 @@
             <li>第一次要在電腦上做一次 Google 設定（約 5 分鐘）：建一份試算表、貼上小程式、部署。步驟見 <a href="https://github.com/JadeQuarry/pos/blob/main/docs/Google%E8%A8%AD%E5%AE%9A%E6%AD%A5%E9%A9%9F.md" target="_blank" rel="noopener">Google 設定步驟</a>（要有網路）。</li>
             <li>設定好之後，從試算表的選單「POS 共用 → 顯示連結碼」開啟 POS，先替這台取個名稱，再按「申請連結」。</li>
             <li>每一台都要擁有人核准：申請之後，這台會顯示四位數的核對碼。擁有人打開那份 Google 試算表的「裝置-POS」分頁，找到同一個核對碼，在那一列的「核准」打勾，這台才連得上。手機的 Google 試算表 App 也可以勾。核准一次就好，之後不用再確認。</li>
-            <li>每一台有「權限」：擁有人在同一個分頁的「權限」欄選「管理」或「收銀」，新裝置預設是「收銀」，改了之後那台下一次同步就會跟著變。管理可以做全部的事；收銀只能零售結帳，只看得到自己今天的銷售，不能作廢、不能改商品、牌價、庫存、優惠，也看不到批發、公司和專案價。別台的交易只會給它品項和數量（算庫存用），沒有金額。給員工用的手機選「收銀」。</li>
+            <li>每一台有「權限」：擁有人在同一個分頁的「權限」欄選「管理」或「收銀」，新裝置預設是「收銀」，改了之後那台下一次同步就會跟著變。管理可以做全部的事；收銀只能零售結帳，不能自己打金額，只看得到自己今天的銷售，不能作廢、不能改商品、牌價、優惠，也看不到庫存、批發、公司和專案價。雲端的銷售和庫存都不會給它。給員工用的手機選「收銀」。</li>
             <li>把用過的裝置從管理改成收銀：那台下一次同步時，會自己清掉先前下載的別台交易金額、公司名單和專案價。要先讓它把「還沒上傳」傳完再改。</li>
             <li>等待核准的時候照常結帳，資料先留在這台。這時它讀不到雲端的資料。</li>
             <li>每一台有自己的名稱：申請連結時一定要先取名（例如「櫃台平板」），沒取不能申請。連結後就固定，顯示在畫面左上角，「更多 → 多台共用」也看得到，App 裡不能改。真的要改，由擁有人在試算表「裝置-POS」分頁改「裝置名稱」那一格，那一台下一次同步會跟著變。名稱最多 20 個字，不影響連線。</li>
