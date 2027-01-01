@@ -1,7 +1,7 @@
 // 多台共用的規則：連結碼、每一份資料的格式、庫存怎麼從交易算出來。
 // 純邏輯，不碰畫面、資料庫與網路；裝置與雲端小程式用的是同一套格式。
 
-import { cleanDeviceName, DEVICE_NAME_MAX, isWholesale, isReturn, isSettled, wholesaleBill } from './core.js';
+import { cleanArea, cleanDeviceName, DEVICE_NAME_MAX, isWholesale, isReturn, isSettled, wholesaleBill } from './core.js';
 
 export const MAX_DOC_CHARS = 200000;   // 一份資料轉成文字後的上限
 export const PUSH_LIMIT = 100;         // 一次最多上傳幾份
@@ -131,7 +131,7 @@ function saleSuffix(sale) {
   return '（' + device + '）' + (sale.voided ? '作廢' : '');
 }
 
-// 公司名單：每家公司是一份設定，名稱是 vendor:<編號>，內容 { name, gone }（gone 是已刪除）。
+// 公司名單：每家公司是一份設定，名稱是 vendor:<編號>，內容 { name, area, gone }（area 是地區，沒有選就不寫；gone 是已刪除）。
 // 用設定來傳，舊版的小程式與 App 都照收（看不懂的設定會略過），不用另外加種類。
 export function isVendorKey(key) {
   return typeof key === 'string' && /^vendor:[A-Za-z0-9_-]{1,60}$/.test(key);
@@ -146,7 +146,12 @@ export function promoDoc(promo) {
 }
 
 export function settingDoc(name, value, at) {
-  return { k: 'setting', i: name, a: at, v: { value: value }, s: isVendorKey(name) && isVendorValue(value) ? '公司 ' + value.name + (value.gone ? '（已刪除）' : '') : name };
+  return { k: 'setting', i: name, a: at, v: { value: value }, s: isVendorKey(name) && isVendorValue(value) ? vendorSummary(value) : name };
+}
+
+function vendorSummary(value) {
+  const note = value.gone ? '已刪除' : cleanArea(value.area);
+  return '公司 ' + value.name + (note === '' ? '' : '（' + note + '）');
 }
 
 // 已刪除的記號：讓別台也刪掉，並且不被舊資料復活。

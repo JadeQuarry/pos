@@ -6,9 +6,9 @@ import { IDBFactory } from 'fake-indexeddb';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openStore } from '../js/store.js';
-import { emptyCart, addProduct, addCustomItem, setPrice, wholesalePrice, repriceCart, findVendors, findWholesale, wholesaleBill, isReturn, isOwed, isDay } from '../js/core.js';
+import { emptyCart, addProduct, addCustomItem, setPrice, wholesalePrice, repriceCart, AREAS, vendorsByArea, findVendors, findWholesale, wholesaleBill, isReturn, isOwed, isDay } from '../js/core.js';
 import { isSaleRecord, dailySummary, dailySummaryCsv, salesListCsv, salesDetailCsv, parseCsv } from '../js/csv.js';
-import { saleDoc, laterSettle } from '../js/sync-core.js';
+import { saleDoc, settingDoc, laterSettle } from '../js/sync-core.js';
 import { gs } from './mock-cloud.mjs';
 import { doc180 } from './wholesale-180.mjs';
 import { loadScript } from './gas-fake.mjs';
@@ -254,6 +254,14 @@ test('公司名單的搜尋：名稱裡有打的字就算，不分大小寫，�
   assert.deepEqual([ids(''), ids('  '), ids(' abc '), ids('商行'), ids('乙')], [['1', '2', '3'], ['1', '2', '3'], ['1'], ['1', '2'], []]);
 });
 
+test('公司照地區分組：22 個縣市由北到南，沒選的「未分類」在最後；沒有公司的地區不列，同一個地區裡順序不變', () => {
+  const all = [['1', '台中市'], ['2', ''], ['3', '台北市'], ['4', '台中市'], ['5', '金門縣'], ['6', '基隆市']].map(([id, area]) => ({ id, name: id, area }));
+  assert.deepEqual(vendorsByArea(all).map((g) => [g.area, g.name, g.list.map((v) => v.id).join('')]),
+    [['基隆市', '基隆市', '6'], ['台北市', '台北市', '3'], ['台中市', '台中市', '14'], ['金門縣', '金門縣', '5'], ['', '未分類', '2']]);
+  assert.deepEqual(vendorsByArea([]), []);
+  assert.deepEqual([AREAS.length, new Set(AREAS).size], [22, 22]);
+});
+
 test('搜尋公司、只看未結清；未結清的總額是出貨減掉退貨，不含作廢的；日期新的在前', () => {
   const make = (id, name, shipDay, total, paidAt, voided) => ({ id, time: T, total, qty: total < 0 ? -1 : 1, items: [], voided: !!voided, wholesale: { vendorId: id, vendorName: name, shipDay }, settle: { paidAt, at: T, log: [] } });
   const all = [make('1', '阿明商行', '2026-12-01', 100, null), make('2', 'ABC 行', '2026-12-03', 200, null), make('3', '阿明商行', '2026-12-02', 400, T), make('4', '阿明商行', '2026-12-04', 800, null, true),
@@ -278,7 +286,7 @@ test('兩台：公司名單、退貨單、已結清會同步；一台按已結�
   const first = await pushed(a);
   first.forEach((d) => assert.equal(gs.isDocShape(d), true, '小程式收得下：' + d.k));
   await b.applyRemote(first);
-  assert.deepEqual(await b.getVendors(), [{ id: 'v1', name: '阿明商行' }]);
+  assert.deepEqual(await b.getVendors(), [{ id: 'v1', name: '阿明商行', area: '' }]);
   assert.deepEqual([isOwed(await saleOf(b, sale.id)), isOwed(await saleOf(b, back.id))], [true, true]);
   assert.deepEqual([await stockOf(b, 'a'), await stockOf(b, 'c')], [4, 9]);
 
@@ -392,6 +400,25 @@ test('刪掉的公司：各台的名單都拿掉，比較舊的名單回來也�
   assert.deepEqual(await b.getVendors(), []);
 });
 
+test('公司的地區：跟著公司同步到各台，小程式照收；改成不選就沒有了；看不懂的地區當成沒選', async () => {
+  const a = await device(1);
+  const b = await device(2);
+  await a.saveVendor({ id: 'v1', name: '阿明商行', area: '台中市' }, T);
+  await a.saveVendor({ id: 'v2', name: '大同行' }, T);
+  const docs = await pushed(a);
+  docs.forEach((d) => assert.equal(gs.isDocShape(d), true));
+  assert.deepEqual(docs.map((d) => d.s).sort(), ['公司 大同行', '公司 阿明商行（台中市）']);
+  const areas = async (store) => (await store.getVendors()).map((v) => v.name + '＝' + v.area);
+  await b.applyRemote(docs);
+  assert.deepEqual(await areas(b), ['大同行＝', '阿明商行＝台中市']);
+  await b.saveVendor({ id: 'v1', name: '阿明商行', area: '' }, T + 1);
+  await a.applyRemote(await pushed(b));
+  assert.deepEqual(await areas(a), ['大同行＝', '阿明商行＝']);
+  await a.applyRemote([settingDoc('vendor:v2', { name: '大同行', area: '月球' }, T + 2)]);
+  assert.deepEqual(await areas(a), ['大同行＝', '阿明商行＝']);
+  await assert.rejects(a.saveVendor({ id: 'v2', name: '大同行', area: '月球' }, T + 3), /公司資料不正確/);
+});
+
 test('沒連結時建的公司，連結後會補傳', async () => {
   const a = await fresh();
   await a.saveVendor({ id: 'v1', name: '阿明商行' }, T);
@@ -425,7 +452,7 @@ const D1 = { id: 'device-aaaaaaaa', secret: 'a'.repeat(43) };
 const SHEET = '商品';
 const SEND = '商品表：把修改送到各台｜';
 const productDoc = (p) => ({ k: 'product', i: p.id, a: p.updatedAt, v: p, s: p.name });
-const vendorDoc = (id, name, at, gone) => ({ k: 'setting', i: 'vendor:' + id, a: at || 100, v: { value: gone ? { name, gone } : { name } }, s: name });
+const vendorDoc = (id, name, at, gone) => ({ k: 'setting', i: 'vendor:' + id, a: at || 100, v: { value: gone ? { name, gone } : { name, area: '台中市' } }, s: name });
 const promoDoc = (p) => ({ k: 'promo', i: p.id, a: p.updatedAt, v: p, s: p.name });
 const sync = (g, docs) => {
   const out = g.post({ v: 2, op: 'sync', device: D1, since: 0, docs: docs, limit: 1 }).json;

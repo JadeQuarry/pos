@@ -4,7 +4,7 @@
 // 多台共用：連結之後（setSync），每次寫入順便在 meta 記下「這份資料還沒上傳」（dirty:種類:編號），
 // 別台傳來的資料由 applyRemote 套用。沒連結時這些都不會發生，行為和以前相同。
 
-import { buildSale, settleNext, stockChanges, dayKey, uid, isWholesale } from './core.js';
+import { buildSale, settleNext, stockChanges, dayKey, uid, isWholesale, cleanArea } from './core.js';
 import { priceCart, isPromo } from './promo.js';
 import { isProductRecord, isSaleRecord } from './csv.js';
 import {
@@ -312,22 +312,23 @@ function makeStore(db) {
 
     // ---------- 公司名單 ----------
 
-    // [{ id, name }]，照名稱排；刪掉的不列。
+    // [{ id, name, area }]，照名稱的筆劃排；刪掉的不列。
     getVendors: function () {
       return request(db.transaction('meta', 'readonly').objectStore('meta').getAll(prefixRange('vendor:'))).then(function (rows) {
         return rows.filter(function (r) { return isVendorValue(r.value) && !r.value.gone; }).map(function (r) {
-          return { id: r.key.slice(7), name: r.value.name };
+          return { id: r.key.slice(7), name: r.value.name, area: cleanArea(r.value.area) };
         }).sort(function (a, b) { return a.name.localeCompare(b.name, 'zh-Hant') || (a.id < b.id ? -1 : 1); });
       });
     },
 
-    // 新增、改名，或刪除（gone）一家公司。以前的紀錄留著當時的名稱，不受影響。
+    // 新增一家公司，或改名稱、地區，或刪除（gone）。以前的紀錄留著當時的名稱，不受影響。
     saveVendor: function (vendor, time) {
       return write(async function (tx) {
         const key = 'vendor:' + vendor.id;
         const value = { name: vendor.name };
+        if (vendor.area) value.area = vendor.area;
         if (vendor.gone) value.gone = true;
-        if (!isVendorKey(key) || !isVendorValue(value)) throw new Error('公司資料不正確');
+        if (!isVendorKey(key) || !isVendorValue(value) || cleanArea(value.area) !== (value.area || '')) throw new Error('公司資料不正確');
         const meta = tx.objectStore('meta');
         meta.put({ key: key, value: value });
         const at = Math.max(time || Date.now(), ((await metaValue(tx, 'at:' + key)) || 0) + 1);
