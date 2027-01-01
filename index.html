@@ -21,7 +21,11 @@
 <div id="app">
   <header id="top">
     <h1 id="appTitle">POS 收銀</h1>
-    <button id="modeChip" type="button" class="mode-chip admin-only">零售</button>
+    <button id="modeChip" type="button" class="mode-chip admin-only" aria-controls="modeMenu" aria-expanded="false">零售</button>
+    <div id="modeMenu" class="mode-menu admin-only" role="group" aria-label="選零售或批發" hidden>
+      <button type="button" data-mode="retail" aria-pressed="true"><b>零售</b><span>照牌價結帳收款</span></button>
+      <button type="button" data-mode="wholesale" aria-pressed="false"><b>批發</b><span>照專案價出貨、退貨</span></button>
+    </div>
     <button id="gpsChip" type="button" class="gps-chip" aria-label="定位狀態，點一下看說明" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.4"/></svg>
       <span id="gpsChipText"></span>
@@ -159,7 +163,7 @@
           <button type="button" data-mode="retail" aria-pressed="true">零售</button>
           <button type="button" data-mode="wholesale" aria-pressed="false">批發</button>
         </div>
-        <p class="hint">零售照牌價結帳收款；批發照公司的專案價出貨、退貨，錢算清楚了再勾「已結清」。批發不套用優惠，切到批發時優惠會先收起來。最上面會一直顯示現在是哪一種。每台裝置各自切換，不會影響別台。</p>
+        <p class="hint">零售照牌價結帳收款；批發照公司的專案價出貨、退貨，錢算清楚了再勾「已結清」。批發不套用優惠，切到批發時優惠會先收起來。最上面會一直顯示現在是哪一種，點它也可以直接切換。每台裝置各自切換，不會影響別台。</p>
       </div>
 
       <div id="promoSheet" class="sheet admin-only">
@@ -357,7 +361,7 @@
         <details class="admin-only">
           <summary>批發</summary>
           <ul>
-            <li>在這一頁最上面的「收銀模式」切換零售或批發。每一頁的最上面都會顯示現在是哪一種，點它就會回到這裡。</li>
+            <li>每一頁的最上面都會顯示現在是零售還是批發，點它就可以直接選另一種。這一頁最上面的「收銀模式」也可以切換。</li>
             <li>專案價：到「商品」點商品，在「各公司的專案價」選公司，旁邊填它的價錢，留空就照牌價。批發時「商品」頁最上面也可以選公司，直接看每樣商品的牌價和專案價。</li>
             <li>出貨、退貨：切到「批發」，在收銀頁選公司和日期（沒選就是今天），刷條碼或點「選商品」，再按「出貨」或「退貨」。出貨會扣庫存，退貨會把庫存加回來。批發不套用優惠，切到批發時優惠會先收起來。</li>
             <li>退貨自己是一張單，金額是負的，不用先找當初那張出貨單。退貨的單價照這家公司的專案價，和當初出貨的不一樣時，點清單上的單價就能改。對方少付的差額，用「自訂品項」打金額再按「退貨」，就會從總額扣掉，不會動到庫存。</li>

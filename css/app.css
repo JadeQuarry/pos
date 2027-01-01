@@ -107,6 +107,54 @@ html:not([data-ready]) #app { visibility: hidden; }
   white-space: nowrap;
 }
 .mode-chip.wholesale { border-color: var(--sticker); background: var(--sticker); color: var(--ink); }
+/* 小三角形：點了會展開選單 */
+.mode-chip::after {
+  content: "";
+  display: inline-block;
+  margin-left: 5px;
+  vertical-align: 2px;
+  border: 4px solid transparent;
+  border-top: 5px solid currentColor;
+  border-bottom: 0;
+}
+
+/* 點上面那顆跳出來的選單，位置由 view-checkout.js 對齊 */
+.mode-menu {
+  position: fixed;
+  z-index: 30;
+  width: 216px;
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+  overflow: hidden;
+}
+.mode-menu[hidden] { display: none; }
+.mode-menu button {
+  display: block;
+  position: relative;
+  width: 100%;
+  min-height: 60px;
+  padding: 8px 40px 8px 16px;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+.mode-menu button + button { border-top: 1px solid var(--rule); }
+.mode-menu button[aria-pressed="true"] { background: var(--paper-shade); }
+.mode-menu button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  top: 50%; right: 18px;
+  width: 7px; height: 13px;
+  margin-top: -9px;
+  border: solid var(--ink);
+  border-width: 0 3px 3px 0;
+  transform: rotate(45deg);
+}
+.mode-menu b { display: block; font-size: 17px; }
+.mode-menu span { color: var(--ink-soft); font-size: 14px; }
 
 #todayChip {
   flex: none;

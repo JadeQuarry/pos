@@ -102,13 +102,13 @@ const rowsOf = (page, selector) => page.locator('#wsList ' + selector).allTextCo
 const lastToast = (page, text) => waitText(page, '#toasts .toast:last-child', text);
 const SHIPPED = [Object.assign({}, TOTE, { price: 200, qty: 3 }), Object.assign({}, COASTER, { price: 90, qty: 2 })];
 
-test('最上面一直看得到現在是零售還是批發；點它會到「更多」切換；收銀頁沒有切換鍵；重開還在', async () => {
+test('最上面一直看得到現在是零售還是批發；「更多」也能切換；重開還在', async () => {
   const page = await h.open(PHONE, [TOTE], scale);
   await waitText(page, '#top #modeChip', '零售');
   assert.equal(await page.locator('#view-checkout #saleMode').count(), 0);
   await waitHidden(page, '#wsBar');
 
-  await page.locator('#modeChip').click();
+  await tab(page, 'more');
   await waitVisible(page, '#view-more #saleMode');
   assert.equal(await page.locator('#saleMode [data-mode="retail"]').getAttribute('aria-pressed'), 'true');
   await page.locator('#saleMode [data-mode="wholesale"]').click();
@@ -122,7 +122,7 @@ test('最上面一直看得到現在是零售還是批發；點它會到「更�
   await waitVisible(page, '#wsBar');
   await tab(page, 'sales');
   await page.locator('#salesMode [data-mode="wholesale"]').click();
-  await waitText(page, '#wsEmpty', '還沒有批發的紀錄。到「更多」把收銀模式切到「批發」，出貨、退貨之後會列在這裡。');
+  await waitText(page, '#wsEmpty', '還沒有批發的紀錄。點最上面的「零售」換成「批發」，出貨、退貨之後會列在這裡。');
 
   await page.reload();
   await ready(page);
@@ -130,6 +130,55 @@ test('最上面一直看得到現在是零售還是批發；點它會到「更�
   await setMode(page, 'retail');
   await waitText(page, '#modeChip', '零售');
   await waitHidden(page, '#wsBar');
+  noErrors(page);
+});
+
+test('點最上面的「零售」直接跳出零售、批發兩個選項，選了留在原本那一頁；點別處、Esc、再點一次都會收起來', async () => {
+  const page = await h.open({ width: 360, height: 640 }, [TOTE], scale);
+  const menu = '#modeMenu';
+  const chip = page.locator('#modeChip');
+  await waitHidden(page, menu);
+  await scan(page, TOTE.barcode);
+  await waitCount(page, '#cartLines .line', 1);
+
+  await chip.click();
+  await waitVisible(page, menu);
+  assert.equal(await chip.getAttribute('aria-expanded'), 'true');
+  assert.ok(await page.locator('#view-checkout').isVisible(), '不會跳到「更多」');
+  assert.equal(await page.locator(menu + ' [data-mode="retail"]').getAttribute('aria-pressed'), 'true');
+  const box = await page.locator(menu).boundingBox();
+  assert.ok(box.x >= 0 && box.x + box.width <= 360, '選單要在畫面內：' + JSON.stringify(box));
+  await shot(page, '選單-零售');
+
+  await page.locator(menu + ' [data-mode="wholesale"]').click();
+  await waitHidden(page, menu);
+  await waitText(page, '#modeChip', '批發');
+  await waitVisible(page, '#wsBar');
+  await waitCount(page, '#cartLines .line', 1);   // 清單留著，價錢照新的模式算
+  assert.ok(await page.locator('#view-checkout').isVisible());
+  await chip.click();
+  await waitVisible(page, menu);
+  assert.equal(await page.locator(menu + ' [data-mode="wholesale"]').getAttribute('aria-pressed'), 'true');
+  await shot(page, '選單-批發');
+
+  await chip.click();
+  await waitHidden(page, menu);
+  await chip.click();
+  await page.keyboard.press('Escape');
+  await waitHidden(page, menu);
+  await chip.click();
+  await waitVisible(page, menu);
+  await page.locator('#wsPay .ws-sum').click();
+  await waitHidden(page, menu);
+  await waitText(page, '#modeChip', '批發');
+  await chip.click();
+  await tab(page, 'sales');
+  await waitHidden(page, menu);
+
+  await chip.click();
+  await page.locator(menu + ' [data-mode="retail"]').click();   // 在別的分頁也能直接換，不會換頁
+  await waitText(page, '#modeChip', '零售');
+  assert.ok(await page.locator('#view-sales').isVisible());
   noErrors(page);
 });
 
