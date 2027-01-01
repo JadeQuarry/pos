@@ -24,8 +24,8 @@ const age = (g, device, ms) => {
   record.at -= ms;
   g.props[keyOf(device)] = JSON.stringify(record);
 };
-const rowAt = (g, device, tab) => g.sheets[tab || DEV].cells.findIndex((r, n) => n > 0 && r[8] === device.id) + 1;   // 第幾列（標題是 1）
-const tick = (g, device, tab) => { g.sheets[tab || DEV].cells[rowAt(g, device, tab) - 1][0] = true; };
+const rowAt = (g, device, tab) => g.sheets[tab || DEV].cells.findIndex((r, n) => n > 0 && r[tab === '裝置-寄賣' ? 8 : 9] === device.id) + 1;   // 第幾列（標題是 1）
+const tick = (g, device, tab) => { g.sheets[tab || DEV].cells[rowAt(g, device, tab) - 1][0] = true; if (!tab) g.sheets[DEV].cells[rowAt(g, device) - 1][3] = '管理'; };
 const ticked = (g, device) => g.sheets[DEV].cells[rowAt(g, device) - 1][0];
 const noteOf = (g, device) => g.sheets[DEV].notes[rowAt(g, device) + ',1'];
 const problems = (g) => (g.sheets[LOGTAB] ? g.sheets[LOGTAB].cells.slice(1) : []);
@@ -70,8 +70,8 @@ test('第一張號碼牌：32 個字的亂數；記錄存在指令碼屬性（�
     assert.equal(JSON.stringify(g.sheets[name].cells).indexOf(g.first), -1, name);
     assert.equal(JSON.stringify(g.sheets[name].notes).indexOf(g.first), -1, name);
   });
-  // 「裝置」分頁的欄位和以前一樣（沒有多一欄）。
-  assert.equal(g.sheets[DEV].cells[0].length, 11);
+  // 「裝置」分頁的欄位沒有因為號碼牌多一欄。
+  assert.equal(g.sheets[DEV].cells[0].length, 12);
 });
 
 test('平常發號碼牌不會去動「核准」格子的提示（擁有人自己寫的提示留著）', () => {

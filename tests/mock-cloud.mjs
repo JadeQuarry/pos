@@ -27,11 +27,12 @@ function copy(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
-const EMPTY_ROW = { id: '', no: '', code: '', check: '', name: '', hash: '', ok: false, askedAt: '', askedMs: '', okAt: '', seenOn: '' };
+const EMPTY_ROW = { id: '', no: '', code: '', check: '', name: '', hash: '', ok: false, askedAt: '', askedMs: '', okAt: '', seenOn: '', role: '' };
 
 // options：{ key, now, app, legacy, approve, picks }
 // now：回傳目前時間（毫秒）的函式，測試可以自己控制。app：'pos'（預設）或 'stock'。
 // approve：'manual'（預設，要自己呼叫 approve()）或 'auto'（一申請就當作擁有人已經打勾）。
+// roles: true 時這一套有「權限」欄（正式的 POS 就是這樣）：新申請的是收銀，用 setRole(id, '管理') 改。沒給就沒有權限，全部照管理。
 // picks：核對碼依序抽到的數字；用完之後從 1000 往上數。
 export function createCloud(options) {
   const opts = options || {};
@@ -62,6 +63,7 @@ export function createCloud(options) {
 
   const shared = {
     kinds: gs.APPS[opts.app || 'pos'].kinds,
+    roles: opts.roles === true,
     now: now,
     lastRev: function () { return state.rows.length; },
     // log「時間」欄的寫法：年-月-日 時:分:秒。這個測試用的雲端把「當地」當成世界標準時間。
@@ -180,6 +182,7 @@ export function createCloud(options) {
     // 擁有人在試算表做的事：打勾、把勾拿掉、刪掉那一列。
     approve: function (id) { must(id).ok = true; delete state.held[id]; },
     revoke: function (id) { must(id).ok = false; state.held[id] = true; },
+    setRole: function (id, role) { must(id).role = role; },
     remove: function (id) { must(id); env.dropDevice(id); },
     // 擁有人直接改「裝置名稱」那一格（打什麼就存什麼，沒有經過小程式整理）。
     rename: function (id, name) { must(id).name = name; },

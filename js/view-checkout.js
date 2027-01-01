@@ -135,6 +135,12 @@ export function initCheckout(ctx) {
     setMode(Object.assign({}, mode, { shipDay: wsShipDay.value }));
   });
 
+  // 權限變成「收銀」：只剩零售。清單上改過的單價也回到牌價（換模式時本來就會重算）。
+  ctx.on('role', function () {
+    if (ctx.isCashier()) { setArranging(false); setMode(modeOf(false)); }
+    else render();
+  });
+
   // 名單有變（別台也可能改）：選著的公司被刪掉了就回到「請選擇」。
   ctx.on('vendors', function () {
     if (mode.vendorId && !vendorNow()) setMode(Object.assign({}, mode, { vendorId: '' }));
@@ -232,7 +238,8 @@ export function initCheckout(ctx) {
           h('button', { type: 'button', class: 'line-remove', 'aria-label': '移除 ' + l.name }, [removeIcon()])
         ]),
         h('div', { class: 'line-bottom' }, [
-          h('button', { type: 'button', class: 'line-price num', 'aria-label': '單價 ' + l.price + ' 元，點一下修改', text: money(l.price) }),
+          ctx.isCashier() ? h('span', { class: 'line-price num fixed', text: money(l.price) })
+            : h('button', { type: 'button', class: 'line-price num', 'aria-label': '單價 ' + l.price + ' 元，點一下修改', text: money(l.price) }),
           h('div', { class: 'stepper' }, [
             h('button', { type: 'button', class: 'line-minus', 'aria-label': '減少數量', text: '−' }),
             h('button', { type: 'button', class: 'line-qty num', 'aria-label': '數量 ' + l.qty + '，點一下修改', text: String(l.qty) }),
@@ -347,6 +354,7 @@ export function initCheckout(ctx) {
     const product = ctx.findByBarcode(code);
     if (product) { add(product); return; }
     beep('error');
+    if (ctx.isCashier()) { toast('找不到條碼 ' + code + '。這台不能新增商品，請管理的裝置建檔。', 'error'); return; }
     ctx.productForm.open({
       barcode: code,
       note: '找不到條碼 ' + code + '。填好品名與牌價，儲存後會直接加入清單。',
@@ -473,7 +481,7 @@ export function initCheckout(ctx) {
     });
     markPicked();
     if (products.length === 0) {
-      empty.textContent = '還沒有商品。到「商品」分頁新增，或直接刷條碼建檔。';
+      empty.textContent = ctx.isCashier() ? '還沒有商品。' : '還沒有商品。到「商品」分頁新增，或直接刷條碼建檔。';
     } else if (found.length === 0) {
       empty.textContent = '沒有符合的商品。';
     } else if (found.length > MAX_TILES) {

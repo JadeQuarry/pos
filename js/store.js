@@ -8,7 +8,8 @@ import { buildSale, settleNext, stockChanges, dayKey, uid, isWholesale, cleanAre
 import { priceCart, isPromo } from './promo.js';
 import { isProductRecord, isSaleRecord } from './csv.js';
 import {
-  productDoc, stockDoc, saleDoc, promoDoc, settingDoc, tombDoc, isDoc, stockAfter, voidedEntry, backEntries, leftItems, laterSettle, saleStamp, isVendorKey, isVendorValue
+  productDoc, stockDoc, saleDoc, promoDoc, settingDoc, tombDoc, isDoc, stockAfter, voidedEntry, backEntries, leftItems, laterSettle, saleStamp, isVendorKey, isVendorValue,
+  isLight, isLightRecord, lightSale, mergeLight, cashierMaySend
 } from './sync-core.js';
 
 const STORE_NAMES = ['products', 'sales', 'meta'];
@@ -21,6 +22,13 @@ const SHARED_SETTINGS = ['activePromo', 'shopName', 'productOrder'];
 // 公司名單也當成各台共用的設定，一家公司一份（vendor:<編號>）：兩台同時各加一個也不會互相蓋掉。
 function isShared(key) {
   return SHARED_SETTINGS.indexOf(key) >= 0 || isVendorKey(key);
+}
+
+// 權限是「收銀」的裝置不能做的事，在資料層也擋一次：萬一哪個畫面漏了把按鍵收起來，也不會寫進去。
+const ADMIN_ONLY = ['putProduct', 'putProducts', 'setProductStar', 'deleteProduct', 'voidSale', 'settleSale', 'saveVendor', 'savePromo', 'deletePromo', 'setActivePromo', 'importAll'];
+
+function denied() {
+  return new Error('這台的權限是「收銀」，不能做這件事');
 }
 
 // 「選商品」的排列順序（productOrder）：商品編號的清單。別台傳來的要長這樣才收。
@@ -101,6 +109,7 @@ function makeStore(db) {
   db.onversionchange = function () { db.close(); };
 
   let syncDevice = null;         // { no, code }：有值表示這台已連結
+  let cashier = false;           // 這台的權限是「收銀」
   let touched = false;           // 這次寫入有沒有記下待上傳的資料
   const changeListeners = [];
 
@@ -201,7 +210,17 @@ function makeStore(db) {
     tx.objectStore('meta').put({ key: 'sync:voided', value: list.concat(backEntries(sale)) });
   }
 
-  return {
+  // 有沒有還沒上傳（dirty）或雲端不收、先留著（held）的記號。
+  async function waitingUp(tx, id) {
+    return (await metaValue(tx, 'dirty:sale:' + id)) !== undefined || (await metaValue(tx, 'held:sale:' + id)) !== undefined;
+  }
+
+  // 有 day 的都是完整的交易（精簡的沒有）。
+  function fullSales(tx) {
+    return request(tx.objectStore('sales').index('day').getAll());
+  }
+
+  const api = {
     getAllProducts: function () {
       return readAll('products');
     },
@@ -257,6 +276,7 @@ function makeStore(db) {
     // input：{ cart, payMethod, paid, time, promo, markedIds, loc, deviceName }（deviceName：這台當下的名稱，記下是哪一台結帳的）
     // promo 是目前開著的優惠（沒有就省略），markedIds 是標記了它的商品編號；折扣在這裡重算，不信任畫面傳來的金額。
     createSale: function (input) {
+      if (cashier && input.wholesale) return Promise.reject(denied());
       return write(async function (tx) {
         const meta = tx.objectStore('meta');
         const seqKey = 'seq:' + dayKey(input.time);
@@ -341,7 +361,9 @@ function makeStore(db) {
 
     getSalesByDay: function (day) {
       const index = db.transaction('sales', 'readonly').objectStore('sales').index('day');
-      return request(index.getAll(IDBKeyRange.only(day))).then(function (list) { return list.sort(byTime); });
+      return request(index.getAll(IDBKeyRange.only(day))).then(function (list) {
+        return list.filter(function (s) { return !cashier || !isWholesale(s); }).sort(byTime);
+      });
     },
 
     getSalesInRange: function (fromDay, toDay) {
@@ -350,7 +372,7 @@ function makeStore(db) {
     },
 
     getAllSales: function () {
-      return readAll('sales').then(function (list) { return list.sort(byTime); });
+      return readAll('sales').then(function (list) { return list.filter(function (s) { return !isLight(s); }).sort(byTime); });
     },
 
     getSale: function (id) {
@@ -362,12 +384,12 @@ function makeStore(db) {
     countSalesUpTo: function (floor) {
       if (!Number.isInteger(floor) || floor <= 0) return Promise.resolve(0);
       return readAll('sales').then(function (rows) {
-        return rows.filter(function (s) { return saleStamp(s) <= floor; }).length;
+        return rows.filter(function (s) { return !isLight(s) && saleStamp(s) <= floor; }).length;
       });
     },
 
     countSales: function () {
-      return request(db.transaction('sales', 'readonly').objectStore('sales').count());
+      return request(db.transaction('sales', 'readonly').objectStore('sales').index('day').count());
     },
 
     getMeta: function (key, fallback) {
@@ -378,6 +400,7 @@ function makeStore(db) {
 
     // time：共用的設定（店名）要記下是什麼時候改的，各台才知道誰比較新。
     setMeta: function (key, value, time) {
+      if (cashier && isShared(key)) return Promise.reject(denied());
       return write(function (tx) {
         const meta = tx.objectStore('meta');
         meta.put({ key: key, value: value });
@@ -473,8 +496,8 @@ function makeStore(db) {
     exportAll: async function () {
       return {
         products: await readAll('products'),
-        sales: (await readAll('sales')).sort(byTime),
-        meta: (await readAll('meta')).filter(function (m) { return !/^(dirty|sync):/.test(m.key); })
+        sales: (await api.getAllSales()),
+        meta: (await readAll('meta')).filter(function (m) { return !/^(dirty|sync|held):/.test(m.key); })
       };
     },
 
@@ -503,14 +526,142 @@ function makeStore(db) {
         tx.objectStore('products').clear();
         tx.objectStore('sales').clear();
         const meta = tx.objectStore('meta');
-        ['promos'].concat(SHARED_SETTINGS).forEach(function (key) { meta.delete(key); });
-        ['dirty:', 'sync:', 'stock:', 'tomb:', 'at:', 'vendor:'].forEach(function (prefix) { meta.delete(prefixRange(prefix)); });
+        ['promos', 'trimmed'].concat(SHARED_SETTINGS).forEach(function (key) { meta.delete(key); });
+        ['dirty:', 'held:', 'sync:', 'stock:', 'tomb:', 'at:', 'vendor:'].forEach(function (prefix) { meta.delete(prefixRange(prefix)); });
       });
     },
 
     // device：{ no, code }；傳 null 表示沒連結。
     setSync: function (device) {
       syncDevice = device && device.code ? { no: device.no, code: device.code } : null;
+    },
+
+    // 這台的權限：'cashier' 是收銀，其他都當成管理（沒連結的也是）。
+    setRole: function (role) {
+      cashier = role === 'cashier';
+    },
+
+    isCashier: function () {
+      return cashier;
+    },
+
+    // 這台的權限變成「收銀」：把不該留在這台的清掉，之後從頭再收一次雲端給收銀的資料。
+    // · 商品的專案價、公司名單：拿掉。
+    // · 還沒上傳的修改（商品、庫存、優惠、設定）：雲端不收了，這台的版本丟掉，回傳丟掉幾項（重收時會換成雲端的）。
+    // · 交易：只留這台自己今天的、以及還沒上傳的；其他的換成精簡的。
+    // · 還沒上傳、雲端又不收的交易（批發、作廢過的）：不能丟，記成 held 先留著，改回管理時補傳。
+    // all：剛連結的裝置，這台的商品、優惠、設定都不是雲端來的，全部清掉。code：這台的代號，用來認哪些是自己開的單。
+    toCashier: function (options) {
+      const opts = options || {};
+      const own = new RegExp('-' + (opts.code || '') + '\\d+$');
+      return write(async function (tx) {
+        const products = tx.objectStore('products');
+        const sales = tx.objectStore('sales');
+        const meta = tx.objectStore('meta');
+        let lost = 0;
+        if (opts.all) {
+          products.clear();
+          ['promos'].concat(SHARED_SETTINGS).forEach(function (key) { meta.delete(key); });
+          ['stock:', 'tomb:', 'at:'].forEach(function (prefix) { meta.delete(prefixRange(prefix)); });
+        }
+        const dirty = await request(meta.getAllKeys(prefixRange('dirty:')));
+        for (let n = 0; n < dirty.length; n++) {
+          const rest = dirty[n].slice(6);
+          const cut = rest.indexOf(':');
+          const kind = rest.slice(0, cut);
+          const id = rest.slice(cut + 1);
+          if (kind === 'sale') continue;
+          meta.delete(dirty[n]);
+          lost += 1;
+          if (kind === 'product') {
+            products.delete(id);
+            meta.delete('tomb:product:' + id);
+          } else if (kind === 'stock') {
+            meta.delete('stock:' + id);
+          } else if (kind === 'promo') {
+            const list = promosFrom(await request(meta.get('promos')));
+            meta.put({ key: 'promos', value: list.filter(function (p) { return p.id !== id; }) });
+            meta.delete('tomb:promo:' + id);
+          } else {
+            meta.delete(id);
+            meta.delete('at:' + id);
+          }
+        }
+        meta.delete(prefixRange('vendor:'));
+        meta.delete(prefixRange('at:vendor:'));
+        (await request(products.getAll())).forEach(function (p) {
+          if (p.vendorPrices === undefined) return;
+          delete p.vendorPrices;
+          products.put(p);
+        });
+        const list = await fullSales(tx);
+        for (let n = 0; n < list.length; n++) {
+          const s = list[n];
+          if (await waitingUp(tx, s.id)) {
+            if (cashierMaySend(s)) continue;
+            const at = await metaValue(tx, 'dirty:sale:' + s.id);
+            if (at !== undefined) meta.put({ key: 'held:sale:' + s.id, value: at });
+            meta.delete('dirty:sale:' + s.id);
+            continue;
+          }
+          if (!opts.all && !(s.day === opts.today && !isWholesale(s) && own.test(s.no))) sales.put(lightSale(s));
+        }
+        meta.put({ key: 'trimmed', value: true });
+        meta.put({ key: 'sync:cursor', value: 0 });
+        return lost;
+      });
+    },
+
+    // 從「收銀」變回「管理」：準備從頭收一次完整的資料。這台的商品少了專案價，時間改成最早，
+    // 雲端的版本一定會蓋過來；先前留著沒上傳的交易排回去補傳。
+    toAdmin: function () {
+      return write(async function (tx) {
+        const products = tx.objectStore('products');
+        const meta = tx.objectStore('meta');
+        (await request(products.getAll())).forEach(function (p) {
+          p.updatedAt = 1;
+          products.put(p);
+        });
+        const held = await request(meta.getAll(prefixRange('held:')));
+        held.forEach(function (row) {
+          meta.put({ key: 'dirty:' + row.key.slice(5), value: row.value });
+          meta.delete(row.key);
+        });
+        meta.delete('trimmed');
+        meta.put({ key: 'sync:cursor', value: 0 });
+      });
+    },
+
+    // 收銀裝置：今天以前、已經上傳的交易換成精簡的（不留金額）。回傳換了幾筆。
+    trimSales: function (today) {
+      return write(async function (tx) {
+        const old = await request(tx.objectStore('sales').index('day').getAll(IDBKeyRange.upperBound(today, true)));
+        let count = 0;
+        for (let n = 0; n < old.length; n++) {
+          if (await waitingUp(tx, old[n].id)) continue;
+          tx.objectStore('sales').put(lightSale(old[n]));
+          count += 1;
+        }
+        return count;
+      });
+    },
+
+    // 雲端不收的那幾筆：先留在這台，不再一直重送。
+    holdDirty: function (entries) {
+      return write(async function (tx) {
+        const meta = tx.objectStore('meta');
+        for (let n = 0; n < entries.length; n++) {
+          const name = entries[n].kind + ':' + entries[n].id;
+          const at = await metaValue(tx, 'dirty:' + name);
+          if (at === undefined) continue;
+          meta.put({ key: 'held:' + name, value: at });
+          meta.delete('dirty:' + name);
+        }
+      });
+    },
+
+    countHeld: function () {
+      return request(db.transaction('meta', 'readonly').objectStore('meta').count(prefixRange('held:')));
     },
 
     getSync: function () {
@@ -563,7 +714,7 @@ function makeStore(db) {
           if (row) doc = stockDoc(e.id, row.value);
         } else if (e.kind === 'sale') {
           const row = await request(sales.get(e.id));
-          if (row) doc = saleDoc(row);
+          if (row && !isLight(row)) doc = saleDoc(row);
         } else if (e.kind === 'promo') {
           if (!promos) promos = promosFrom(await request(meta.get('promos')));
           const found = promos.filter(function (p) { return p.id === e.id; })[0];
@@ -632,7 +783,8 @@ function makeStore(db) {
       };
       return write(async function (tx) {
         const meta = tx.objectStore('meta');
-        const products = await request(tx.objectStore('products').getAll());
+        // 收銀裝置的商品、優惠、設定都是雲端來的，沒有要補傳的。
+        const products = cashier ? [] : await request(tx.objectStore('products').getAll());
         for (let n = 0; n < products.length; n++) {
           const p = products[n];
           let stock = await metaValue(tx, 'stock:' + p.id);
@@ -646,9 +798,11 @@ function makeStore(db) {
         const sales = await rebuildVoided(tx);
         sales.forEach(function (s) {
           const at = saleStamp(s);
-          if (at <= line) return;
-          want(tx, 'sale', s.id, at);
+          if (isLight(s) || at <= line) return;
+          if (!cashier || cashierMaySend(s)) want(tx, 'sale', s.id, at);
+          else if (!has('sale', s.id, at)) meta.put({ key: 'held:sale:' + s.id, value: at });
         });
+        if (cashier) return;
         promosFrom(await request(meta.get('promos'))).forEach(function (p) {
           want(tx, 'promo', p.id, stamp(p));
         });
@@ -685,6 +839,7 @@ function makeStore(db) {
       return write(function (tx) {
         const meta = tx.objectStore('meta');
         meta.delete(prefixRange('dirty:'));
+        meta.delete(prefixRange('held:'));
         meta.delete(prefixRange('sync:'));
         meta.delete(prefixRange('stock:'));
       });
@@ -779,10 +934,20 @@ function makeStore(db) {
 
         async function applySale(doc) {
           const remote = doc.v;
+          if (doc.d !== 1 && isLightRecord(remote) && remote.id === doc.i) { await applyLight(remote); return; }
           if (doc.d === 1 || !isSaleRecord(remote) || remote.id !== doc.i) return;
           if (!remote.items.every(function (it) { return Number.isInteger(it.qty); })) return;
           if (remote.voided && !Number.isInteger(remote.voidedAt)) return;
           const local = await request(sales.get(doc.i));
+          if (isLight(local)) {
+            // 這台以前是收銀，只有精簡的：換成完整的，這筆碰到的商品從盤點重算。
+            await recount(local);
+            sales.put(remote);
+            await replaceBack(remote);
+            await recount(remote);
+            changed.sales = true;
+            return;
+          }
           if (isWholesale(remote)) { await applyWholesale(local, remote); return; }
           if (!local) {
             sales.put(remote);
@@ -806,6 +971,42 @@ function makeStore(db) {
           }
         }
 
+        // 這筆交易放回庫存的紀錄換成最新的。
+        async function replaceBack(sale) {
+          voided = (await voidedList()).filter(function (e) { return e.id !== sale.id; }).concat(backEntries(sale));
+          voidedTouched = true;
+        }
+
+        // 這筆交易碰到、有管庫存的商品都從盤點重算。
+        async function recount(sale) {
+          for (let n = 0; n < sale.items.length; n++) {
+            const pid = sale.items[n].productId;
+            if (pid === null || pid === undefined || recompute[pid]) continue;
+            const stock = await metaValue(tx, 'stock:' + pid);
+            if (stock && stock.base !== null && stock.base !== undefined) recompute[pid] = true;
+          }
+        }
+
+        // 收銀裝置收到的精簡交易。這台手上有完整的（自己今天開的）就留著，只跟著作廢。
+        async function applyLight(remote) {
+          const local = await request(sales.get(remote.id));
+          if (local && !isLight(local)) {
+            if (isWholesale(local) || !remote.voidedAt || (local.voided && local.voidedAt <= remote.voidedAt)) return;
+            local.voided = true;
+            local.voidedAt = remote.voidedAt;
+            sales.put(local);
+            await replaceBack(local);
+            await recount(local);
+            changed.sales = true;
+            return;
+          }
+          const next = local ? mergeLight(local, remote) : remote;
+          if (local && JSON.stringify(next) === JSON.stringify(local)) return;
+          sales.put(next);
+          if (local || backEntries(next).length > 0) await replaceBack(next);
+          await recount(next);
+        }
+
         // 批發：收款退貨和作廢各自合併——一台收款、另一台作廢，兩件事都留得住。收款退貨以比較晚改的那一份為準，
         // 作廢以比較早的時間為準。庫存牽涉到每一次退貨的時間，不一筆一筆加減，直接從盤點重算。
         async function applyWholesale(local, remote) {
@@ -819,14 +1020,8 @@ function makeStore(db) {
           }
           sales.put(next);
           changed.sales = true;
-          voided = (await voidedList()).filter(function (e) { return e.id !== next.id; }).concat(backEntries(next));
-          voidedTouched = true;
-          for (let n = 0; n < next.items.length; n++) {
-            const pid = next.items[n].productId;
-            if (pid === null || pid === undefined || recompute[pid]) continue;
-            const stock = await metaValue(tx, 'stock:' + pid);
-            if (stock && stock.base !== null && stock.base !== undefined) recompute[pid] = true;
-          }
+          await replaceBack(next);
+          await recount(next);
         }
 
         // 把一筆已作廢交易的作廢時間改早：作廢清單跟著改；原本算在盤點之後（放回過）、
@@ -942,4 +1137,12 @@ function makeStore(db) {
       });
     }
   };
+
+  ADMIN_ONLY.forEach(function (name) {
+    const run = api[name];
+    api[name] = function () {
+      return cashier ? Promise.reject(denied()) : run.apply(api, arguments);
+    };
+  });
+  return api;
 }

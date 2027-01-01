@@ -7,6 +7,7 @@
  * 誰可以連：連結碼只能用來「申請」。每台裝置自己產生一組裝置密碼（這裡只存它打亂後的樣子），
  * 申請之後在裝置分頁多一列；要擁有人在那一列的「核准」打勾，這台才讀得到、寫得進資料。
  * 每一次請求都重新看那個勾，所以把勾拿掉，那一台馬上就被擋下來。
+ * 「權限」（只有 POS 有）：管理可以做全部的事；收銀只能零售結帳，拿不到金額與公司（見「權限」那一段）。新裝置預設是收銀。
  * 「裝置名稱」是給擁有人認哪一台用的，交易紀錄裡也會記下是哪一台結帳的：申請時由裝置填，
  * 之後只有擁有人能改（直接改那一格），裝置自己不能改；它不影響誰連得上。核准之後，小程式會把那一格現在的名稱告訴裝置。
  *
@@ -27,7 +28,8 @@ var APPS = {
   pos: {
     name: 'POS 收銀', prefix: 'POS1', url: 'https://jadequarry.github.io/pos/',
     log: 'log', devices: 'devices', devices2: '裝置-POS', kinds: ['product', 'stock', 'sale', 'promo', 'setting'],
-    products: '商品'      // 擁有人管理商品用的分頁（見下面「商品表的規則」）
+    products: '商品',     // 擁有人管理商品用的分頁（見下面「商品表的規則」）
+    roles: true           // 裝置分頁有「權限」欄：管理或收銀（見下面「權限」那一段）
   },
   stock: {
     name: '寄賣進銷存', prefix: 'STK1', url: 'https://jadequarry.github.io/stock/',
@@ -40,6 +42,11 @@ var LOG_TIME = 'yyyy-MM-dd HH:mm:ss';      // 「時間」欄的寫法（照試�
 var DEVICE_HEAD_2 = ['核准', '核對碼', '裝置名稱', '代號', '申請時間', '核准時間', '最後連線', '編號', '裝置識別碼', '驗證（請勿修改）', '申請毫秒（請勿修改）'];
 var COL = { ok: 1, check: 2, name: 3, code: 4, askedAt: 5, okAt: 6, seenOn: 7, no: 8, id: 9, hash: 10, askedMs: 11 };
 var FREE_COLS = 3;         // 最左邊幾欄不加「編輯前先提醒」（核准、核對碼、裝置名稱）
+// 有權限的那一套（POS），「權限」排在裝置名稱右邊，也是擁有人會動的；從代號起的欄位都往右一格，位置一律用 colOf_ 拿。
+var ROLE_COL = 4;
+var ROLE_HEAD = '權限';
+var ROLE_ADMIN = '管理';
+var ROLE_CASHIER = '收銀';
 var JSON_CELLS = 5;        // 內容最多分成幾格
 var CELL_CHARS = 45000;    // 一格最多放幾個字（試算表一格的上限是 50000）
 var MAX_PUSH = 100;        // 一次最多收幾份
@@ -295,6 +302,67 @@ function ticketGate(row, record, given, env) {
   return { error: 'dup' };
 }
 
+// ---------- 權限：管理或收銀 ----------
+//
+// 擁有人在裝置分頁的「權限」欄選。權限跟著裝置走，每一次請求都重新看那一格，改了下一次同步就生效。
+//   · 管理：全部都可以，讀得到全部資料。
+//   · 收銀：只能零售結帳。送上來的只收新的零售交易；其他的（改商品、庫存、優惠、公司、作廢、批發）一律不收，
+//     在回應的 refused 裡告訴裝置是哪幾份。給它的資料：公司名單不給、商品不帶專案價、
+//     每一筆交易（包括它自己的）只給品項的數量與時間，用來算庫存，不給金額、公司、位置。
+// 那一格不是「管理」兩個字（空白、打錯）就當成收銀：弄錯時寧可少給。
+// 沒有「權限」欄的那一套（env.roles 不是 true）全部照舊。
+
+function roleOf(row, env) {
+  return !env.roles || String(row.role).replace(/\s/g, '') === ROLE_ADMIN ? 'admin' : 'cashier';
+}
+
+// 收銀裝置可以送的：還沒作廢的零售交易，數量和金額都不是負的。
+function cashierMaySend(doc) {
+  var v = doc.v;
+  if (doc.k !== 'sale' || doc.d === 1 || !saleUsable(v, doc.i)) return false;
+  if (v.voided || v.wholesale || v.light || !isWhole(v.total) || v.total < 0) return false;
+  return v.items.every(function (it) { return it.qty > 0; });
+}
+
+// 一筆交易只留算庫存要用的：{ light: 1, id, time, items: [{ productId, qty }], rets 單裡退的貨, sat 收款紀錄的時間, voidedAt }。
+// 和 App 的 js/sync-core.js 的 lightSale 同一種寫法。
+function lightSaleOf(v) {
+  var out = { light: 1, id: v.id, time: v.time, items: [], rets: [] };
+  v.items.forEach(function (it) {
+    if (it.productId !== null && it.productId !== undefined) out.items.push({ productId: String(it.productId), qty: it.qty });
+  });
+  if (v.wholesale && v.settle && typeof v.settle === 'object') {
+    out.rets = returnsOf(v);
+    if (isWhole(v.settle.at)) out.sat = v.settle.at;
+  }
+  if (v.voided) out.voidedAt = v.voidedAt;
+  return out;
+}
+
+// 給收銀裝置的一份資料。不能給的換成一列空的（裝置會略過），流水號才接得下去。
+function docForCashier(doc) {
+  var hidden = { r: doc.r, k: 'setting', i: 'hidden', a: 1, d: 1 };
+  if (doc.bad) return doc;
+  if (doc.k === 'setting' && doc.i.indexOf(VENDOR_KEY) === 0) return hidden;
+  var out = { r: doc.r, k: doc.k, i: doc.i, a: doc.a };   // 摘要寫著金額，不給
+  if (doc.d === 1) {
+    out.d = 1;
+    return out;
+  }
+  out.v = doc.v;
+  if (doc.k === 'sale') {
+    if (!saleUsable(doc.v, doc.i)) return hidden;
+    out.v = lightSaleOf(doc.v);
+  } else if (doc.k === 'product' && doc.v) {
+    delete out.v.vendorPrices;
+  }
+  return out;
+}
+
+function roleUpdateProblemOf(row) {
+  return ticketOwnerOf(row) + '的權限是「收銀」，但 App 還是舊版，不能同步。把那台的 POS 關掉再打開就會更新。';
+}
+
 // 四位數的核對碼，同一個分頁裡不重複。它不是密碼，只是讓擁有人對得上是哪一列。
 function newCheck(devices, env) {
   var used = {};
@@ -348,13 +416,19 @@ function admit(row, env) {
 function answerState(row, env, state) {
   if (state !== 'approved') return { ok: true, state: state, check: row.check, time: env.now() };
   admit(row, env);
-  return withEpoch({ ok: true, state: 'approved', device: { no: row.no, code: row.code }, name: shownNameOf(row), rev: env.lastRev(), time: env.now() }, env);
+  return withRole(withEpoch({ ok: true, state: 'approved', device: { no: row.no, code: row.code }, name: shownNameOf(row), rev: env.lastRev(), time: env.now() }, env), row, env);
 }
 
 // 世代與界線：log 封存過幾次（一開始是 0）、最近一次封存到哪個時間（毫秒）。
 // 還沒封存過的時候回應裡不帶這兩項，和以前一模一樣。
 function epochOf(env) {
   return env.epoch ? env.epoch() : 0;
+}
+
+// 有權限欄的那一套，回應裡附上這台現在的權限（admin 或 cashier）。
+function withRole(answer, row, env) {
+  if (env.roles) answer.role = roleOf(row, env);
+  return answer;
 }
 
 function withEpoch(answer, env) {
@@ -390,7 +464,7 @@ function joinDevice(req, env, devices, mine, id, hash) {
   if (waiting >= MAX_WAITING) return refuse('full');
   env.addDevice({
     id: id, no: '', code: '', check: newCheck(env.devices(), env), name: deviceNameOf(req.device.name),
-    hash: hash, ok: false, askedAt: env.stamp(now), askedMs: now, okAt: '', seenOn: ''
+    hash: hash, ok: false, askedAt: env.stamp(now), askedMs: now, okAt: '', seenOn: '', role: ROLE_CASHIER
   });
   return null;
 }
@@ -401,7 +475,7 @@ function joinDevice(req, env, devices, mine, id, hash) {
 // { invite, kinds, now(), lastRev(), append(rows), read(since, limit),
 //   hash(text), pick(), stamp(ms), day(ms), logTime(ms),
 //   devices(), addDevice(row), setDevice(id, patch), dropDevice(id), topNo(), setTopNo(n) }
-// 裝置分頁的一列：{ id, no, code, check, name, hash, ok, askedAt, askedMs, okAt, seenOn }
+// 裝置分頁的一列：{ id, no, code, check, name, hash, ok, askedAt, askedMs, okAt, seenOn, role }；env.roles：這一套有沒有「權限」欄
 function handleRequest(req, env) {
   if (!req || typeof req !== 'object') return refuse('request');
   // 舊版 App 送來的：請它先更新。1.4.0 起的 App 看到 need 就改用第 2 版。
@@ -462,7 +536,14 @@ function serve(req, env, mine, state) {
   if (state !== 'approved') return refuse(state);   // pending、revoked 或 dup
   admit(mine, env);
 
-  if (op === 'invite') return { ok: true, invite: env.invite };
+  var cashier = roleOf(mine, env) === 'cashier';
+  if (op === 'invite') return cashier ? refuse('role') : { ok: true, invite: env.invite };
+
+  // 收銀裝置的 App 要認得權限（1.11.0 起）：舊版看不懂精簡過的交易，庫存會算錯，也不會把以前下載的清掉。
+  if (cashier && req.roles !== 1) {
+    env.note('裝置要更新 App', roleUpdateProblemOf(mine));
+    return refuse('update');
+  }
 
   // 封存之後 log 整個換過，裝置記的「讀到第幾列」不能再用：世代不合的先擋下來，請它從頭再收。
   // 1.5 以前的 App 不會送世代：還沒封存過照常服務；封存過就請它先更新（它會顯示「請先把 POS 更新到最新版」）。
@@ -482,6 +563,16 @@ function serve(req, env, mine, state) {
     if (!splitJson(jsonOf(docs[d]))) return refuse('request');   // 內容太長，五格放不下
   }
   var limit = isWhole(req.limit) && req.limit > 0 ? Math.min(req.limit, MAX_PULL) : MAX_PULL;
+
+  var refused = [];
+  if (cashier) {
+    docs = docs.filter(function (doc) {
+      if (cashierMaySend(doc)) return true;
+      refused.push({ k: doc.k, i: doc.i });
+      return false;
+    });
+    req.docs = docs;   // 商品表的自動跟上看的是真的收下來的
+  }
 
   if (docs.length > 0) {
     var rev = env.lastRev();
@@ -503,10 +594,12 @@ function serve(req, env, mine, state) {
       one = { bad: 1 };
     }
     one.r = req.since + g + 1;   // 流水號照位置算，不依賴儲存格裡的數字
-    out.push(one);
+    out.push(cashier ? docForCashier(one) : one);
   }
   var reached = out.length > 0 ? out[out.length - 1].r : req.since;
-  return withEpoch({ ok: true, docs: out, rev: last, more: reached < last, name: shownNameOf(mine), time: env.now() }, env);
+  var answer = withRole(withEpoch({ ok: true, docs: out, rev: last, more: reached < last, name: shownNameOf(mine), time: env.now() }, env), mine, env);
+  if (refused.length > 0) answer.refused = refused;
+  return answer;
 }
 
 // ---------- 封存舊交易的規則（不依賴 Google 的服務）----------
@@ -1669,9 +1762,48 @@ function ensureRows_(sheet, lastRowNeeded) {
   if (lastRowNeeded > max) sheet.insertRowsAfter(max, Math.max(lastRowNeeded - max, 1000));
 }
 
-// 一列要寫進「核准」以外各欄的字（照 DEVICE_HEAD_2 的順序，從第 2 欄起）。
-function deviceCells_(row) {
-  return [row.check, row.name, row.code, row.askedAt, row.okAt, row.seenOn, row.no, row.id, row.hash, row.askedMs].map(function (v) {
+// 裝置分頁的某一欄在第幾欄（key 是 COL 的名稱）。有「權限」欄的，代號以後都往右一格。
+function colOf_(app, key) {
+  return app.roles && COL[key] >= ROLE_COL ? COL[key] + 1 : COL[key];
+}
+
+// 裝置分頁的標題列。
+function deviceHead_(app) {
+  var head = DEVICE_HEAD_2.slice();
+  if (app.roles) head.splice(ROLE_COL - 1, 0, ROLE_HEAD);
+  return head;
+}
+
+// 權限那一欄：只能從「管理」「收銀」選。
+function roleMenu_(sheet, from, count) {
+  sheet.getRange(from, ROLE_COL, count, 1).setDataValidation(
+    SpreadsheetApp.newDataValidation().requireValueInList([ROLE_ADMIN, ROLE_CASHIER], true).setAllowInvalid(false).build());
+}
+
+// 1.10 以前的裝置分頁沒有「權限」欄：插在裝置名稱右邊。已經核准的填「管理」（和以前一樣什麼都能做），其他的填「收銀」。
+// 標題最後才寫：做到一半斷掉的話，下一次看到那一格還是空的，就接著做完。
+function addRoleCol_(sheet) {
+  var two = sheet.getRange(1, ROLE_COL, 1, 2).getValues()[0];
+  if (String(two[0]) === ROLE_HEAD) return;
+  if (String(two[0]) === DEVICE_HEAD_2[ROLE_COL - 1]) sheet.insertColumnsAfter(ROLE_COL - 1, 1);
+  else if (String(two[0]) !== '' || String(two[1]) !== DEVICE_HEAD_2[ROLE_COL - 1]) throw new Error('裝置分頁的欄位被移動過，找不到放「權限」的地方');
+  var count = sheet.getLastRow() - 1;
+  if (count > 0) {
+    var oks = sheet.getRange(2, COL.ok, count, 1).getValues();
+    sheet.getRange(2, ROLE_COL, count, 1).setNumberFormat('@').setValues(oks.map(function (r) {
+      return [r[0] === true || String(r[0]).toUpperCase() === 'TRUE' ? ROLE_ADMIN : ROLE_CASHIER];
+    }));
+    roleMenu_(sheet, 2, count);
+  }
+  sheet.setColumnWidth(ROLE_COL, 70);
+  sheet.getRange(1, ROLE_COL).setValue(ROLE_HEAD);
+}
+
+// 一列要寫進「核准」以外各欄的字（照 deviceHead_ 的順序，從第 2 欄起）。
+function deviceCells_(row, app) {
+  var cells = [row.check, row.name, row.code, row.askedAt, row.okAt, row.seenOn, row.no, row.id, row.hash, row.askedMs];
+  if (app.roles) cells.splice(ROLE_COL - 2, 0, row.role);
+  return cells.map(function (v) {
     return v === undefined || v === null ? '' : String(v);
   });
 }
@@ -1680,20 +1812,26 @@ function deviceCells_(row) {
 // 然後把舊分頁隱藏起來（不刪）。重複呼叫不會重做。
 function deviceSheet_(book, app, name) {
   var sheet = book.getSheetByName(app.devices2);
-  if (sheet) return sheet;
-  var width = DEVICE_HEAD_2.length;
+  if (sheet) {
+    if (app.roles) addRoleCol_(sheet);
+    return sheet;
+  }
+  var head = deviceHead_(app);
+  var width = head.length;
+  var free = FREE_COLS + (app.roles ? 1 : 0);
   sheet = book.insertSheet(app.devices2);
-  sheet.getRange(1, 1, 1, width).setValues([DEVICE_HEAD_2]);
+  sheet.getRange(1, 1, 1, width).setValues([head]);
   sheet.setFrozenRows(1);
   // 「核准」是核取方塊，其餘都當純文字（免得像數字或日期的字被自動轉掉）。
   sheet.getRange(1, 2, sheet.getMaxRows(), width - 1).setNumberFormat('@');
-  // 擁有人會動的三欄不加提醒（打勾、改名稱時才不會每次跳視窗）；其餘的欄位改之前先提醒。
-  sheet.getRange(1, FREE_COLS + 1, sheet.getMaxRows(), width - FREE_COLS).protect()
+  // 擁有人會動的幾欄不加提醒（打勾、改名稱、選權限時才不會每次跳視窗）；其餘的欄位改之前先提醒。
+  sheet.getRange(1, free + 1, sheet.getMaxRows(), width - free).protect()
     .setDescription('POS 多台共用的裝置清單：這幾欄是程式在用的，請不要手動修改').setWarningOnly(true);
   sheet.setColumnWidth(COL.ok, 60);
   sheet.setColumnWidth(COL.check, 80);
   sheet.setColumnWidth(COL.name, 170);
-  sheet.setColumnWidth(COL.code, 60);
+  sheet.setColumnWidth(colOf_(app, 'code'), 60);
+  if (app.roles) sheet.setColumnWidth(ROLE_COL, 70);
 
   var top = 0;
   var old = book.getSheetByName(app.devices);
@@ -1703,11 +1841,12 @@ function deviceSheet_(book, app, name) {
       var rows = old.getRange(2, 1, count, 4).getValues().map(function (r) {
         var no = Number(r[0]);
         if (no > top) top = no;
-        return deviceCells_({ check: '', name: '', code: String(r[1]), askedAt: String(r[3]), okAt: '', seenOn: '', no: String(r[0]), id: String(r[2]), hash: '', askedMs: '' });
+        return deviceCells_({ check: '', name: '', code: String(r[1]), askedAt: String(r[3]), okAt: '', seenOn: '', no: String(r[0]), id: String(r[2]), hash: '', askedMs: '', role: ROLE_ADMIN }, app);
       });
       ensureRows_(sheet, count + 1);
       sheet.getRange(2, 2, count, width - 1).setNumberFormat('@').setValues(rows);
       sheet.getRange(2, 1, count, 1).insertCheckboxes().setValue(false);
+      if (app.roles) roleMenu_(sheet, 2, count);
     }
     old.hideSheet();
   }
@@ -1750,14 +1889,17 @@ function sheetEnv_(app, name) {
   if (!log) throw new Error('還沒執行 setup');
   var dev = deviceSheet_(book, app, name);
   var zone = book.getSpreadsheetTimeZone();
-  var width = DEVICE_HEAD_2.length;
+  var width = deviceHead_(app).length;
+  var at_ = {};           // 各欄在第幾欄
+  Object.keys(COL).forEach(function (key) { at_[key] = colOf_(app, key); });
+  if (app.roles) at_.role = ROLE_COL;
   var epochSeen = null;   // 這一次請求已經讀到的「世代」（還沒讀是 null）
 
   // 這一台在第幾列（標題是第 1 列）；找不到回 0。用識別碼找，不靠位置，所以擁有人可以排序、刪列。
   function rowOf(id) {
     var count = dev.getLastRow() - 1;
     if (count < 1) return 0;
-    var ids = dev.getRange(2, COL.id, count, 1).getValues();
+    var ids = dev.getRange(2, at_.id, count, 1).getValues();
     for (var n = 0; n < ids.length; n++) {
       if (String(ids[n][0]) === id) return n + 2;
     }
@@ -1767,6 +1909,7 @@ function sheetEnv_(app, name) {
   return {
     invite: props.getProperty('KEY'),
     kinds: app.kinds,
+    roles: app.roles === true,
     now: function () { return Date.now(); },
     lastRev: function () { return Math.max(0, log.getLastRow() - 1); },
     append: function (rows) {
@@ -1828,15 +1971,16 @@ function sheetEnv_(app, name) {
       if (count < 1) return [];
       var out = [];
       dev.getRange(2, 1, count, width).getValues().forEach(function (r) {
-        var id = String(r[COL.id - 1]);
+        var id = String(r[at_.id - 1]);
         if (id === '') return;   // 沒有識別碼的列不是裝置（例如手動多勾出來的空白列）
-        var no = String(r[COL.no - 1]);
-        var ms = String(r[COL.askedMs - 1]);
+        var no = String(r[at_.no - 1]);
+        var ms = String(r[at_.askedMs - 1]);
         out.push({
-          ok: r[COL.ok - 1] === true || String(r[COL.ok - 1]).toUpperCase() === 'TRUE',
-          check: String(r[COL.check - 1]), name: String(r[COL.name - 1]), code: String(r[COL.code - 1]),
-          askedAt: String(r[COL.askedAt - 1]), okAt: String(r[COL.okAt - 1]), seenOn: String(r[COL.seenOn - 1]),
-          no: no === '' ? '' : Number(no), id: id, hash: String(r[COL.hash - 1]), askedMs: ms === '' ? '' : Number(ms)
+          ok: r[at_.ok - 1] === true || String(r[at_.ok - 1]).toUpperCase() === 'TRUE',
+          check: String(r[at_.check - 1]), name: String(r[at_.name - 1]), code: String(r[at_.code - 1]),
+          askedAt: String(r[at_.askedAt - 1]), okAt: String(r[at_.okAt - 1]), seenOn: String(r[at_.seenOn - 1]),
+          no: no === '' ? '' : Number(no), id: id, hash: String(r[at_.hash - 1]), askedMs: ms === '' ? '' : Number(ms),
+          role: app.roles ? String(r[at_.role - 1]) : ''
         });
       });
       return out;
@@ -1844,16 +1988,17 @@ function sheetEnv_(app, name) {
     addDevice: function (row) {
       var at = dev.getLastRow() + 1;
       ensureRows_(dev, at);
-      dev.getRange(at, 2, 1, width - 1).setNumberFormat('@').setValues([deviceCells_(row)]);
-      dev.getRange(at, COL.ok).insertCheckboxes().setValue(row.ok === true);
+      dev.getRange(at, 2, 1, width - 1).setNumberFormat('@').setValues([deviceCells_(row, app)]);
+      dev.getRange(at, at_.ok).insertCheckboxes().setValue(row.ok === true);
+      if (app.roles) roleMenu_(dev, at, 1);
     },
     setDevice: function (id, patch) {
       var at = rowOf(id);
       if (!at) throw new Error('裝置分頁沒有這一列');
       for (var key in patch) {
-        if (!Object.prototype.hasOwnProperty.call(patch, key) || !COL[key]) continue;
-        if (key === 'ok') dev.getRange(at, COL.ok).setValue(patch.ok === true);
-        else dev.getRange(at, COL[key]).setNumberFormat('@').setValue(String(patch[key]));
+        if (!Object.prototype.hasOwnProperty.call(patch, key) || !at_[key]) continue;
+        if (key === 'ok') dev.getRange(at, at_.ok).setValue(patch.ok === true);
+        else dev.getRange(at, at_[key]).setNumberFormat('@').setValue(String(patch[key]));
       }
     },
     dropDevice: function (id) {
@@ -1865,7 +2010,7 @@ function sheetEnv_(app, name) {
       var top = Number(props.getProperty('TOP_' + name)) || 0;
       var count = dev.getLastRow() - 1;
       if (count > 0) {
-        dev.getRange(2, COL.no, count, 1).getValues().forEach(function (r) {
+        dev.getRange(2, at_.no, count, 1).getValues().forEach(function (r) {
           var n = Number(r[0]);
           if (n > top) top = n;
         });
@@ -1894,7 +2039,7 @@ function sheetEnv_(app, name) {
     dupFound: function (row) {
       try {
         var at = rowOf(row.id);
-        if (at) dev.getRange(at, COL.ok).setNote(dupNoteOf(row, Utilities.formatDate(new Date(), zone, 'yyyy-MM-dd HH:mm')));
+        if (at) dev.getRange(at, at_.ok).setNote(dupNoteOf(row, Utilities.formatDate(new Date(), zone, 'yyyy-MM-dd HH:mm')));
       } catch (err) {
         console.error('裝置重複使用的提示寫不進去：' + (err && err.stack ? err.stack : String(err)));
       }
@@ -1904,7 +2049,7 @@ function sheetEnv_(app, name) {
     dupCleared: function (row) {
       try {
         var at = rowOf(row.id);
-        if (at) dev.getRange(at, COL.ok).clearNote();
+        if (at) dev.getRange(at, at_.ok).clearNote();
       } catch (err) {
         console.error('裝置重複使用的提示清不掉：' + (err && err.stack ? err.stack : String(err)));
       }
@@ -2831,7 +2976,7 @@ function showDevices() {
   var book = SpreadsheetApp.getActiveSpreadsheet();
   book.setActiveSheet(deviceSheet_(book, APPS.pos, 'pos'));
   try {
-    book.toast('新裝置畫面上的核對碼，和這裡某一列的核對碼相同，就在那一列的「核准」打勾。不認得的申請不要勾，可以把那一列刪掉。', 'POS 共用', 20);
+    book.toast('新裝置畫面上的核對碼，和這裡某一列的核對碼相同，就在那一列的「核准」打勾。不認得的申請不要勾，可以把那一列刪掉。「權限」選管理或收銀，新裝置預設是收銀。', 'POS 共用', 20);
   } catch (err) {
     // 沒有畫面可以顯示也沒關係。
   }
@@ -2911,6 +3056,6 @@ if (typeof module !== 'undefined') {
     PCOL: PCOL, changedOf: changedOf, followPlan: followPlan, touchesProducts: touchesProducts, headRangeA1: headRangeA1,
     planText: planText, sentText: sentText, errorsText: errorsText, readCatalog: readCatalog, appendDocs: appendDocs,
     problemText: problemText, followWords: followWords, followLineOf: followLineOf, DEVICE_ID: DEVICE_ID, RISKY_FIRST: RISKY_FIRST,
-    TICKET_MS: TICKET_MS, dupNoteOf: dupNoteOf, dupProblemOf: dupProblemOf, updateProblemOf: updateProblemOf
+    TICKET_MS: TICKET_MS, lightSaleOf: lightSaleOf, docForCashier: docForCashier, dupNoteOf: dupNoteOf, dupProblemOf: dupProblemOf, updateProblemOf: updateProblemOf
   };
 }

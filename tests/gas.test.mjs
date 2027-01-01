@@ -8,6 +8,7 @@ const EXEC = 'https://script.google.com/macros/s/AKfycbTESTtestTESTtestTESTtest_
 const POS_DEVICES = '裝置-POS';
 const STOCK_DEVICES = '裝置-寄賣';
 const DEVICE_HEAD = ['核准', '核對碼', '裝置名稱', '代號', '申請時間', '核准時間', '最後連線', '編號', '裝置識別碼', '驗證（請勿修改）', '申請毫秒（請勿修改）'];
+const POS_HEAD = DEVICE_HEAD.slice(0, 3).concat('權限', DEVICE_HEAD.slice(3));
 const OLD_DEVICE_HEAD = ['編號', '代號', '裝置識別碼', '登記時間'];
 const LOG_HEAD = ['rev', '時間', '裝置', '種類', '編號', '修改時間', '刪除', '摘要', '內容1', '內容2', '內容3', '內容4', '內容5'];
 
@@ -26,7 +27,7 @@ const sync = (g, device, extra) => ask(g, Object.assign({ op: 'sync', device: de
 
 // 裝置分頁裡這一台的那一列（陣列，第一格是「核准」）。
 function rowOf(g, device, sheet) {
-  return g.sheets[sheet || POS_DEVICES].cells.find((r, n) => n > 0 && r[8] === device.id);
+  return g.sheets[sheet || POS_DEVICES].cells.find((r, n) => n > 0 && r[sheet === STOCK_DEVICES ? 8 : 9] === device.id);
 }
 
 // 擁有人在試算表打勾，或把勾拿掉。
@@ -34,6 +35,7 @@ function tick(g, device, value, sheet) {
   const row = rowOf(g, device, sheet);
   assert.ok(row, '裝置分頁沒有這一台');
   row[0] = value !== false;
+  if (!sheet) row[3] = '管理';   // 新申請的預設是收銀；這個檔案測的是其他規則，一律選成管理
 }
 
 // 申請、打勾、再問一次：回傳核准後的回應。
@@ -64,19 +66,19 @@ test('setup：替兩套 App 各建立資料與裝置兩個分頁（有標題列�
   assert.deepEqual(Object.keys(g.sheets).sort(), ['log', 'stock-log', POS_DEVICES, STOCK_DEVICES].sort());
   assert.deepEqual(g.sheets['stock-log'].cells[0], g.sheets.log.cells[0]);
   assert.deepEqual(g.sheets.log.cells[0], LOG_HEAD);
-  assert.deepEqual(g.sheets[POS_DEVICES].cells[0], DEVICE_HEAD);
+  assert.deepEqual(g.sheets[POS_DEVICES].cells[0], POS_HEAD);
   assert.deepEqual(g.sheets[STOCK_DEVICES].cells[0], DEVICE_HEAD);
   assert.equal(g.sheets.log.frozen, 1);
   assert.equal(g.sheets[POS_DEVICES].frozen, 1);
   assert.match(g.props.KEY, /^[0-9a-f]{40}$/);
   assert.equal(g.sheets.log.protections.length, 1);
   assert.equal(g.sheets.log.protections[0].warningOnly, true);
-  // 裝置分頁：「核准」「核對碼」「裝置名稱」三欄不加提醒（打勾、改名稱時才不會每次跳視窗），其餘的加。
+  // 裝置分頁：「核准」「核對碼」「裝置名稱」「權限」四欄不加提醒（打勾、改名稱、選權限時才不會每次跳視窗），其餘的加。
   const dev = g.sheets[POS_DEVICES];
   assert.equal(dev.protections.length, 0);
   assert.equal(dev.rangeProtections.length, 1);
   assert.equal(dev.rangeProtections[0].warningOnly, true);
-  assert.equal(dev.rangeProtections[0].col, 4);
+  assert.equal(dev.rangeProtections[0].col, 5);
   assert.equal(dev.rangeProtections[0].cols, DEVICE_HEAD.length - 3);
   // 不用會卡住執行的提示視窗（從編輯器執行時，視窗是開在試算表那個分頁，沒去按就一直等）
   assert.equal(g.ui.alerts.length, 0);
@@ -110,9 +112,9 @@ test('從 1.3.2 升級：舊的裝置列照抄到新分頁（沒打勾、還沒�
   assert.equal(g.sheets['stock-devices'].hidden, true);
   assert.equal(g.sheets.log.hidden, false);
   assert.deepEqual(g.sheets[POS_DEVICES].cells, [
-    DEVICE_HEAD,
-    [false, '', '', 'A', '2026-12-29T01:00:00.000Z', '', '', '1', D1.id, '', ''],
-    [false, '', '', 'B', '2026-12-29T01:05:00.000Z', '', '', '2', D2.id, '', '']
+    POS_HEAD,
+    [false, '', '', '管理', 'A', '2026-12-29T01:00:00.000Z', '', '', '1', D1.id, '', ''],
+    [false, '', '', '管理', 'B', '2026-12-29T01:05:00.000Z', '', '', '2', D2.id, '', '']
   ]);
   assert.deepEqual(g.sheets[STOCK_DEVICES].cells, [DEVICE_HEAD]);
   assert.equal(g.props.KEY, '0123456789abcdef0123456789abcdef01234567', '原本的那一串字留著，當成連結碼');
@@ -137,7 +139,7 @@ test('升級時漏了執行 setup：第一個請求進來時自己補做', () =>
   assert.equal(join(g, D2).state, 'pending');
   assert.equal(g.sheets.devices.hidden, true);
   assert.equal(g.sheets[POS_DEVICES].cells.length, 3);
-  assert.equal(rowOf(g, D2)[3], 'B');
+  assert.equal(rowOf(g, D2)[4], 'B');
 });
 
 test('doPost：還沒 setup、內容不是 JSON、連結碼不對，各自回對應的錯誤，都是 JSON', () => {
@@ -176,11 +178,12 @@ test('doPost：申請 → 試算表打勾 → 上傳、下載一整輪；「核�
   assert.equal(g.sheets[POS_DEVICES].checkboxes['2,1'], true);
   assert.equal(row[1], asked.check);
   assert.equal(row[2], '櫃台平板');
-  assert.equal(row[3], '');
-  assert.match(row[4], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, '申請時間照試算表的時區寫，給人看的');
-  assert.equal(row[7], '');
-  assert.match(row[9], /^[0-9a-f]{64}$/);
-  assert.match(row[10], /^\d{13}$/);
+  assert.equal(row[3], '收銀', '新裝置預設是收銀');
+  assert.equal(row[4], '');
+  assert.match(row[5], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, '申請時間照試算表的時區寫，給人看的');
+  assert.equal(row[8], '');
+  assert.match(row[10], /^[0-9a-f]{64}$/);
+  assert.match(row[11], /^\d{13}$/);
   assert.ok(JSON.stringify(g.sheets[POS_DEVICES].cells).indexOf(D1.secret) < 0, '試算表裡沒有裝置密碼');
   for (const cell of row.slice(1)) assert.equal(typeof cell, 'string');
 
@@ -192,10 +195,10 @@ test('doPost：申請 → 試算表打勾 → 上傳、下載一整輪；「核�
   const ok = hello(g, D1);
   assert.deepEqual(ok.device, { no: 1, code: 'A' });
   assert.equal(ok.rev, 0);
-  assert.equal(row[3], 'A');
-  assert.equal(row[7], '1');
-  assert.match(row[5], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
-  assert.match(row[6], /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(row[4], 'A');
+  assert.equal(row[8], '1');
+  assert.match(row[6], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+  assert.match(row[7], /^\d{4}-\d{2}-\d{2}$/);
   assert.equal(row[0], true);
   assert.deepEqual(admitted(g, D2).device, { no: 2, code: 'B' });
   assert.deepEqual(hello(g, D1).device, { no: 1, code: 'A' }, '同一台再問，代號不變');
@@ -267,7 +270,7 @@ test('把勾拿掉＝取消那一台；打回去就恢復。刪掉那一列＝�
 test('等待超過 7 天的申請：下一筆新申請進來時，那一列會從分頁刪掉', () => {
   const g = ready();
   join(g, D1);
-  rowOf(g, D1)[10] = String(Date.now() - 8 * 24 * 60 * 60 * 1000);
+  rowOf(g, D1)[11] = String(Date.now() - 8 * 24 * 60 * 60 * 1000);
   join(g, D2);
   assert.equal(rowOf(g, D1), undefined);
   assert.ok(rowOf(g, D2));

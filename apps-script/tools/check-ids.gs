@@ -60,7 +60,7 @@ function checkIdsTmp() {
       if (stat.refused + stat.riskyFirst + stat.notText + stat.unreadable + stat.cannotStore + stat.formulas > 0) report.clean = false;
     }
 
-    // 裝置分頁：「裝置識別碼」那一欄（第 9 欄）用現在這一版的規則檢查。
+    // 裝置分頁：「裝置識別碼」那一欄用現在這一版的規則檢查。
     var devices = book.getSheetByName(app.devices2);
     if (!devices) {
       one.devices = { rows: -1 };
@@ -69,7 +69,7 @@ function checkIdsTmp() {
     } else {
       var count2 = devices.getLastRow() - 1;
       var all = devices.getRange(2, 1, count2, devices.getMaxColumns());
-      var ids = devices.getRange(2, 9, count2, 1).getValues();
+      var ids = devices.getRange(2, colOf_(app, 'id'), count2, 1).getValues();
       var d = { rows: count2, refused: 0, formulas: count(all.getFormulas()) };
       ids.forEach(function (line) { if (!DEVICE_ID.test(String(line[0]))) d.refused += 1; });
       one.devices = d;

@@ -35,7 +35,7 @@ function ready(options, app) {
   const body = { op: 'join', invite: g.props.KEY, device: D1, name: '櫃台' };
   if (app) body.app = app;
   assert.equal(ask(g, body).ok, true);
-  g.sheets[app === 'stock' ? '裝置-寄賣' : '裝置-POS'].cells.find((r, n) => n > 0 && r[8] === D1.id)[0] = true;
+  Object.assign(g.sheets[app === 'stock' ? '裝置-寄賣' : '裝置-POS'].cells.find((r, n) => n > 0 && r[app === 'stock' ? 8 : 9] === D1.id), app === 'stock' ? { 0: true } : { 0: true, 3: '管理' });
   return g;
 }
 const timesOf = (g, name) => g.sheets[name || 'log'].cells.slice(1).map((r) => r[1]);

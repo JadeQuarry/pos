@@ -51,7 +51,7 @@ function ready(extra, withSheet) {
   const g = loadScript({ extra: (extra || '') + '\n' + TOOL, expose: ['checkProductsTmp'] });
   g.api.setup();
   assert.equal(ask(g, { op: 'join', invite: g.props.KEY, device: D1, name: '櫃台' }).ok, true);
-  g.sheets['裝置-POS'].cells.find((r, n) => n > 0 && r[8] === D1.id)[0] = true;
+  Object.assign(g.sheets['裝置-POS'].cells.find((r, n) => n > 0 && r[9] === D1.id), { 0: true, 3: '管理' });
   push(g, DOCS);
   if (withSheet !== false) g.api.productsRefresh();
   return g;

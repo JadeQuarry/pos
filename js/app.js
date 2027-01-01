@@ -192,6 +192,9 @@ async function main() {
       (listeners[name] || []).forEach(function (fn) { fn(); });
     },
 
+    // 這台的權限是不是「收銀」（只能零售結帳、只看自己今天的）。
+    isCashier: function () { return store.isCashier(); },
+
     findByBarcode: function (code) {
       return code && Object.prototype.hasOwnProperty.call(state.byBarcode, code) ? state.byBarcode[code] : null;
     },
@@ -311,6 +314,15 @@ async function main() {
     refocusScanBox();
   }
 
+  // 權限是「收銀」時，管理才有的都收起來（class 是 admin-only 的，見 app.css）；正停在商品頁就回到收銀。
+  function applyRole() {
+    const on = ctx.isCashier();
+    const changed = document.body.classList.contains('cashier') !== on;
+    document.body.classList.toggle('cashier', on);
+    if (on && state.tab === 'products') switchTab('checkout');
+    if (changed) ctx.emit('role');
+  }
+
   // ---------- 定位 ----------
 
   function gpsDetail() {
@@ -372,7 +384,7 @@ async function main() {
   async function refreshMoreDot() {
     const tab = $('#tabs [data-tab="more"]');
     if (sync.linked()) {
-      if (cloudNearlyFull(sync.status().cloudRows)) tab.classList.add('has-dot');
+      if (!ctx.isCashier() && cloudNearlyFull(sync.status().cloudRows)) tab.classList.add('has-dot');
       else tab.classList.remove('has-dot');
       return;
     }
@@ -417,6 +429,14 @@ async function main() {
   views.sync = initSync(ctx);
   ctx.on('backup', refreshMoreDot);
   ctx.on('linked', refreshMoreDot);
+  ctx.on('linked', applyRole);
+  // 擁有人在試算表改了這台的權限。
+  sync.onRole(async function (lost) {
+    applyRole();
+    try { await ctx.reloadAll(); } catch (e) { /* 讀取失敗：下次同步或切換分頁時會再更新 */ }
+    toast(ctx.isCashier() ? '這台的權限是「收銀」：只能零售結帳。' + (lost > 0 ? '還沒上傳的 ' + lost + ' 項修改（商品、優惠或設定）雲端沒有收。' : '')
+      : '這台的權限改成「管理」了。', lost > 0 ? 'warn' : undefined);
+  });
   // 申請、核准、解除連結、擁有人改了名稱：同步的狀態一有變動，左上角的裝置名稱就跟著更新。
   sync.onStatus(renderTitle);
   // 每次同步都會知道雲端的紀錄有幾列：太多了就在「更多」分頁標提醒點，降回來就拿掉。
@@ -439,6 +459,7 @@ async function main() {
 
   // 之前連結過就接著同步。這時畫面還沒顯示、不能結帳，所以單號一定帶得到這台的代號。
   await sync.start();
+  applyRole();
 
   // 網路恢復、或回到這個 App 時，馬上同步一次（放在背景時計時器可能被暫停）。
   // 還在等擁有人核准的裝置：馬上問一次「核准了沒」。
