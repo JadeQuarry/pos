@@ -675,7 +675,11 @@ export function initCheckout(ctx) {
 
   $('#btnArrange').addEventListener('click', function () { setArranging(true); });
   $('#btnArrangeDone').addEventListener('click', function () { setArranging(false); });
-  dlgPicker.addEventListener('close', function () { setArranging(false); });
+  dlgPicker.addEventListener('close', function () {
+    setArranging(false);
+    // 在視窗裡每加一項，後面的清單都會捲到那一項；選完回來要從第一項開始看。
+    $('.ticket-paper').scrollTop = 0;
+  });
   $('#btnArrangeReset').addEventListener('click', async function () {
     const ok = await confirmBox({
       title: '排回照品名的順序？',

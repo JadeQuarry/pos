@@ -793,6 +793,21 @@ test('手機的「選商品」視窗蓋住了清單，所以每加入一項都�
   assert.equal(await page.evaluate(() => document.querySelector('#dlgPicker').contains(document.querySelector('#toasts'))), true);
 });
 
+test('手機「選商品」選了很多、關掉視窗後：清單回到最上面，從第一項開始看；之後刷條碼照樣捲到剛加入的那一項', async () => {
+  const many = Array.from({ length: 15 }, (_, i) => ({ id: 'm' + i, barcode: '47200000000' + (10 + i), name: '商品' + (10 + i), category: '', price: 100, stock: null, createdAt: i + 1, updatedAt: i + 1 }));
+  const page = await h.open(PHONE, many);
+  for (const close of [() => page.locator('#btnPickerDone').click(), () => page.keyboard.press('Escape')]) {
+    await page.locator('#btnPick').click();
+    for (const p of many) await page.locator('#pickerList .tile', { hasText: p.name }).click();
+    await close();
+    await waitHidden(page, '#dlgPicker');
+    await page.waitForFunction(() => document.querySelector('.ticket-paper').scrollTop === 0, null, { timeout: 3000 });
+    await scan(page, many[14].barcode);
+    await page.waitForFunction(() => document.querySelector('.ticket-paper').scrollTop > 0, null, { timeout: 3000 });
+  }
+  noErrors(page);
+});
+
 test('平板橫式：商品清單直接顯示在收銀頁左側，點一下就加入', async () => {
   const page = await h.open(TABLET, ALL);
   await waitCount(page, '#pickerList .tile', 3);
