@@ -1357,23 +1357,16 @@ html:not([data-ready]) #app { visibility: hidden; }
 #pfVendorsSet { display: -webkit-box; margin-top: 6px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 #pfVendorsSet[hidden] { display: none; }
 #prodWs { margin-top: 8px; }
-/* 批發的價錢是哪一種：專案價藍底白字，牌價灰框，自己改過的虛線框。 */
-.price-tag { flex: none; padding: 0 6px; border: 1px solid var(--ink-soft); border-radius: 3px; background: var(--paper); color: var(--ink-soft); font-family: var(--sans); font-size: 13px; font-weight: 700; line-height: 18px; white-space: nowrap; }
-.price-tag.own { border-color: var(--deal); background: var(--deal); color: #fff; }
-.price-tag.edited { border-style: dashed; border-color: var(--ink); color: var(--ink); }
-.price-kind { display: flex; flex-wrap: wrap; align-items: center; margin-top: 2px; }
-.price-ref { margin-left: 6px; color: var(--ink-soft); font-size: 13px; font-weight: 400; line-height: 18px; }
-.line .price-kind { margin-bottom: 4px; }
-.tile .price-kind { margin-top: auto; padding-top: 6px; }
-.tile .price-kind + .tile-foot { margin-top: 0; padding-top: 0; }
-.tile.picked .price-ref { color: var(--ink); }
-/* 商品頁選了公司：大字是這家實際用的價錢，下面小字對照。 */
-.field label .price-tag { display: inline-block; }
+/* 批發有專案價：牌價劃掉，旁邊藍色的是專案價，像特價標籤。 */
+.deal { color: var(--deal); }
+.price-old { margin-right: 8px; color: var(--ink-soft); font-size: 18px; }
+.tile-foot { flex-wrap: wrap; }
+.tile.picked .price-old { color: var(--ink); }
 #pfVendorPrice { color: var(--deal); font-weight: 700; }
-.row-used { display: flex; align-items: center; justify-content: flex-end; }
-.row-used b { margin-left: 8px; font-size: 25px; line-height: 1.2; }
-.row-used.own b { color: var(--deal); }
-.row-ref { display: block; color: var(--ink-soft); font-size: 13px; }
+/* 清單上的單價：劃掉的疊在上面，不佔加減鍵的寬度。 */
+.line-price { text-align: left; }
+.line-price .price-old { display: inline-block; margin: 0; font-size: 16px; line-height: 16px; vertical-align: top; }
+.line-price .price-old + span { display: block; line-height: 26px; }
 /* 1.8.0 在單裡退貨、只收一部分的單，明細多列四個金額。 */
 #saleSums { flex-wrap: wrap; }
 #saleSums div { flex: 1 0 auto; margin-right: 10px; }

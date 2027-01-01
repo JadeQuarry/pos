@@ -3,12 +3,12 @@
 import {
   cashierCart, emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, setLineLoc,
   searchProducts, orderProducts, mergeOrder, starFirst, isStarred, categoriesOf, CART_STORAGE_KEY,
-  MODE_STORAGE_KEY, dayKey, isDay, wholesalePrice, repriceCart
+  MODE_STORAGE_KEY, dayKey, isDay, vendorPrice, wholesalePrice, repriceCart
 } from './core.js';
 import { initArrange, canArrange } from './arrange.js';
 import { lineTag, priceCart } from './promo.js';
 import { vendorMenu } from './view-vendors.js';
-import { $, $all, h, clear, money, priceKind, toast, beep, openDialog, closeDialog, confirmBox, numberPad, createPad, isSubmitEnter } from './ui.js';
+import { $, $all, h, clear, money, oldPrice, toast, beep, openDialog, closeDialog, confirmBox, numberPad, createPad, isSubmitEnter } from './ui.js';
 
 const MAX_TILES = 240;
 const WIDE = '(min-width: 900px)';
@@ -90,9 +90,9 @@ export function initCheckout(ctx) {
     return mode.wholesale ? wholesalePrice(product, mode.vendorId) : product.price;
   }
 
-  // 批發選了公司，才標出價錢是專案價還是牌價。自訂品項、已經刪掉的商品沒有這兩種價錢，不標。
-  function kindOf(product, edited) {
-    return product && mode.wholesale && mode.vendorId ? priceKind(product, mode.vendorId, edited) : null;
+  // 這個商品現在用的是不是這家公司的專案價。
+  function isDeal(product) {
+    return mode.wholesale && vendorPrice(product, mode.vendorId) !== null;
   }
 
   // 最上面的「零售／批發」、「更多」裡的切換鍵，以及收銀頁選公司和日期的那一列、最下面的鍵。
@@ -268,16 +268,22 @@ export function initCheckout(ctx) {
     const byId = Object.create(null);
     ctx.state.products.forEach(function (p) { byId[p.id] = p; });
     cart.lines.forEach(function (l, i) {
+      // 批發：照專案價的劃掉牌價；自己改過單價的，劃掉原本該賣的價錢。零售照舊。
+      const product = mode.wholesale && mode.vendorId ? byId[l.productId] : null;
+      const deal = !!product && l.fixed !== true && isDeal(product);
+      const old = product ? (l.fixed === true ? priceOf(product) : product.price) : l.price;
+      const oldEl = oldPrice(old, l.price);
+      const price = [oldEl, h('span', { class: deal ? 'deal' : '', text: money(l.price) })];
       const tag = lineTag(promoType, pricing.lines[i]);
       linesBox.appendChild(h('li', { class: 'line' + (l.key === flashKey ? ' flash' : ''), dataset: { key: l.key } }, [
         h('div', { class: 'line-top' }, [
-          h('span', { class: 'line-name' }, [l.name, kindOf(byId[l.productId], l.fixed === true)]),
+          h('span', { class: 'line-name', text: l.name }),
           tag ? h('span', { class: 'line-tag', text: tag }) : null,
           h('button', { type: 'button', class: 'line-remove', 'aria-label': '移除 ' + l.name }, [removeIcon()])
         ]),
         h('div', { class: 'line-bottom' }, [
           ctx.isCashier() ? h('span', { class: 'line-price num fixed', text: money(l.price) })
-            : h('button', { type: 'button', class: 'line-price num', 'aria-label': '單價 ' + l.price + ' 元，點一下修改', text: money(l.price) }),
+            : h('button', { type: 'button', class: 'line-price num', 'aria-label': (deal ? '專案價 ' : '單價 ') + l.price + ' 元' + (oldEl ? '，原本 ' + old + ' 元' : '') + '，點一下修改' }, price),
           h('div', { class: 'stepper' }, [
             h('button', { type: 'button', class: 'line-minus', 'aria-label': '減少數量', text: '−' }),
             h('button', { type: 'button', class: 'line-qty num', 'aria-label': '數量 ' + l.qty + '，點一下修改', text: String(l.qty) }),
@@ -468,7 +474,7 @@ export function initCheckout(ctx) {
       const count = $('.tile-count', tile);
       if (qty > 0) {
         tile.classList.add('picked');
-        tile.setAttribute('aria-label', ($('.tile-star', tile) ? '常用款，' : '') + $('.tile-name', tile).textContent + '，' + ($('.price-tag', tile) ? $('.price-tag', tile).textContent + ' ' : '') + $('.tile-price', tile).textContent + '，已選 ' + qty + ' 件，點一下加 1 件，按住 ' + (HOLD_MS / 1000) + ' 秒取消');
+        tile.setAttribute('aria-label', ($('.tile-star', tile) ? '常用款，' : '') + $('.tile-name', tile).textContent + '，' + ($('.tile-price', tile).classList.contains('deal') ? '專案價 ' : '') + $('.tile-price', tile).textContent + '，已選 ' + qty + ' 件，點一下加 1 件，按住 ' + (HOLD_MS / 1000) + ' 秒取消');
         count.textContent = String(qty);
         count.hidden = false;
       } else {
@@ -513,8 +519,11 @@ export function initCheckout(ctx) {
       list.appendChild(h('button', { type: 'button', class: 'tile' + (starred ? ' starred' : ''), dataset: { id: p.id } }, [
         starred ? h('span', { class: 'tile-star', role: 'img', 'aria-label': '常用款' }) : null,
         h('span', { class: 'tile-name', text: p.name }),
-        kindOf(p),
-        h('span', { class: 'tile-foot' }, [h('span', { class: 'tile-price num', text: money(priceOf(p)) }), stock]),
+        h('span', { class: 'tile-foot' }, [
+          oldPrice(p.price, priceOf(p)),
+          h('span', { class: 'tile-price num' + (isDeal(p) ? ' deal' : ''), text: money(priceOf(p)) }),
+          stock
+        ]),
         h('span', { class: 'tile-count num', hidden: true })
       ]));
     });

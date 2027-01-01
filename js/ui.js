@@ -1,7 +1,7 @@
 // 畫面小工具：建立元素、對話框、提示訊息、確認框、數字鍵盤、提示音。
 // 來自資料庫或檔案的文字一律用 textContent 放進畫面。
 
-import { formatMoney, vendorPrice } from './core.js';
+import { formatMoney } from './core.js';
 
 export function $(selector, root) {
   return (root || document).querySelector(selector);
@@ -42,19 +42,9 @@ export function money(n) {
   return (n < 0 ? '\u2212' : '') + '$' + formatMoney(Math.abs(n));
 }
 
-// 批發的價錢是哪一種：「專案價」是藍底白字、「牌價」是白底灰框、「改過單價」是虛線框，字也不一樣，不只靠顏色分。
-export function priceTag(kind) {
-  const look = { '專案價': ' own', '改過單價': ' edited' }[kind] || '';
-  return h('span', { class: 'price-tag' + look, text: kind });
-}
-
-// 標籤和旁邊對照用的小字：用專案價的寫出牌價，改過單價的寫出原本該是多少。
-export function priceKind(product, vendorId, edited) {
-  const own = vendorPrice(product, vendorId);
-  const kind = own === null ? '牌價' : '專案價';
-  let ref = own === null ? '' : '牌價 ' + money(product.price);
-  if (edited) ref = kind + ' ' + money(own === null ? product.price : own);
-  return h('span', { class: 'price-kind' }, [priceTag(edited ? '改過單價' : kind), ref ? h('span', { class: 'price-ref', text: ref }) : null]);
+// 被取代的價錢，劃掉放在實際用的價錢前面（像特價標籤）：批發有專案價時劃掉牌價。兩個一樣就不用劃。
+export function oldPrice(old, now) {
+  return old === now ? null : h('s', { class: 'price-old num', text: money(old) });
 }
 
 // 真正要「送出」的 Enter。用注音等輸入法選字時按的 Enter 不算。
