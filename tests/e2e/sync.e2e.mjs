@@ -507,7 +507,9 @@ test('「上次同步」寫出時間和多久前，停在那一頁時會自己�
   const cloud = newCloud();
   const a = await h.open(PHONE, [TOTE], { cloud });
   await linkByPaste(a);
+  await waitHidden(a, '#syncStatus');   // 正常時最下面不再寫一次「已同步」
   await goOffline(a, cloud);   // 不再同步，數字才不會歸零
+  await waitVisible(a, '#syncStatus');
   const ago = () => textOf(a, '#syncLastAgo');
   assert.match(await textOf(a, '#syncLast'), /^\d\d:\d\d$/);
   assert.match(await ago(), /^(剛剛|\d+ 秒前)$/);

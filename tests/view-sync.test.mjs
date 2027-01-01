@@ -2,7 +2,7 @@ process.env.TZ = 'Asia/Taipei';
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chipOf, agoText, describeSync, rowsText, describeCloudFull, describeFloor, describeSkipped } from '../js/view-sync.js';
+import { chipOf, agoText, describeSync, statusLine, rowsText, describeCloudFull, describeFloor, describeSkipped } from '../js/view-sync.js';
 
 const base = { state: 'idle', pending: 0, lastSyncAt: null, error: '', errorCode: '', clockOff: false, device: { no: 1, code: 'A' }, skipped: [], progress: null };
 const st = (over) => Object.assign({}, base, over);
@@ -49,6 +49,17 @@ test('上次同步是多久前：幾秒、幾分鐘、幾小時、幾天，不�
   assert.equal(ago(D - 1), '23 小時前');
   assert.equal(ago(D), '1 天前');
   assert.equal(ago(-5 * M), '剛剛');   // 裝置的時間被往回調
+});
+
+test('「更多」最下面那一行：一切正常時空白，不重複「上次同步」；有事要說才寫', () => {
+  assert.equal(statusLine(st({ lastSyncAt: Date.now() }), true), '');
+  assert.equal(statusLine(st({ state: 'syncing' }), true), '');   // 每分鐘同步一次，不要一閃一閃
+  assert.match(statusLine(st({ state: 'syncing', progress: { kind: 'up', left: 30 } }), true), /還有 30 筆/);
+  assert.match(statusLine(st({ pending: 2 }), true), /有 2 筆還沒上傳/);
+  assert.match(statusLine(st({}), false), /沒有網路/);
+  assert.match(statusLine(st({ state: 'error', errorCode: 'key', error: 'x' }), true), /連結已失效/);
+  assert.match(statusLine(st({ lastSyncAt: Date.now(), clockOff: true }), true), /^這台裝置的時間和雲端差了/);
+  assert.match(statusLine(st({ state: 'syncing', skipped: [{}] }), true), /^有 1 筆資料內容太長/);
 });
 
 test('說明文字：已同步、待上傳、同步中的進度', () => {
