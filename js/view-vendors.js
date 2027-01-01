@@ -1,6 +1,6 @@
-// 公司名單（批發的客戶）：更多頁的清單、新增改名刪除的視窗，以及各頁共用的「選公司」選單。
+// 公司名單（批發的客戶）：更多頁的那一行、打開的名單、新增改名刪除的視窗，以及各頁共用的「選公司」選單。
 
-import { uid, cleanVendorName } from './core.js';
+import { uid, cleanVendorName, findVendors } from './core.js';
 import { $, h, clear, toast, openDialog, closeDialog, confirmBox, isSubmitEnter } from './ui.js';
 
 const NEW_VENDOR = '+';   // 選單最後一項「新增公司」的值（公司的編號不會有這個字）
@@ -30,20 +30,35 @@ export function vendorMenu(ctx, select, onPick) {
 export function initVendors(ctx) {
   const dlg = $('#dlgVendor');
   const fName = $('#vdName');
+  const dlgList = $('#dlgVendors');
+  const search = $('#vendorSearch');
   const list = $('#vendorList');
+  const empty = $('#vendorEmpty');
   let editing = null;
   let onSaved = null;
   let saving = false;
 
+  // 「更多」只寫有幾家，名單在自己的視窗裡：公司再多，「更多」也不會變長。
   function render() {
+    const total = ctx.state.vendors.length;
+    const found = findVendors(ctx.state.vendors, search.value);
+    $('#vendorCount').textContent = total > 0 ? total + ' 家' : '還沒有公司';
     clear(list);
-    ctx.state.vendors.forEach(function (v) {
+    found.forEach(function (v) {
       list.appendChild(h('li', { class: 'vendor-row', dataset: { id: v.id } }, [
         h('b', { text: v.name }),
         h('button', { type: 'button', class: 'btn', text: '修改', 'aria-label': '修改 ' + v.name })
       ]));
     });
-    $('#vendorEmpty').hidden = ctx.state.vendors.length > 0;
+    search.hidden = total === 0;
+    empty.hidden = found.length > 0;
+    empty.textContent = total === 0 ? '還沒有公司。新增之後，批發時就能選；每個商品可以替各家公司設定專案價，沒設定的照牌價。'
+      : '沒有符合的公司。按「新增公司」會直接帶入這個名稱。';
+  }
+
+  function showAll() {
+    search.value = '';
+    render();
   }
 
   function setError(text) {
@@ -51,14 +66,14 @@ export function initVendors(ctx) {
     $('#vdNameError').hidden = text === '';
   }
 
-  // vendor：要修改的公司，null 是新增。done(公司)：存好之後呼叫（可省略）。
-  function open(vendor, done) {
+  // vendor：要修改的公司，null 是新增。done(公司)：存好之後呼叫（可省略）。name：新增時先填好的名稱（可省略）。
+  function open(vendor, done, name) {
     editing = vendor;
     onSaved = done || null;
     setError('');
     $('#vdTitle').textContent = vendor ? '修改公司' : '新增公司';
     $('#vdDelete').hidden = !vendor;
-    fName.value = vendor ? vendor.name : '';
+    fName.value = vendor ? vendor.name : cleanVendorName(name);
     openDialog(dlg, fName);
   }
 
@@ -105,12 +120,26 @@ export function initVendors(ctx) {
   }
 
   list.addEventListener('click', function (e) {
-    const row = e.target.closest('button') && e.target.closest('.vendor-row');
+    const row = e.target.closest('.vendor-row');
     if (!row) return;
     const found = ctx.state.vendors.filter(function (v) { return v.id === row.getAttribute('data-id'); })[0];
     if (found) open(found);
   });
-  $('#btnVendorAdd').addEventListener('click', function () { open(null); });
+  $('#btnVendors').addEventListener('click', function () {
+    showAll();
+    openDialog(dlgList);
+    list.scrollTop = 0;
+  });
+  $('#btnVendorsClose').addEventListener('click', function () { closeDialog(dlgList); });
+  search.addEventListener('input', render);
+  // 搜尋沒找到的話，打的字直接帶進新增的表單。存好就列出全部，捲到新的那一家。
+  $('#btnVendorAdd').addEventListener('click', function () {
+    open(null, function (vendor) {
+      showAll();
+      const row = list.querySelector('[data-id="' + vendor.id + '"]');
+      if (row) row.scrollIntoView({ block: 'nearest' });
+    }, list.firstChild ? '' : search.value);
+  });
   $('#vdSave').addEventListener('click', save);
   $('#vdDelete').addEventListener('click', remove);
   $('#vdCancel').addEventListener('click', function () { closeDialog(dlg); });

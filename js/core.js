@@ -329,6 +329,16 @@ export function cleanVendorName(text) {
   return text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, VENDOR_NAME_MAX).trim();
 }
 
+// 公司名稱裡有沒有 query，不分大小寫；沒打就都算有。
+function vendorNamed(name, query) {
+  return str(name).toLowerCase().indexOf(str(query).trim().toLowerCase()) >= 0;
+}
+
+// 公司名單裡名稱找得到 query 的，順序不變。
+export function findVendors(vendors, query) {
+  return vendors.filter(function (v) { return vendorNamed(v.name, query); });
+}
+
 // 'YYYY-MM-DD'，而且真的有這一天。
 export function isDay(text) {
   return typeof text === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(text) && shiftDay(text, 0) === text;
@@ -436,10 +446,8 @@ export function saleNet(sale) {
 // 作廢的只出現在「全部」。回傳 { list, count, owed, back }：owed 是列出來的這些未結清的金額（出貨減掉退貨），
 // back 是其中退貨的部分（負的），count 是筆數。
 export function findWholesale(sales, query, filter) {
-  const q = str(query).trim().toLowerCase();
   const list = sales.filter(function (s) {
-    if (!isWholesale(s)) return false;
-    if (q && str(s.wholesale.vendorName).toLowerCase().indexOf(q) < 0) return false;
+    if (!isWholesale(s) || !vendorNamed(s.wholesale.vendorName, query)) return false;
     if (filter === 'owed') return isOwed(s);
     if (filter === 'paid') return !s.voided && isSettled(s);
     return true;

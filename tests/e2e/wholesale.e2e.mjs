@@ -52,10 +52,20 @@ async function nameCompany(page, name) {
   await page.locator('#vdSave').click();
   await waitHidden(page, '#dlgVendor');
 }
-async function addCompany(page, name) {
+async function openCompanies(page) {
   await tab(page, 'more');
+  await page.locator('#btnVendors').click();
+  await waitVisible(page, '#dlgVendors');
+}
+async function closeCompanies(page) {
+  await page.locator('#btnVendorsClose').click();
+  await waitHidden(page, '#dlgVendors');
+}
+async function addCompany(page, name) {
+  await openCompanies(page);
   await page.locator('#btnVendorAdd').click();
   await nameCompany(page, name);
+  await closeCompanies(page);
 }
 
 // 直接寫入一張出貨單（lines：商品加上 price 單價、qty 數量），打開紀錄頁的公司清單。
@@ -120,6 +130,82 @@ test('最上面一直看得到現在是零售還是批發；點它會到「更�
   await setMode(page, 'retail');
   await waitText(page, '#modeChip', '零售');
   await waitHidden(page, '#wsBar');
+  noErrors(page);
+});
+
+test('「更多」的公司名單：公司再多也只有一行，寫著有幾家；按「管理」打開名單，可以搜尋、新增、改名、刪除', async () => {
+  const page = await h.open(PHONE, [TOTE], scale);
+  const rows = '#vendorList .vendor-row';
+  const cardHeight = () => page.locator('#vendorSheet').evaluate((el) => el.offsetHeight);
+  await tab(page, 'more');
+  await waitText(page, '#vendorCount', '還沒有公司');
+  const alone = await cardHeight();
+  await openCompanies(page);
+  await waitText(page, '#vendorEmpty', '還沒有公司。新增之後，批發時就能選；每個商品可以替各家公司設定專案價，沒設定的照牌價。');
+  await waitHidden(page, '#vendorSearch');
+  await closeCompanies(page);
+
+  await page.evaluate(async () => {
+    const store = await (await import('./js/store.js')).openStore();
+    for (let n = 1; n <= 30; n++) await store.saveVendor({ id: 'v' + n, name: '客戶 ' + String(n).padStart(2, '0') }, n);
+  });
+  await page.reload();
+  await ready(page);
+  await tab(page, 'more');
+  await waitText(page, '#vendorCount', '30 家');
+  assert.equal(await cardHeight(), alone);
+  await shot(page, '更多-公司名單');
+
+  // 名單自己捲，搜尋、新增、關閉一直看得到；搜尋時視窗不會跟著變大變小。
+  await openCompanies(page);
+  await waitCount(page, rows, 30);
+  await shot(page, '公司名單');
+  assert.ok(await page.locator('#vendorList').evaluate((el) => { el.scrollTop = el.scrollHeight; return el.scrollTop > 0; }));
+  for (const key of ['#vendorSearch', '#btnVendorAdd', '#btnVendorsClose']) {
+    const box = await page.locator(key).boundingBox();
+    assert.ok(box.y >= 0 && box.y + box.height <= PHONE.height, key);
+  }
+  const place = () => page.locator('#dlgVendors').evaluate((el) => { const r = el.getBoundingClientRect(); return [r.top, r.height]; });
+  const before = await place();
+  await page.locator('#vendorSearch').fill(' 客戶 1');
+  await waitCount(page, rows, 10);
+  assert.deepEqual(await place(), before);
+
+  // 找不到：打的字直接帶進新增，不用再打一次；存好就看得到新的那一家。
+  await page.locator('#vendorSearch').fill('龍門商號');
+  await waitText(page, '#vendorEmpty', '沒有符合的公司。按「新增公司」會直接帶入這個名稱。');
+  await page.locator('#btnVendorAdd').click();
+  await waitVisible(page, '#dlgVendor');
+  assert.equal(await page.locator('#vdName').inputValue(), '龍門商號');
+  await page.locator('#vdSave').click();
+  await waitHidden(page, '#dlgVendor');
+  await waitCount(page, rows, 31);
+  await waitHidden(page, '#vendorEmpty');
+  assert.ok(await page.locator(rows, { hasText: '龍門商號' }).evaluate((row) => {
+    const r = row.getBoundingClientRect(), l = row.parentNode.getBoundingClientRect();
+    return r.top >= l.top - 1 && r.bottom <= l.bottom + 1;
+  }));
+
+  // 有找到的時候按「新增公司」，就是空白的。
+  await page.locator('#vendorSearch').fill('龍門');
+  await waitCount(page, rows, 1);
+  await page.locator('#btnVendorAdd').click();
+  assert.equal(await page.locator('#vdName').inputValue(), '');
+  await page.locator('#vdCancel').click();
+
+  await page.locator(rows + ' button').click();
+  await waitText(page, '#vdTitle', '修改公司');
+  await nameCompany(page, '龍門貿易');
+  await waitText(page, rows + ' b', '龍門貿易');
+  await page.locator(rows + ' button').click();
+  await page.locator('#vdDelete').click();
+  await page.locator('#btnConfirmOk').click();
+  await waitHidden(page, '#dlgVendor');
+  await waitCount(page, rows, 0);
+  await closeCompanies(page);
+  await waitText(page, '#vendorCount', '30 家');
+  await openCompanies(page);                                  // 再打開是全部，不是上次搜尋的
+  await waitCount(page, rows, 30);
   noErrors(page);
 });
 
@@ -233,7 +319,7 @@ test('批發整個流程：選公司換成專案價、留空照牌價；選商�
   const page = await h.open(PHONE, [TOTE, COASTER], scale);
   await addCompany(page, '阿明商行');
   await addCompany(page, '大同行');
-  await waitCount(page, '#vendorList .vendor-row', 2);
+  await waitText(page, '#vendorCount', '2 家');
   await openProduct(page, 'a');
   await setOwn(page, '阿明商行', '200');
   await saveProduct(page);
