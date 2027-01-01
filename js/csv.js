@@ -402,14 +402,14 @@ export function isProductRecord(p) {
     (p.vendorPrices === undefined || (!!p.vendorPrices && typeof p.vendorPrices === 'object' && !Array.isArray(p.vendorPrices)));
 }
 
-// 改過日期的經過（1.14.0 起）：沒改過的沒有。
+// 改過日期的經過（1.15.0 起）：沒改過的沒有。
 function daysOk(days) {
   return days === undefined || (Array.isArray(days) && days.every(function (one) {
     return !!one && Number.isInteger(one.at) && one.at >= 1 && isDay(one.from) && isDay(one.to);
   }));
 }
 
-// 改過的交易是從哪一筆改來的（1.14.0 起）：沒改過的沒有。
+// 改過的交易是從哪一筆改來的（1.15.0 起）：沒改過的沒有。
 function fromOk(from) {
   return absent(from) || (typeof from === 'object' && typeof from.id === 'string' && typeof from.no === 'string' &&
     Number.isInteger(from.time) && Number.isInteger(from.at));
