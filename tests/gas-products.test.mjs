@@ -6,7 +6,7 @@ import { loadScript } from './gas-fake.mjs';
 
 const D1 = { id: 'device-aaaaaaaa', secret: 'a'.repeat(43) };
 const SHEET = '商品';
-const HEAD = ['品名', '條碼', '分類', '單價', '常用', '優惠', '刪除', '編號', '原本的內容（請勿修改）', '優惠名單（請勿修改）'];
+const HEAD = ['品名', '條碼', '分類', '牌價', '常用', '優惠', '刪除', '編號', '原本的內容（請勿修改）', '優惠名單（請勿修改）'];
 const COL = { name: 0, barcode: 1, category: 2, price: 3, star: 4, promo: 5, del: 6, id: 7, base: 8 };
 const LIST = 10;          // 優惠名單從第 1 列的這一格開始往右放（K1）
 const SPARE = 50;
@@ -137,7 +137,7 @@ test('分頁的樣子：常用與刪除是勾選格；優惠是下拉選單，�
   // 預留的列：只有沒勾的勾選格，讀的時候當成空白。
   assert.deepEqual(Array.from({ length: 9 }, (x, n) => text(sheet.cells[1 + 3][n])), ['', '', '', '', false, '', false, '', '']);
   assert.equal(sheet.cells.length, 1 + 3 + SPARE);
-  // 文字欄是純文字（條碼不會被當成數字）、單價是數字、勾選格不設成文字。
+  // 文字欄是純文字（條碼不會被當成數字）、牌價是數字、勾選格不設成文字。
   assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8, 9].map((col) => formatOf(sheet, 2, col)), ['@', '@', '@', '#,##0', undefined, '@', undefined, '@', '@']);
   assert.equal(formatOf(sheet, 1, 11), '@');
   assert.equal(formatOf(sheet, 900, 2), '@', '預留列以下也一樣（貼很多列進來時條碼才不會變數字）');
@@ -150,7 +150,7 @@ test('重新整理（之後）：照表上原本的順序；各台改的帶回�
   const moved = cells.splice(3, 1)[0];
   cells.splice(1, 0, moved);
   assert.deepEqual(shown(g).map((r) => r[7]), ['b', 'c', 'a']);
-  // 裝置那邊：改了單價、加了一個新商品、刪掉一個、多了一個優惠。
+  // 裝置那邊：改了牌價、加了一個新商品、刪掉一個、多了一個優惠。
   push(g, [
     productDoc(Object.assign({}, TOTE, { price: 360, updatedAt: 200 })),
     productDoc({ id: 'd', barcode: '', name: '明信片', category: '紙品', price: 20, createdAt: 4, updatedAt: 200 }),
@@ -244,7 +244,7 @@ test('把修改送到各台：先列出這一次會改什麼，回答「是」�
   press(g, 'productsSend', [true]);
   assert.deepEqual(g.ui.alerts.slice(-2), [
     SEND + '這一次會送到各台：修改 2 個、新增 1 個。'
-      + '\n\n修改：\n・隨行杯：優惠 （沒有） → 每滿 $1,000 折 $100\n・帆布提袋：單價 $350 → $400、設成常用'
+      + '\n\n修改：\n・隨行杯：優惠 （沒有） → 每滿 $1,000 折 $100\n・帆布提袋：牌價 $350 → $400、設成常用'
       + '\n\n新增：\n・明信片 $20\n\n要送出嗎？',
     SEND + '已經送出：修改 2 個、新增 1 個。各台下次同步（大約一分鐘內）就會更新。'
   ]);
@@ -352,7 +352,7 @@ test('有地方填錯：一列一列寫出來，而且全部都不送（也不�
   spare(g, 3, 0)[COL.name] = '沒有價錢的';
   press(g, 'productsSend');
   assert.equal(lastAlert(g), SEND + '有 3 個地方要先改，這一次全部都沒有送出：'
-    + '\n\n第 2 列：條碼 4710000000001 已經用在「帆布提袋」\n第 4 列：請填品名\n第 5 列：單價請填 0 到 9,999,999 的整數'
+    + '\n\n第 2 列：條碼 4710000000001 已經用在「帆布提袋」\n第 4 列：請填品名\n第 5 列：牌價請填 0 到 9,999,999 的整數'
     + '\n\n改好之後再按一次。');
   assert.equal(logRows(g).length, at);
   assert.equal(rowOf(g, 'a')[COL.price], 400, '表上的修改還在');
@@ -385,7 +385,7 @@ test('勾了刪除：確認視窗把要刪的排在最前面、寫明各台都�
   press(g, 'productsSend', [false]);
   assert.equal(lastAlert(g), SEND + '這一次會送到各台：修改 1 個、刪除 2 個。'
     + '\n\n刪除（各台都會刪掉這個商品，以前的交易紀錄不受影響）：\n・隨行杯\n・帆布提袋'
-    + '\n\n修改：\n・束口收納袋：單價 $880 → $900\n\n要送出嗎？');
+    + '\n\n修改：\n・束口收納袋：牌價 $880 → $900\n\n要送出嗎？');
   assert.equal(logRows(g).length, at);
   assert.equal(rowOf(g, 'c')[COL.del], true, '勾還在');
   press(g, 'productsSend', [true]);
@@ -578,7 +578,7 @@ test('已經寫進 log、重畫表的時候才出錯：明說修改已經送出�
   assert.equal(spare(g, 3, 0)[COL.name], '明信片', '表還是舊的樣子');
   // 沒照說明做、直接再按一次送出：新的那一列被擋下來，不會多出第二個「明信片」。
   press(g, 'productsSend');
-  assert.match(lastAlert(g), /第 5 列：已經有一樣的商品「明信片」（品名、分類、單價都相同）。如果是剛才送出沒有完成，請先按「重新整理」/);
+  assert.match(lastAlert(g), /第 5 列：已經有一樣的商品「明信片」（品名、分類、牌價都相同）。如果是剛才送出沒有完成，請先按「重新整理」/);
   assert.equal(logRows(g).filter((r) => r[2] === '表').length, 2);
   // 照說明重新整理（表上看起來有沒送出的修改，所以會先問）。
   press(g, 'productsRefresh', [true]);

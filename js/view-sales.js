@@ -104,11 +104,11 @@ export function initSales(ctx) {
     $('#salesEmpty').hidden = sales.length > 0;
   }
 
-  // ---------- 大盤 ----------
+  // ---------- 公司（批發） ----------
 
   const MAX_ROWS = 200;
   const wsSearch = $('#wsSearch');
-  let pane = 'day';        // 'day' 每日交易、'wholesale' 大盤
+  let pane = 'day';        // 'day' 每日交易、'wholesale' 公司
   let filter = 'all';
   let wsSales = [];
   let wsTicket = 0;
@@ -142,7 +142,7 @@ export function initSales(ctx) {
     }
     const empty = $('#wsEmpty');
     empty.hidden = found.list.length > 0;
-    empty.textContent = wsSales.length === 0 ? '還沒有批發出貨。在收銀頁切到「批發」，出貨之後會列在這裡。' : '沒有符合的紀錄。';
+    empty.textContent = wsSales.length === 0 ? '還沒有批發出貨。到「更多」把收銀模式切到「批發」，出貨之後會列在這裡。' : '沒有符合的紀錄。';
   }
 
   async function renderWholesale() {

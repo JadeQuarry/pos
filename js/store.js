@@ -18,7 +18,7 @@ const STORE_NAMES = ['products', 'sales', 'meta'];
 // 收下放著就好，不要當成看不懂的資料。
 const SHARED_SETTINGS = ['activePromo', 'shopName', 'productOrder'];
 
-// 大盤名單也當成各台共用的設定，一個大盤一份（vendor:<編號>）：兩台同時各加一個也不會互相蓋掉。
+// 公司名單也當成各台共用的設定，一家公司一份（vendor:<編號>）：兩台同時各加一個也不會互相蓋掉。
 function isShared(key) {
   return SHARED_SETTINGS.indexOf(key) >= 0 || isVendorKey(key);
 }
@@ -310,7 +310,7 @@ function makeStore(db) {
       });
     },
 
-    // ---------- 大盤名單 ----------
+    // ---------- 公司名單 ----------
 
     // [{ id, name }]，照名稱排；刪掉的不列。
     getVendors: function () {
@@ -321,13 +321,13 @@ function makeStore(db) {
       });
     },
 
-    // 新增、改名，或刪除（gone）一個大盤。以前的紀錄留著當時的名稱，不受影響。
+    // 新增、改名，或刪除（gone）一家公司。以前的紀錄留著當時的名稱，不受影響。
     saveVendor: function (vendor, time) {
       return write(async function (tx) {
         const key = 'vendor:' + vendor.id;
         const value = { name: vendor.name };
         if (vendor.gone) value.gone = true;
-        if (!isVendorKey(key) || !isVendorValue(value)) throw new Error('大盤資料不正確');
+        if (!isVendorKey(key) || !isVendorValue(value)) throw new Error('公司資料不正確');
         const meta = tx.objectStore('meta');
         meta.put({ key: key, value: value });
         const at = Math.max(time || Date.now(), ((await metaValue(tx, 'at:' + key)) || 0) + 1);

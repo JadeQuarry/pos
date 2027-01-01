@@ -56,7 +56,7 @@ function checkProductsTmp() {
   }
   var last = sheet.getLastRow();
   var cells = last > 1 ? sheet.getRange(2, 1, last - 1, 9).getValues() : [];
-  var FIELDS = ['品名', '條碼', '分類', '單價', '常用', '優惠'];
+  var FIELDS = ['品名', '條碼', '分類', '牌價', '常用', '優惠'];
   var seen = {};
   var diffs = [];
   var count = 0;

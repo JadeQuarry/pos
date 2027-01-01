@@ -56,8 +56,8 @@ for (const withSheet of [false, true]) {
     assert.equal(r.flag, null);
     const m = r.merged;
     assert.deepEqual(m.rows, [
-      [' =1+1', '', '', 1300, true, '買二送一', false, 'p2'],                       // 別台改的單價與優惠跟上了
-      ['演練大提袋', '0012345678905', '提袋', 400, false, '', false, 'p1'],          // 品名是別台改的，單價是擁有人待送的
+      [' =1+1', '', '', 1300, true, '買二送一', false, 'p2'],                       // 別台改的牌價與優惠跟上了
+      ['演練大提袋', '0012345678905', '提袋', 400, false, '', false, 'p1'],          // 品名是別台改的，牌價是擁有人待送的
       ['演練新品', '0099', '', 25, false, '買二送一', false, ''],                    // 擁有人正在打的新商品：原樣（往上遞補了一列）
       ['演練新款', '0077', '提袋', 90, true, ' +1 優惠', false, 'p4']                // 別台新增的：接在後面
     ]);
@@ -78,7 +78,7 @@ for (const withSheet of [false, true]) {
     assert.deepEqual(r.shrunk.hidden, [false, true, true]);
 
     // 送出：擁有人待送的照常送，寫的是從別台現在的值改成他打的。
-    assert.deepEqual(r.plan, { notes: { changed: ['演練大提袋：單價 $350 → $400'], added: ['演練新品 $25'], removed: [] }, errors: [] });
+    assert.deepEqual(r.plan, { notes: { changed: ['演練大提袋：牌價 $350 → $400'], added: ['演練新品 $25'], removed: [] }, errors: [] });
     assert.deepEqual(r.sent, { ok: true, differs: false, errors: [], wrote: true });
     assert.deepEqual(r.logTail, ['表|product|p1|', '表|product|g…|']);
 

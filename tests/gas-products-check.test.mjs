@@ -77,7 +77,7 @@ test('檢查：分頁和 log 對不上的時候說得出哪裡不一樣（被改
   const g = ready();
   const cells = g.sheets['商品'].cells;
   const rowOf = (id) => cells.findIndex((r, n) => n > 0 && r && r[7] === id);
-  cells[rowOf('b')][3] = 900;                                    // 表上的單價被改了
+  cells[rowOf('b')][3] = 900;                                    // 表上的牌價被改了
   cells[rowOf('c')][0] = '隨行杯（大）';
   cells[rowOf('c')][4] = true;
   pushStale(g, [product('d', '明信片'), { k: 'product', i: 'a', a: 500, d: 1, s: '已刪除' }]);   // 畫好之後，裝置又加了一個、刪了一個（表沒跟上）
@@ -87,7 +87,7 @@ test('檢查：分頁和 log 對不上的時候說得出哪裡不一樣（被改
   const r = reportOf(g);
   assert.equal(r.log.products, 3);
   assert.deepEqual([r.sheet.products, r.sheet.notInLog, r.sheet.missingFromSheet, r.sheet.differ], [3, 1, 1, 2]);
-  assert.deepEqual(r.sheet.differAt.slice().sort(), ['第 ' + (rowOf('b') + 1) + ' 列：單價', '第 ' + (rowOf('c') + 1) + ' 列：品名、常用'].sort());
+  assert.deepEqual(r.sheet.differAt.slice().sort(), ['第 ' + (rowOf('b') + 1) + ' 列：牌價', '第 ' + (rowOf('c') + 1) + ' 列：品名、常用'].sort());
   assert.equal(r.sheet.baseDiffers, 0, '「原本的內容」那一格沒被動過');
 });
 
@@ -100,7 +100,7 @@ test('檢查的算法不靠商品表自己的函式：把商品表讀 log 的函
   const r = reportOf(g);
   assert.equal(r.log.products, 4);
   assert.deepEqual([r.sheet.products, r.sheet.missingFromSheet, r.sheet.differ], [3, 1, 1]);
-  assert.match(r.sheet.differAt[0], /：單價$/);
+  assert.match(r.sheet.differAt[0], /：牌價$/);
 });
 
 test('檢查：還沒有「商品」分頁時只回報 log 的數量，一樣什麼都不改', () => {

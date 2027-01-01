@@ -1,4 +1,4 @@
-// 大盤名單：更多頁的清單，以及新增、改名、刪除的視窗（收銀頁也會開）。
+// 公司名單（批發的客戶）：更多頁的清單，以及新增、改名、刪除的視窗（收銀頁、商品表單也會開）。
 
 import { uid, cleanVendorName } from './core.js';
 import { $, h, clear, toast, openDialog, closeDialog, confirmBox, isSubmitEnter } from './ui.js';
@@ -27,12 +27,12 @@ export function initVendors(ctx) {
     $('#vdNameError').hidden = text === '';
   }
 
-  // vendor：要修改的大盤，null 是新增。done(大盤)：存好之後呼叫（可省略）。
+  // vendor：要修改的公司，null 是新增。done(公司)：存好之後呼叫（可省略）。
   function open(vendor, done) {
     editing = vendor;
     onSaved = done || null;
     setError('');
-    $('#vdTitle').textContent = vendor ? '修改大盤' : '新增大盤';
+    $('#vdTitle').textContent = vendor ? '修改公司' : '新增公司';
     $('#vdDelete').hidden = !vendor;
     fName.value = vendor ? vendor.name : '';
     openDialog(dlg, fName);
@@ -55,9 +55,9 @@ export function initVendors(ctx) {
 
   async function save() {
     const name = cleanVendorName(fName.value);
-    if (name === '') { setError('請輸入大盤名稱'); return; }
+    if (name === '') { setError('請輸入公司名稱'); return; }
     const same = ctx.state.vendors.some(function (v) { return v.name === name && (!editing || v.id !== editing.id); });
-    if (same) { setError('已經有叫「' + name + '」的大盤'); return; }
+    if (same) { setError('已經有叫「' + name + '」的公司'); return; }
     const vendor = { id: editing ? editing.id : uid(), name: name };
     const done = onSaved;
     if (!(await store(vendor))) return;
@@ -71,7 +71,7 @@ export function initVendors(ctx) {
     if (!target) return;
     const yes = await confirmBox({
       title: '刪除「' + target.name + '」？',
-      message: '之後不能再選這個大盤，它的專屬價也不再使用。以前的出貨紀錄和未收款都還在。',
+      message: '之後不能再選這家公司，它的專屬價也不再使用。以前的出貨紀錄和未收款都還在。',
       okText: '刪除',
       danger: true
     });

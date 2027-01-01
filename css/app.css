@@ -83,7 +83,7 @@ html:not([data-ready]) #app { visibility: hidden; }
 }
 
 #appTitle {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   font-size: 20px;
   font-weight: 700;
@@ -91,6 +91,22 @@ html:not([data-ready]) #app { visibility: hidden; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* 現在是零售還是批發。批發用黃底，遠遠看就知道；名稱太長時縮的是名稱，不是它。 */
+.mode-chip {
+  flex: none;
+  margin: 0 auto 0 8px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--leaf-line);
+  border-radius: 999px;
+  background: none;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.mode-chip.wholesale { border-color: var(--sticker); background: var(--sticker); color: var(--ink); }
 
 #todayChip {
   flex: none;
@@ -137,6 +153,11 @@ html:not([data-ready]) #app { visibility: hidden; }
   #top.chips-2 .gps-chip.ok span, #top.chips-2 .sync-chip.ok span { display: none; }
   #top.chips-2 .gps-chip.ok, #top.chips-2 .sync-chip.ok { padding: 0 7px; }
   #top.chips-2 .gps-chip.ok svg, #top.chips-2 .sync-chip.ok svg { margin-right: 0; }
+}
+/* 更窄的手機再省掉「今日」兩個字，名稱才看得到。 */
+@media (max-width: 380px) {
+  #top.chips-2 .chip-label { display: none; }
+  #top.chips-2 #todayChip b { margin-left: 0; }
 }
 
 #main { flex: 1 1 auto; min-height: 0; }
@@ -1206,7 +1227,7 @@ html:not([data-ready]) #app { visibility: hidden; }
 
 .help a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 
-/* ---------- 批發（大盤） ---------- */
+/* ---------- 批發 ---------- */
 
 .segments.on-leaf { flex: none; margin: 0 0 10px; border-color: var(--leaf-line); }
 .segments.on-leaf button { border-left-color: var(--leaf-line); background: transparent; color: #fff; font-size: 16px; }

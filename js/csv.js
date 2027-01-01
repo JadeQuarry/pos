@@ -124,7 +124,7 @@ function deviceCell(sale) {
 export function productsCsv(products, promos) {
   const names = {};
   (promos || []).forEach(function (p) { names[p.id] = p.name; });
-  const rows = [['條碼', '品名', '售價', '分類', '庫存', '建立時間', '更新時間', '優惠']];
+  const rows = [['條碼', '品名', '牌價', '分類', '庫存', '建立時間', '更新時間', '優惠']];
   products.forEach(function (p) {
     rows.push([
       excelSafeCode(p.barcode),
@@ -215,7 +215,7 @@ const EXAMPLE_PREFIX = '（範例）';
 
 export function productTemplateCsv() {
   return toCsv([
-    ['條碼', '品名', '售價', '分類', '庫存', '優惠'],
+    ['條碼', '品名', '牌價', '分類', '庫存', '優惠'],
     [excelSafeCode('2000000000015'), EXAMPLE_PREFIX + '帆布提袋', 350, '提袋', 10, ''],
     ['', EXAMPLE_PREFIX + '客製商品，沒有條碼可留空，不管庫存也留空；優惠欄填優惠名稱，不參加就留空', 880, '客製', '', '']
   ]);
@@ -224,7 +224,7 @@ export function productTemplateCsv() {
 const HEADER_ALIASES = {
   barcode: ['條碼', '商品條碼', '條碼編號', 'barcode', 'code'],
   name: ['品名', '商品名稱', '名稱', '品項', 'name'],
-  price: ['售價', '價格', '單價', '定價', 'price'],
+  price: ['牌價', '售價', '價格', '單價', '定價', 'price'],
   category: ['分類', '類別', 'category'],
   stock: ['庫存', '庫存數量', '數量', 'stock'],
   promo: ['優惠', '優惠名稱', 'promo']
@@ -260,7 +260,7 @@ export function mapImportRows(rows, existing, promos) {
   const cols = findColumns(rows[0]);
   const missing = [];
   if (cols.name < 0) missing.push('品名');
-  if (cols.price < 0) missing.push('售價');
+  if (cols.price < 0) missing.push('牌價');
   if (missing.length > 0) {
     result.fatal = true;
     result.errors.push({ line: 1, reason: '第一列找不到「' + missing.join('」「') + '」欄位' });
@@ -371,7 +371,7 @@ function locOk(v) {
 // 折扣、優惠、位置是 1.1.0 才有的欄位，舊資料沒有也可以。
 export function isProductRecord(p) {
   return !!p && typeof p === 'object' && typeof p.id === 'string' && typeof p.name === 'string' && Number.isInteger(p.price) &&
-    (absent(p.promoId) || typeof p.promoId === 'string') && amountOk(p.wholesale) &&
+    (absent(p.promoId) || typeof p.promoId === 'string') &&
     (p.vendorPrices === undefined || (!!p.vendorPrices && typeof p.vendorPrices === 'object' && !Array.isArray(p.vendorPrices)));
 }
 

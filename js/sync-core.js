@@ -111,7 +111,7 @@ function saleSuffix(sale) {
   return '（' + device + '）' + (sale.voided ? '作廢' : '');
 }
 
-// 大盤名單：每個大盤是一份設定，名稱是 vendor:<編號>，內容 { name, gone }（gone 是已刪除）。
+// 公司名單：每家公司是一份設定，名稱是 vendor:<編號>，內容 { name, gone }（gone 是已刪除）。
 // 用設定來傳，舊版的小程式與 App 都照收（看不懂的設定會略過），不用另外加種類。
 export function isVendorKey(key) {
   return typeof key === 'string' && /^vendor:[A-Za-z0-9_-]{1,60}$/.test(key);
@@ -126,7 +126,7 @@ export function promoDoc(promo) {
 }
 
 export function settingDoc(name, value, at) {
-  return { k: 'setting', i: name, a: at, v: { value: value }, s: isVendorKey(name) && isVendorValue(value) ? '大盤 ' + value.name + (value.gone ? '（已刪除）' : '') : name };
+  return { k: 'setting', i: name, a: at, v: { value: value }, s: isVendorKey(name) && isVendorValue(value) ? '公司 ' + value.name + (value.gone ? '（已刪除）' : '') : name };
 }
 
 // 已刪除的記號：讓別台也刪掉，並且不被舊資料復活。

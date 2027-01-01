@@ -461,6 +461,45 @@ test('一台開啟優惠，另一台同步後收銀頁套用同一個優惠', as
   await waitText(b, '#cartPromoOff', '\u2212$350');
 });
 
+test('一台新增的公司，另一台同步後就有；正在打它的專屬價時，別台開關優惠、再加一家公司傳過來，都不會打斷', async () => {
+  const cloud = newCloud();
+  const a = await h.open(PHONE, [TOTE], { cloud });
+  await seedPromos(a, [B2G1], null);
+  await linkByPaste(a);
+  const b = await h.open(PHONE, [], { cloud });
+  await linkByPaste(b);
+  const addCompany = async (name) => {
+    await openTab(a, 'more');
+    await a.locator('#btnVendorAdd').click();
+    await a.locator('#vdName').fill(name);
+    await a.locator('#vdSave').click();
+    await waitHidden(a, '#dlgVendor');
+    await syncNow(a);
+  };
+  await addCompany('阿明商行');
+  await syncNow(b);
+
+  await openTab(b, 'products');
+  await b.locator('#prodList .row[data-id="a"] .row-main').click();
+  await b.locator('#pfVendors label', { hasText: '阿明商行' }).locator('input').click();
+  await b.keyboard.type('2');
+  await a.locator('#promoList .promo-row .promo-on').check();
+  await syncNow(a);
+  await b.evaluate(() => window.dispatchEvent(new Event('online')));
+  await b.waitForFunction(async () => (await (await (await import('./js/store.js')).openStore()).getActivePromoId()) === 'p1', null, { timeout: 8000 });
+  await waitChip(b, '已同步');
+  await b.keyboard.type('0');
+  await addCompany('大同行');
+  await b.evaluate(() => window.dispatchEvent(new Event('online')));
+  await waitCount(b, '#pfVendors input', 2);
+  await b.keyboard.type('0');
+  await b.locator('#pfSave').click();
+  await waitHidden(b, '#dlgProduct');
+  assert.deepEqual(Object.values((await dbProducts(b))[0].vendorPrices), [200]);
+  noErrors(a);
+  noErrors(b);
+});
+
 test('斷線時照常結帳，標示「待上傳 1」；恢復連線後自動補傳，變回「已同步」（審查重點 3）', async () => {
   const { cloud, a, b } = await pair();
   await goOffline(a, cloud);
@@ -1565,7 +1604,7 @@ test('店名不再使用：設定裡沒有店名；這台以前存的、別台�
   noErrors(b);
 });
 
-test('裝置名稱 20 個字、寬 360 的手機、定位與同步兩個標示都在：名稱縮成「…」，標示和今日金額都留在畫面內', async () => {
+test('裝置名稱 20 個字、寬 360 的手機、定位與同步兩個標示都在：名稱縮成「…」，零售或批發、標示和今日金額都留在畫面內', async () => {
   const cloud = manualCloud();
   const long = '一二三四五六七八九十一二三四五六七八九十';
   const a = await linkedAs(cloud, long, { width: 360, height: 640 });
@@ -1574,10 +1613,14 @@ test('裝置名稱 20 個字、寬 360 的手機、定位與同步兩個標示�
   await waitVisible(a, '#gpsChip');
   await waitVisible(a, '#syncChip');
   assert.equal(await a.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false, '頁面不能橫向捲動');
-  for (const selector of ['#gpsChip', '#syncChip', '#todayChip']) {
-    const box = await a.locator(selector).boundingBox();
-    assert.ok(box && box.x >= 0 && box.x + box.width <= 360, selector + ' 超出畫面：' + JSON.stringify(box));
+  for (const today of ['$0', '$128,000']) {
+    await a.evaluate((text) => { document.querySelector('#todayTotal').textContent = text; }, today);
+    for (const selector of ['#modeChip', '#gpsChip', '#syncChip', '#todayChip']) {
+      const box = await a.locator(selector).boundingBox();
+      assert.ok(box && box.x >= 0 && box.x + box.width <= 360, selector + ' 超出畫面：' + today + ' ' + JSON.stringify(box));
+    }
   }
+  await a.evaluate(() => { document.querySelector('#todayTotal').textContent = '$0'; });
   const title = await a.evaluate(() => { const el = document.querySelector('#appTitle'); const r = el.getBoundingClientRect(); return { cut: el.scrollWidth > el.clientWidth, width: r.width, height: r.height }; });
   assert.equal(title.cut, true, '名稱太長時要縮短顯示');
   assert.ok(title.width >= 60, '名稱至少要看得到開頭幾個字：' + JSON.stringify(title));

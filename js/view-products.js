@@ -210,7 +210,7 @@ export function initProducts(ctx) {
 
     if (result.fatal) {
       $('#importSummary').textContent = result.errors[0].reason;
-      hint.textContent = '第一列必須是欄位名稱，至少要有「品名」和「售價」。可以先下載匯入範本來填。';
+      hint.textContent = '第一列必須是欄位名稱，至少要有「品名」和「牌價」。可以先下載匯入範本來填。';
       hint.hidden = false;
     } else {
       $('#importSummary').textContent = '將新增 ' + addCount + ' 項、更新 ' + updateCount + ' 項。';

@@ -86,7 +86,7 @@ async function setUp() {
 const tick = (w, ms) => { w.clock.now += ms || 60000; };
 const both = async (a, b) => { await a.sync.syncNow(); await b.sync.syncNow(); await a.sync.syncNow(); };
 const text = (v) => (v === undefined ? '' : v);
-// 表上有商品的列（品名、條碼、分類、單價、常用、優惠名稱），照編號排。
+// 表上有商品的列（品名、條碼、分類、牌價、常用、優惠名稱），照編號排。
 function sheetRows(w) {
   return w.g.sheets[SHEET].cells.slice(1).filter((r) => r && r[COL.id])
     .map((r) => ({ id: r[COL.id], name: String(r[COL.name]).trim(), barcode: String(text(r[COL.barcode])).trim(), category: String(text(r[COL.category])).trim(), price: r[COL.price], star: r[COL.star] === true, promo: String(text(r[COL.promo])).trim() }))
@@ -101,7 +101,7 @@ async function deviceRows(d) {
 const pending = (w) => gs.pendingProducts(w.g.sheets[SHEET].cells.slice(1).map((cells, n) => gs.readProductRow(Array.from({ length: 9 }, (x, c) => text((cells || [])[c])), n + 2)));
 const rowOf = (w, id) => w.g.sheets[SHEET].cells.find((r, n) => n > 0 && r && r[COL.id] === id);
 
-test('在 App 裡改單價、品名、常用：同步之後，試算表的「商品」分頁自己變成和裝置上一樣', async () => {
+test('在 App 裡改牌價、品名、常用：同步之後，試算表的「商品」分頁自己變成和裝置上一樣', async () => {
   const { w, a, b } = await setUp();
   assert.deepEqual(sheetRows(w), await deviceRows(a), '一開始就一樣');
   tick(w);
@@ -161,7 +161,7 @@ test('結帳、作廢、改庫存不會動到「商品」分頁', async () => {
   assert.equal(JSON.parse(JSON.stringify(sheet.calls)).setValues, JSON.parse(calls).setValues);
 });
 
-test('擁有人在表上改單價還沒送，手機同時改了同一個商品的品名：表上兩個都看得到；送出之後每一台都是兩邊的結果', async () => {
+test('擁有人在表上改牌價還沒送，手機同時改了同一個商品的品名：表上兩個都看得到；送出之後每一台都是兩邊的結果', async () => {
   const { w, a, b } = await setUp();
   rowOf(w, 'a')[COL.price] = 400;                       // 擁有人在表上改，還沒按送出
   tick(w);
@@ -172,7 +172,7 @@ test('擁有人在表上改單價還沒送，手機同時改了同一個商品�
   tick(w);
   w.g.ui.answers.push(true);
   w.g.api.productsSend();
-  assert.match(w.g.ui.alerts[w.g.ui.alerts.length - 2], /大提袋：單價 \$350 → \$400/);
+  assert.match(w.g.ui.alerts[w.g.ui.alerts.length - 2], /大提袋：牌價 \$350 → \$400/);
   await both(a, b);
   for (const d of [a, b]) {
     const p = (await d.products()).find((one) => one.id === 'a');

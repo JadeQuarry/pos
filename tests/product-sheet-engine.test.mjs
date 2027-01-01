@@ -90,7 +90,7 @@ function send(w, cells) {
 }
 const fresh = (name, price) => [name, '', '', price, false, '', false, '', ''];
 
-test('表上改單價、設常用、選優惠、加新商品、刪商品：各台同步後都一樣；庫存沒被動到；新商品不管庫存、可以結帳', async () => {
+test('表上改牌價、設常用、選優惠、加新商品、刪商品：各台同步後都一樣；庫存沒被動到；新商品不管庫存、可以結帳', async () => {
   const w = world();
   const { a, b } = await pair(w);
   await a.sale([[TOTE, 3]], T + 1000);
@@ -134,7 +134,7 @@ test('表上改單價、設常用、選優惠、加新商品、刪商品：各�
   assert.equal((await a.byName('明信片')).stock, null);
 });
 
-test('表是照舊的樣子畫的；之後一台改了同一個商品的分類與庫存，表上只改單價：送出後三樣都留下', async () => {
+test('表是照舊的樣子畫的；之後一台改了同一個商品的分類與庫存，表上只改牌價：送出後三樣都留下', async () => {
   const w = world();
   const { a, b } = await pair(w);
   const cells = draw(w);                                   // 擁有人先打開了表

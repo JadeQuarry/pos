@@ -1,4 +1,4 @@
-// 批發（大盤）：價格、出貨、收款狀態、搜尋、多台同步、試算表「商品」分頁的批發價、封存。
+// 批發：公司的專屬價、出貨、收款狀態、搜尋、多台同步、試算表「商品」分頁的專屬價、封存。
 process.env.TZ = 'Asia/Taipei';
 
 import 'fake-indexeddb/auto';
@@ -13,7 +13,7 @@ import { gs } from './mock-cloud.mjs';
 import { loadScript } from './gas-fake.mjs';
 
 const T = new Date(2026, 11, 29, 10, 0, 0).getTime();
-const TOTE = { id: 'a', barcode: '4710000000001', name: '帆布提袋', category: '提袋', price: 350, stock: 5, wholesale: 250, vendorPrices: { v1: 200 }, createdAt: 1, updatedAt: 100 };
+const TOTE = { id: 'a', barcode: '4710000000001', name: '帆布提袋', category: '提袋', price: 350, stock: 5, vendorPrices: { v1: 200 }, createdAt: 1, updatedAt: 100 };
 const CUP = { id: 'c', barcode: '', name: '隨行杯', category: '', price: 90, stock: null, createdAt: 3, updatedAt: 100 };
 const B2G1 = { id: 'p1', name: '買二送一', type: 'bxgy', scope: 'all', buy: 2, free: 1, createdAt: 10, updatedAt: 10 };
 const WS = { vendorId: 'v1', vendorName: '阿明商行', shipDay: '2026-12-30' };
@@ -35,24 +35,23 @@ const saleOf = async (store, id) => (await store.getAllSales()).find((s) => s.id
 
 // ---------- 價格 ----------
 
-test('批發的單價：專屬價 → 批發價 → 售價；專屬價 0 元也算有設定', () => {
+test('批發的單價：有這家公司的專屬價就用，沒有就照牌價；專屬價 0 元也算有設定', () => {
   assert.equal(wholesalePrice(TOTE, 'v1'), 200);
-  assert.equal(wholesalePrice(TOTE, 'v2'), 250);
-  assert.equal(wholesalePrice(TOTE, ''), 250);
-  assert.equal(wholesalePrice(CUP, 'v1'), 90);
+  assert.equal(wholesalePrice(TOTE, 'v2'), 350);
+  assert.equal(wholesalePrice(TOTE, ''), 350);
   assert.equal(wholesalePrice(Object.assign({}, CUP, { vendorPrices: { v1: 0 } }), 'v1'), 0);
 });
 
-test('切換大盤：清單照新價格；手動改過單價的與自訂品項不動', () => {
+test('切換公司：清單照新價格；手動改過單價的與自訂品項不動', () => {
   let cart = addProduct(addProduct(emptyCart(), TOTE), CUP);
   cart = addCustomItem(setPrice(cart, 'p:c', 77), '客製', 500, 'c:1');
-  const next = repriceCart(cart, [TOTE, Object.assign({}, CUP, { wholesale: 60 })], (p) => wholesalePrice(p, 'v1'));
+  const next = repriceCart(cart, [TOTE, Object.assign({}, CUP, { vendorPrices: { v1: 60 } })], (p) => wholesalePrice(p, 'v1'));
   assert.deepEqual(next.lines.map((l) => l.price), [200, 77, 500]);
 });
 
 // ---------- 出貨與收款 ----------
 
-test('出貨：記下大盤與出貨日、狀態未收、不套優惠、照扣庫存', async () => {
+test('出貨：記下公司與出貨日、狀態未收、不套優惠、照扣庫存', async () => {
   const store = await fresh();
   await store.putProduct(TOTE);
   const sale = await ship(store);
@@ -64,11 +63,11 @@ test('出貨：記下大盤與出貨日、狀態未收、不套優惠、照扣�
   assert.equal(dailySummary([sale])[0].byMethod['批發'], 600);
 });
 
-test('出貨：沒選大盤、出貨日不對都不收，也不會扣庫存', async () => {
+test('出貨：沒選公司、出貨日不對都不收，也不會扣庫存', async () => {
   const store = await fresh();
   await store.putProduct(TOTE);
   const cart = addProduct(emptyCart(), TOTE);
-  await assert.rejects(store.createSale({ cart, time: T, wholesale: Object.assign({}, WS, { vendorId: '' }) }), /大盤/);
+  await assert.rejects(store.createSale({ cart, time: T, wholesale: Object.assign({}, WS, { vendorId: '' }) }), /請先選公司/);
   await assert.rejects(store.createSale({ cart, time: T, wholesale: Object.assign({}, WS, { shipDay: '2026-02-30' }) }), /出貨日/);
   assert.equal((await store.getAllProducts())[0].stock, 5);
   assert.equal(isDay('2026-02-28'), true);
@@ -88,7 +87,7 @@ test('勾已收款記下結帳時間，拿掉就改回未收；作廢的、零�
   await assert.rejects(store.settleSale(retail.id, true, T), /批發/);
 });
 
-test('搜尋大盤、只看未收、未收總額不含作廢的；出貨日新的在前', () => {
+test('搜尋公司、只看未收、未收總額不含作廢的；出貨日新的在前', () => {
   const make = (id, name, shipDay, total, paidAt, voided) => ({ id, time: T, total, voided: !!voided, wholesale: { vendorId: id, vendorName: name, shipDay }, settle: { paidAt, at: T } });
   const all = [make('1', '阿明商行', '2026-12-01', 100, null), make('2', 'ABC 行', '2026-12-03', 200, null), make('3', '阿明商行', '2026-12-02', 400, T), make('4', '阿明商行', '2026-12-04', 800, null, true), { id: 'r', total: 9 }];
   assert.deepEqual(findWholesale(all, '', 'all').list.map((s) => s.id), ['4', '2', '3', '1']);
@@ -100,7 +99,7 @@ test('搜尋大盤、只看未收、未收總額不含作廢的；出貨日新�
 
 // ---------- 多台 ----------
 
-test('兩台：大盤名單、收款狀態會同步；一台收款、另一台作廢，不管先後兩件事都留得住', async () => {
+test('兩台：公司名單、收款狀態會同步；一台收款、另一台作廢，不管先後兩件事都留得住', async () => {
   const a = await device(1);
   const b = await device(2);
   await a.saveVendor({ id: 'v1', name: '阿明商行' }, T);
@@ -141,7 +140,7 @@ test('收款狀態以比較晚改的為準；這台時鐘比較慢也蓋得過�
   assert.ok(saleDoc(await saleOf(a, sale.id)).a > T + 90000);
 });
 
-test('刪掉的大盤：各台的名單都拿掉，比較舊的名單回來也不會復活；「取代這台」會清掉名單', async () => {
+test('刪掉的公司：各台的名單都拿掉，比較舊的名單回來也不會復活；「取代這台」會清掉名單', async () => {
   const a = await device(1);
   const b = await device(2);
   await a.saveVendor({ id: 'v1', name: '阿明商行' }, T);
@@ -156,7 +155,7 @@ test('刪掉的大盤：各台的名單都拿掉，比較舊的名單回來也�
   assert.deepEqual(await b.getVendors(), []);
 });
 
-test('沒連結時建的大盤，連結後會補傳', async () => {
+test('沒連結時建的公司，連結後會補傳', async () => {
   const a = await fresh();
   await a.saveVendor({ id: 'v1', name: '阿明商行' }, T);
   a.setSync({ no: 1, code: 'A' });
@@ -203,7 +202,7 @@ function ready(docs) {
   g.api.productsRefresh();
   return g;
 }
-// 看得到的批發價欄位：{ 標題: 欄號（從 0 起） }。
+// 看得到的專屬價欄位：{ 標題: 欄號（從 0 起） }。
 const columns = (g) => {
   const out = {};
   g.sheets[SHEET].cells[0].forEach((head, n) => { if (n > 9 && !g.sheets[SHEET].hiddenCols[n + 1]) out[head] = n; });
@@ -222,34 +221,37 @@ const send = (g) => { g.ui.answers.push(true); g.api.productsSend(); };
 const START = [productDoc(TOTE), productDoc(CUP)];
 const VENDORS = [vendorDoc('v1', '阿明商行'), vendorDoc('v2', '大同行')];
 
-test('商品分頁：沒有大盤就和以前一樣；新增大盤之後自己多出「批發價」和每個大盤一欄', () => {
+test('商品分頁：沒有公司就和以前一樣；新增公司之後自己多出那家公司的一欄，沒有別的欄', () => {
   const g = ready(START);
   assert.deepEqual(columns(g), {});
   sync(g, VENDORS);
-  assert.deepEqual(Object.keys(columns(g)), ['批發價', '大同行', '阿明商行']);
-  assert.equal(prices(g, 'a'), '批發價=250 大同行= 阿明商行=200');
-  assert.equal(prices(g, 'c'), '批發價= 大同行= 阿明商行=');
+  assert.deepEqual(Object.keys(columns(g)), ['大同行', '阿明商行']);
+  assert.equal(prices(g, 'a'), '大同行= 阿明商行=200');
+  assert.equal(prices(g, 'c'), '大同行= 阿明商行=');
   noProblem(g);
   g.api.productsSend();
   assert.match(lastAlert(g), /沒有要送的修改/);
 });
 
-test('商品分頁：改專屬價、清掉批發價、新商品帶專屬價，送出後各台收到；別的大盤的價錢不動', () => {
+test('商品分頁：改專屬價、清掉專屬價、新商品帶專屬價，送出後各台收到；別家公司的價錢不動', () => {
   const g = ready(START.concat(VENDORS));
   const cols = columns(g);
   rowOf(g, 'a')[cols['大同行']] = '1,80';
   send(g);
   assert.match(g.ui.alerts.slice(-2)[0], /「大同行」專屬價 （沒有） → \$180/);
   assert.deepEqual(lastDoc(g).v.vendorPrices, { v1: 200, v2: 180 });
-  assert.equal(lastDoc(g).v.wholesale, 250);
-  rowOf(g, 'a')[cols['批發價']] = '';
+  rowOf(g, 'a')[cols['阿明商行']] = '';
   send(g);
-  assert.equal('wholesale' in lastDoc(g).v, false);
+  assert.match(g.ui.alerts.slice(-2)[0], /「阿明商行」專屬價 \$200 → （沒有）/);
+  assert.deepEqual(lastDoc(g).v.vendorPrices, { v2: 180 });
+  rowOf(g, 'a')[cols['大同行']] = '';
+  send(g);
+  assert.equal('vendorPrices' in lastDoc(g).v, false);
   const line = g.sheets[SHEET].cells[3] = [];
   line[0] = '新杯墊'; line[3] = 50; line[cols['阿明商行']] = 30;
   send(g);
   assert.deepEqual([lastDoc(g).v.name, lastDoc(g).v.price, lastDoc(g).v.vendorPrices], ['新杯墊', 50, { v1: 30 }]);
-  assert.equal(prices(g, lastDoc(g).i), '批發價= 大同行= 阿明商行=30');
+  assert.equal(prices(g, lastDoc(g).i), '大同行= 阿明商行=30');
   noProblem(g);
 });
 
@@ -259,15 +261,15 @@ test('商品分頁：專屬價填錯、標題認不得，都整批不送', () =>
   const before = g.sheets.log.cells.length;
   rowOf(g, 'a')[cols['大同行']] = '八十';
   g.api.productsSend();
-  assert.match(lastAlert(g), /批發價請填/);
+  assert.match(lastAlert(g), /「大同行」的專屬價請填 0 到 9,999,999 的整數，或留空/);
   rowOf(g, 'a')[cols['大同行']] = 80;
-  g.sheets[SHEET].cells[0][cols['大同行']] = '新大盤';
+  g.sheets[SHEET].cells[0][cols['大同行']] = '新公司';
   g.api.productsSend();
-  assert.match(lastAlert(g), /認不得的標題「新大盤」/);
+  assert.match(lastAlert(g), /認不得的標題「新公司」/);
   assert.equal(g.sheets.log.cells.length, before);
 });
 
-test('商品分頁：兩欄大盤被拖曳對調，價錢跟著標題走', () => {
+test('商品分頁：兩家公司的欄被拖曳對調，價錢跟著標題走', () => {
   const g = ready(START.concat(VENDORS));
   const cols = columns(g);
   g.sheets[SHEET].cells.forEach((r) => { const t = r[cols['大同行']]; r[cols['大同行']] = r[cols['阿明商行']]; r[cols['阿明商行']] = t; });
@@ -275,19 +277,19 @@ test('商品分頁：兩欄大盤被拖曳對調，價錢跟著標題走', () =>
   assert.match(lastAlert(g), /沒有要送的修改/);
 });
 
-test('自動跟上：別台改的專屬價帶上來，擁有人還沒送出的留著；加大盤、加優惠、刪大盤時整塊搬動也一樣', () => {
+test('自動跟上：別台改的專屬價帶上來，擁有人還沒送出的留著；加公司、加優惠、刪公司時整塊搬動也一樣', () => {
   const g = ready(START.concat(VENDORS));
   rowOf(g, 'a')[columns(g)['大同行']] = 111;            // 還沒送出
-  sync(g, [productDoc(Object.assign({}, TOTE, { wholesale: 240, vendorPrices: { v1: 199, v2: 150 }, updatedAt: 200 }))]);
-  assert.equal(prices(g, 'a'), '批發價=240 大同行=111 阿明商行=199');
+  sync(g, [productDoc(Object.assign({}, TOTE, { vendorPrices: { v1: 199, v2: 150 }, updatedAt: 200 }))]);
+  assert.equal(prices(g, 'a'), '大同行=111 阿明商行=199');
   sync(g, [vendorDoc('v3', '乙商店')]);
-  assert.equal(prices(g, 'a'), '批發價=240 乙商店= 大同行=111 阿明商行=199');
+  assert.equal(prices(g, 'a'), '乙商店= 大同行=111 阿明商行=199');
   sync(g, [promoDoc(B2G1), promoDoc(Object.assign({}, B2G1, { id: 'p2', name: '另一個' }))]);
-  assert.equal(prices(g, 'a'), '批發價=240 乙商店= 大同行=111 阿明商行=199');
+  assert.equal(prices(g, 'a'), '乙商店= 大同行=111 阿明商行=199');
   sync(g, [vendorDoc('v1', '阿明貿易', 300), vendorDoc('v3', '乙商店', 300, true)]);
-  assert.equal(prices(g, 'a'), '批發價=240 大同行=111 阿明貿易=199');
-  sync(g, [productDoc({ id: 'n', name: '新的', price: 10, wholesale: 5, updatedAt: 400, createdAt: 400 })]);
-  assert.equal(prices(g, 'n'), '批發價=5 大同行= 阿明貿易=');
+  assert.equal(prices(g, 'a'), '大同行=111 阿明貿易=199');
+  sync(g, [productDoc({ id: 'n', name: '新的', price: 10, vendorPrices: { v1: 5 }, updatedAt: 400, createdAt: 400 })]);
+  assert.equal(prices(g, 'n'), '大同行= 阿明貿易=5');
   noProblem(g);
   send(g);
   assert.match(g.ui.alerts.slice(-2)[0], /修改 1 個/);
@@ -301,11 +303,38 @@ test('自動跟上做到一半出錯：不會變成「擁有人把價錢刪掉�
   for (const nth of [1, 2, 3]) {
     const g = ready(START.concat([promoDoc(B2G1)], VENDORS));
     g.failAt('setValues:' + SHEET, nth);
-    sync(g, [vendorDoc('v3', '乙商店'), productDoc(Object.assign({}, TOTE, { wholesale: 240, updatedAt: 200 }))]);
+    sync(g, [vendorDoc('v3', '乙商店'), productDoc(Object.assign({}, TOTE, { vendorPrices: { v1: 199 }, updatedAt: 200 }))]);
     g.ui.answers.length = 0;
     g.api.productsSend();
     assert.doesNotMatch(g.ui.alerts.join('\n'), /→ （沒有）/, '第 ' + nth + ' 次寫入失敗');
-    sync(g, [productDoc(Object.assign({}, TOTE, { wholesale: 230, updatedAt: 300 }))]);
-    assert.equal(prices(g, 'a'), '批發價=230 乙商店= 大同行= 阿明商行=200', '第 ' + nth + ' 次寫入失敗之後補上');
+    sync(g, [productDoc(Object.assign({}, TOTE, { vendorPrices: { v1: 198 }, updatedAt: 300 }))]);
+    assert.equal(prices(g, 'a'), '乙商店= 大同行= 阿明商行=198', '第 ' + nth + ' 次寫入失敗之後補上');
   }
+});
+
+// ---------- 「單價」改成「牌價」 ----------
+
+const headOf = (g) => g.sheets[SHEET].cells[0][3];
+
+test('以前畫的「商品」分頁標題還是「單價」：照樣認得，重新整理、送出、自動跟上之後都換成「牌價」', () => {
+  const g = ready(START);
+  assert.equal(headOf(g), '牌價');
+  const old = () => { g.sheets[SHEET].cells[0][3] = '單價'; };
+
+  old();
+  rowOf(g, 'a')[3] = 360;
+  send(g);
+  assert.match(g.ui.alerts.slice(-2)[0], /帆布提袋：牌價 \$350 → \$360/);
+  assert.equal(lastDoc(g).v.price, 360);
+  assert.equal(headOf(g), '牌價');
+
+  old();
+  sync(g, [productDoc(Object.assign({}, CUP, { price: 95, updatedAt: 500 }))]);
+  assert.equal(rowOf(g, 'c')[3], 95, '別台改的價錢有跟上');
+  assert.equal(headOf(g), '牌價');
+
+  old();
+  g.api.productsRefresh();
+  assert.equal(headOf(g), '牌價');
+  noProblem(g);
 });

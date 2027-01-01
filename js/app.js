@@ -165,7 +165,7 @@ async function main() {
     byBarcode: {},
     productOrder: [],      // 「選商品」裡自己排的順序（商品編號的清單；空的就是照品名）
     promos: [],            // 優惠清單
-    vendors: [],           // 大盤名單 [{ id, name }]
+    vendors: [],           // 公司名單 [{ id, name }]
     activePromoId: null,   // 目前開著哪一個優惠（一次只開一個）
     tab: 'checkout',
     settings: {
@@ -223,9 +223,11 @@ async function main() {
       ctx.emit('promos');
     },
 
+    // 名單真的有變才通知：別台改任何共用的設定都會走到這裡，不能每次都把正在打的專屬價、選公司的選單重畫。
     reloadVendors: async function () {
+      const before = JSON.stringify(state.vendors);
       state.vendors = await store.getVendors();
-      ctx.emit('vendors');
+      if (JSON.stringify(state.vendors) !== before) ctx.emit('vendors');
     },
 
     // 開啟某個優惠（會關掉其他的）；傳 null 為不使用優惠。

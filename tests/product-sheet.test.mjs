@@ -106,13 +106,13 @@ test('現在的優惠：編號對名稱，照名稱排；刪掉的不算；同�
   assert.deepEqual(nameless.promoNames(), { p1: '買二送一' });
 });
 
-test('一個商品在表上的一列：品名、條碼、分類、單價、常用、優惠的名稱、刪除沒勾、編號、原本的內容', () => {
+test('一個商品在表上的一列：品名、條碼、分類、牌價、常用、優惠的名稱、刪除沒勾、編號、原本的內容', () => {
   const c = catalogOf(BASE);
   const cells = gs.productCells(POUCH, c.promoNames());
   assert.deepEqual(cells.slice(0, 8), ['束口收納袋', '', '收納', 880, true, '買二送一', false, 'b']);
   assert.deepEqual(JSON.parse(cells[8]), { n: '束口收納袋', b: '', c: '收納', p: 880, s: true, o: '買二送一' });
   assert.equal(gs.PRODUCT_HEAD.length, 10);
-  assert.deepEqual(gs.PRODUCT_HEAD.slice(0, 8), ['品名', '條碼', '分類', '單價', '常用', '優惠', '刪除', '編號']);
+  assert.deepEqual(gs.PRODUCT_HEAD.slice(0, 8), ['品名', '條碼', '分類', '牌價', '常用', '優惠', '刪除', '編號']);
   // 沒有常用、沒有優惠、沒有分類；優惠的編號對不到任何優惠時當作沒有。
   assert.deepEqual(gs.productCells(CUP, c.promoNames()).slice(0, 8), ['隨行杯', '4710000000003', '', 0, false, '', false, 'c']);
   assert.equal(gs.productCells(Object.assign({}, TOTE, { promoId: '已經刪掉的優惠' }), c.promoNames())[5], '');
@@ -128,7 +128,7 @@ test('剛畫好的表直接送出：沒有任何修改，什麼都不送；順�
   assert.equal(gs.pendingProducts(cellsOf(c, ['c', 'a', 'b']).concat([blank()]).map((cells, n) => gs.readProductRow(cells, n + 2))), 0);
 });
 
-test('改單價：送出一份完整的商品資料，只有單價與修改時間不同；App 認得、小程式也收', () => {
+test('改牌價：送出一份完整的商品資料，只有牌價與修改時間不同；App 認得、小程式也收', () => {
   const extra = Object.assign({}, TOTE, { memo: '以後的版本多出來的欄位' });
   const c = catalogOf([productDoc(extra), promoDoc(B2G1)]);
   const cells = cellsOf(c, ['a']);
@@ -153,7 +153,7 @@ test('改單價：送出一份完整的商品資料，只有單價與修改時�
 test('表上改某一欄的同時，別台改了同一個商品的另一欄：兩邊的修改都留下', () => {
   const old = catalogOf(BASE);
   const cells = cellsOf(old, ['a']);                      // 表是照舊的樣子畫的
-  cells[0][COL.price] = 400;                              // 擁有人改單價
+  cells[0][COL.price] = 400;                              // 擁有人改牌價
   const now = catalogOf(BASE.concat([productDoc(Object.assign({}, TOTE, { category: '袋子', star: true, updatedAt: 300 }))]));   // 別台改了分類、加了常用
   const out = plan(cells, now);
   assert.deepEqual(out.errors, []);
@@ -224,7 +224,7 @@ test('商品標的優惠已經不存在：表上顯示空白，而且不算修�
   assert.equal(plan(cells, c).docs[0].v.promoId, '已經刪掉的優惠', '改別的欄位時原樣留著');
 });
 
-test('新的一列：產生新的商品——編號、建立與修改時間、整理過的品名條碼單價、常用、優惠；沒有庫存這一項', () => {
+test('新的一列：產生新的商品——編號、建立與修改時間、整理過的品名條碼牌價、常用、優惠；沒有庫存這一項', () => {
   const c = catalogOf(BASE);
   const cells = cellsOf(c, ['a']).concat([['  玻璃杯 ', '４７１0000000009 ', ' 杯子', ' 1,200 ', true, '買二送一', false, '', ''], blank(), ['貼紙', '', '', 30, false, '', false, '', '']]);
   const out = plan(cells, c, NOW, ['n1', 'n2']);
@@ -238,7 +238,7 @@ test('新的一列：產生新的商品——編號、建立與修改時間、�
   assert.deepEqual(out.order, ['a', 'n1', 'n2'], '新商品留在它被打進去的位置');
 });
 
-test('新的一列有問題：沒有品名、單價看不懂——一列一列寫出來，而且全部都不送', () => {
+test('新的一列有問題：沒有品名、牌價看不懂——一列一列寫出來，而且全部都不送', () => {
   const c = catalogOf(BASE);
   const good = cellsOf(c, ['a']);
   good[0][COL.price] = 400;
@@ -249,16 +249,16 @@ test('新的一列有問題：沒有品名、單價看不懂——一列一列�
   assert.deepEqual([out.changed, out.added, out.removed], [0, 0, 0]);
   assert.deepEqual(out.errors, [
     { row: 3, text: '請填品名' },
-    { row: 4, text: '單價請填 0 到 9,999,999 的整數' },
-    { row: 5, text: '單價請填 0 到 9,999,999 的整數' },
-    { row: 6, text: '單價請填 0 到 9,999,999 的整數' },
+    { row: 4, text: '牌價請填 0 到 9,999,999 的整數' },
+    { row: 5, text: '牌價請填 0 到 9,999,999 的整數' },
+    { row: 6, text: '牌價請填 0 到 9,999,999 的整數' },
     { row: 7, text: '請填品名' },
-    { row: 7, text: '單價請填 0 到 9,999,999 的整數' },
+    { row: 7, text: '牌價請填 0 到 9,999,999 的整數' },
     { row: 7, text: '沒有叫「買三送一」的優惠' }
   ]);
 });
 
-test('原有的商品改壞了：品名清空、單價打錯——算錯誤；沒動到的欄位即使原本就怪也不擋', () => {
+test('原有的商品改壞了：品名清空、牌價打錯——算錯誤；沒動到的欄位即使原本就怪也不擋', () => {
   const odd = { id: 'o', barcode: '', name: '', category: '', price: 50, createdAt: 1, updatedAt: 100 };   // 品名本來就是空的（別的地方匯入的）
   const c = catalogOf(BASE.concat([productDoc(odd)]));
   const cells = cellsOf(c, ['a', 'b', 'o']);
@@ -266,7 +266,7 @@ test('原有的商品改壞了：品名清空、單價打錯——算錯誤；�
   cells[1][COL.price] = '';
   cells[2][COL.price] = 60;
   const out = plan(cells, c);
-  assert.deepEqual(out.errors, [{ row: 2, text: '請填品名' }, { row: 3, text: '單價請填 0 到 9,999,999 的整數' }]);
+  assert.deepEqual(out.errors, [{ row: 2, text: '請填品名' }, { row: 3, text: '牌價請填 0 到 9,999,999 的整數' }]);
   const fine = cellsOf(c, ['o']);
   fine[0][COL.price] = 60;
   assert.deepEqual(plan(fine, c).errors, []);
@@ -357,14 +357,14 @@ test('隱藏的欄被動過（原本的內容不見或看不懂）、同一個�
   assert.deepEqual(plan(stray, c).errors, [{ row: 2, text: '這個商品已經被刪掉了，請先按「重新整理」' }]);
 });
 
-test('空白的列不算：沒有編號，品名、條碼、分類、單價都沒填（只有勾選格的預留列、不小心勾到的也一樣）', () => {
+test('空白的列不算：沒有編號，品名、條碼、分類、牌價都沒填（只有勾選格的預留列、不小心勾到的也一樣）', () => {
   const c = catalogOf(BASE);
   const cells = cellsOf(c, ['a']).concat([blank(), ['', '', '', '', true, '', false, '', ''], ['', '', '', '', false, '買二送一', true, '', ''], ['', ' ', '  ', '', false, '', false, '', '']]);
   const out = plan(cells, c);
   assert.deepEqual(out.docs, []);
   assert.deepEqual(out.errors, []);
   assert.equal(gs.readProductRow(blank(), 9).blank, true);
-  assert.equal(gs.readProductRow(['', '', '', 0, false, '', false, '', ''], 9).blank, false, '單價填了 0 就不算空白');
+  assert.equal(gs.readProductRow(['', '', '', 0, false, '', false, '', ''], 9).blank, false, '牌價填了 0 就不算空白');
 });
 
 test('還沒送出的修改有幾列：改過的、新加的、勾了刪除的都算；沒動的與空白的不算', () => {
@@ -413,7 +413,7 @@ test('送出的計畫附一份給人看的清單：改了哪幾欄（原本 → 
   const out = plan(cells, c);
   assert.deepEqual(out.errors, []);
   assert.deepEqual(out.notes, {
-    changed: ['帆布提袋：品名改成「大帆布提袋」、條碼 4710000000001 → （沒有）、分類 提袋 → 袋子、單價 $350 → $1,400、設成常用、優惠 （沒有） → 買二送一',
+    changed: ['帆布提袋：品名改成「大帆布提袋」、條碼 4710000000001 → （沒有）、分類 提袋 → 袋子、牌價 $350 → $1,400、設成常用、優惠 （沒有） → 買二送一',
       '束口收納袋：取消常用、優惠 買二送一 → （沒有）'],
     added: ['明信片 $1,200'],
     removed: ['隨行杯']
@@ -427,15 +427,15 @@ test('送出的計畫附一份給人看的清單：改了哪幾欄（原本 → 
 });
 
 test('planText：送出前給擁有人看的確認內容——幾個、各是什麼；刪除的排最前面並寫明後果', () => {
-  const notes = { changed: ['帆布提袋：單價 $350 → $400', '束口收納袋：設成常用'], added: ['明信片 $20'], removed: ['隨行杯'] };
+  const notes = { changed: ['帆布提袋：牌價 $350 → $400', '束口收納袋：設成常用'], added: ['明信片 $20'], removed: ['隨行杯'] };
   assert.equal(gs.planText({ changed: 2, added: 1, removed: 1, notes: notes }),
     '這一次會送到各台：修改 2 個、新增 1 個、刪除 1 個。'
     + '\n\n刪除（各台都會刪掉這個商品，以前的交易紀錄不受影響）：\n・隨行杯'
-    + '\n\n修改：\n・帆布提袋：單價 $350 → $400\n・束口收納袋：設成常用'
+    + '\n\n修改：\n・帆布提袋：牌價 $350 → $400\n・束口收納袋：設成常用'
     + '\n\n新增：\n・明信片 $20'
     + '\n\n要送出嗎？');
-  assert.equal(gs.planText({ changed: 1, added: 0, removed: 0, notes: { changed: ['帆布提袋：單價 $350 → $400'], added: [], removed: [] } }),
-    '這一次會送到各台：修改 1 個。\n\n修改：\n・帆布提袋：單價 $350 → $400\n\n要送出嗎？');
+  assert.equal(gs.planText({ changed: 1, added: 0, removed: 0, notes: { changed: ['帆布提袋：牌價 $350 → $400'], added: [], removed: [] } }),
+    '這一次會送到各台：修改 1 個。\n\n修改：\n・帆布提袋：牌價 $350 → $400\n\n要送出嗎？');
 });
 
 test('planText：東西很多時最多列 12 行，其餘的寫還有幾個；數量照實寫', () => {
@@ -454,8 +454,8 @@ test('sentText：送出之後的訊息——只寫有的那幾種', () => {
 });
 
 test('errorsText：一列一列寫出要改的地方，最多 12 行；和某一列無關的說明（列是 0）單獨一段', () => {
-  assert.equal(gs.errorsText([{ row: 2, text: '請填品名' }, { row: 5, text: '單價請填 0 到 9,999,999 的整數' }]),
-    '有 2 個地方要先改，這一次全部都沒有送出：\n\n第 2 列：請填品名\n第 5 列：單價請填 0 到 9,999,999 的整數\n\n改好之後再按一次。');
+  assert.equal(gs.errorsText([{ row: 2, text: '請填品名' }, { row: 5, text: '牌價請填 0 到 9,999,999 的整數' }]),
+    '有 2 個地方要先改，這一次全部都沒有送出：\n\n第 2 列：請填品名\n第 5 列：牌價請填 0 到 9,999,999 的整數\n\n改好之後再按一次。');
   const many = Array.from({ length: 15 }, (x, n) => ({ row: n + 2, text: '請填品名' }));
   const lines = gs.errorsText(many).split('\n');
   assert.equal(lines[0], '有 15 個地方要先改，這一次全部都沒有送出：');
@@ -493,7 +493,7 @@ test('看得到的欄位被整塊重排（隱藏的編號沒動）：擋下來�
   assert.equal(plan(edited, c).errors.length, 1);
 });
 
-test('只有某一欄被單獨排序（三列以上互相對調）：品名、條碼、單價都擋得住', () => {
+test('只有某一欄被單獨排序（三列以上互相對調）：品名、條碼、牌價都擋得住', () => {
   const list = [TOTE, POUCH, CUP, { id: 'd', barcode: '4710000000004', name: '明信片', category: '紙品', price: 20, createdAt: 4, updatedAt: 100 }];
   const c = catalogOf(list.map(productDoc).concat([promoDoc(B2G1)]));
   const fresh = () => cellsOf(c, ['a', 'b', 'c', 'd']);
@@ -508,14 +508,14 @@ test('只有某一欄被單獨排序（三列以上互相對調）：品名、�
     const three = cellsOf(c, ['a', 'c', 'd']);
     assert.match(plan(shuffle(three, [1, 2, 0], col, col), c).errors[0].text, MOVED, '第 ' + col + ' 欄');
   });
-  // 連單價帶品名一起、但沒有包含常用與優惠那幾欄：也擋得住。
+  // 連牌價帶品名一起、但沒有包含常用與優惠那幾欄：也擋得住。
   assert.match(plan(shuffle(fresh(), [3, 2, 1, 0], COL.name, COL.price), c).errors[0].text, MOVED);
 });
 
-test('不是搬動的正常修改不會被擋：兩個商品的單價或品名互換、一串改名、常用與優惠換人、把一個商品改得和另一個一樣', () => {
+test('不是搬動的正常修改不會被擋：兩個商品的牌價或品名互換、一串改名、常用與優惠換人、把一個商品改得和另一個一樣', () => {
   const c = catalogOf(BASE);
   const fresh = () => cellsOf(c, ['a', 'b', 'c']);
-  // 兩個商品的單價打反了，換回來。
+  // 兩個商品的牌價打反了，換回來。
   const prices = shuffle(fresh(), [1, 0, 2], COL.price, COL.price);
   assert.deepEqual(plan(prices, c).errors, []);
   assert.equal(plan(prices, c).changed, 2);
@@ -575,11 +575,11 @@ test('有編號的列被清成空白：不當成「品名沒填」，直接說�
   assert.equal(gone.removed, 1);
 });
 
-test('新的一列和現有的商品一模一樣（沒有條碼，品名、分類、單價都相同）：擋下來——上一次送出沒畫完又重送時，不會多出重複的商品', () => {
+test('新的一列和現有的商品一模一樣（沒有條碼，品名、分類、牌價都相同）：擋下來——上一次送出沒畫完又重送時，不會多出重複的商品', () => {
   const c = catalogOf(BASE);
   const dup = () => ['束口收納袋', '', ' 收納 ', '880', false, '', false, '', ''];
   const out = plan(cellsOf(c, ['a', 'b']).concat([dup()]), c);
-  assert.deepEqual(out.errors, [{ row: 4, text: '已經有一樣的商品「束口收納袋」（品名、分類、單價都相同）。如果是剛才送出沒有完成，請先按「重新整理」' }]);
+  assert.deepEqual(out.errors, [{ row: 4, text: '已經有一樣的商品「束口收納袋」（品名、分類、牌價都相同）。如果是剛才送出沒有完成，請先按「重新整理」' }]);
   assert.deepEqual(out.docs, []);
   // 有一項不同就是另一個商品。
   ['大束口收納袋', null].forEach((name, n) => {
@@ -589,14 +589,14 @@ test('新的一列和現有的商品一模一樣（沒有條碼，品名、分�
   });
   // 同一次打了兩列一模一樣的新商品。
   const twice = cellsOf(c, ['a']).concat([['明信片', '', '', 20, false, '', false, '', ''], blank(), ['明信片', '', '', 20, true, '', false, '', '']]);
-  assert.deepEqual(plan(twice, c).errors, [{ row: 5, text: '和第 3 列一模一樣（品名、分類、單價都相同）' }]);
+  assert.deepEqual(plan(twice, c).errors, [{ row: 5, text: '和第 3 列一模一樣（品名、分類、牌價都相同）' }]);
   // 同一次把舊的刪掉、再加一個一樣的：可以。
   const swap = cellsOf(c, ['b']).concat([dup()]);
   swap[0][COL.del] = true;
   assert.deepEqual(plan(swap, c).errors, []);
-  // 現有的那一個有條碼、新的沒有條碼，品名、分類、單價都相同：一樣擋（收銀的時候分不出來）。
+  // 現有的那一個有條碼、新的沒有條碼，品名、分類、牌價都相同：一樣擋（收銀的時候分不出來）。
   const noCode = cellsOf(c, ['a']).concat([['帆布提袋', '', '提袋', 350, false, '', false, '', '']]);
-  assert.deepEqual(plan(noCode, c).errors, [{ row: 3, text: '已經有一樣的商品「帆布提袋」（品名、分類、單價都相同）。如果是剛才送出沒有完成，請先按「重新整理」' }]);
+  assert.deepEqual(plan(noCode, c).errors, [{ row: 3, text: '已經有一樣的商品「帆布提袋」（品名、分類、牌價都相同）。如果是剛才送出沒有完成，請先按「重新整理」' }]);
   // 新的有自己的條碼：條碼不同就是不同的貨，可以。
   const ownCode = cellsOf(c, ['a']).concat([['帆布提袋', '4710000000777', '提袋', 350, false, '', false, '', '']]);
   assert.deepEqual(plan(ownCode, c).errors, []);

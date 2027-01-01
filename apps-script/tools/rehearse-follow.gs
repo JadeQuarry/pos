@@ -33,7 +33,7 @@ function tryFollowTmp() {
     return String(v.getCriteriaType()) + (values.length > 0 && values[0] && typeof values[0].getA1Notation === 'function' ? ' ' + values[0].getA1Notation() : '');
   };
   var shortId = function (id) { return String(id).charAt(0) === 'g' ? 'g…' : String(id); };
-  // 分頁現在的樣子：有內容的列（前 8 格）、每一列「原本的內容」裡的單價與優惠、名單、規則。
+  // 分頁現在的樣子：有內容的列（前 8 格）、每一列「原本的內容」裡的牌價與優惠、名單、規則。
   var look = function (sheet) {
     var width = sheet.getMaxColumns();
     var last = sheet.getLastRow();
@@ -109,7 +109,7 @@ function tryFollowTmp() {
     report.idle = followProducts_(book, app, env);
     report.start = look(sheet);
 
-    // 3. 擁有人改到一半（還沒送出）：p1 改單價、p3 勾刪除、第一個空白列打一個新商品。
+    // 3. 擁有人改到一半（還沒送出）：p1 改牌價、p3 勾刪除、第一個空白列打一個新商品。
     sheet.getRange(rowOfId(sheet, 'p1'), PCOL.price).setValue(400);
     sheet.getRange(rowOfId(sheet, 'p3'), PCOL.del).setValue(true);
     var blankRow = sheet.getLastRow() - SPARE_ROWS + 1;
@@ -118,7 +118,7 @@ function tryFollowTmp() {
     sheet.getRange(blankRow, PCOL.price).setValue(25);
     sheet.getRange(blankRow, PCOL.promo).setValue('買二送一');
 
-    // 4. 「裝置」同時改了一堆：p1 改品名、p2 改單價與優惠、多一個 p4、刪掉 p3、優惠 m2 改名、多一個名稱像公式的優惠。
+    // 4. 「裝置」同時改了一堆：p1 改品名、p2 改牌價與優惠、多一個 p4、刪掉 p3、優惠 m2 改名、多一個名稱像公式的優惠。
     device([
       product('p1', '演練大提袋', '0012345678905', '提袋', 350, 2000),
       product('p2', '=1+1', '', '', 1300, 2000, { promoId: 'm1', star: true }),
@@ -141,7 +141,7 @@ function tryFollowTmp() {
     report.third = followProducts_(book, app, env);
     report.shrunk = look(sheet);
 
-    // 7. 擁有人按送出：他待送的（p1 的單價、新商品）照常送，寫的是「從別台現在的值改成他打的」。
+    // 7. 擁有人按送出：他待送的（p1 的牌價、新商品）照常送，寫的是「從別台現在的值改成他打的」。
     var plan = previewProducts_(book, app, NAME);
     report.plan = { notes: plan.notes, errors: plan.errors };
     var state = {};
