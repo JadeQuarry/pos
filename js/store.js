@@ -4,11 +4,11 @@
 // 多台共用：連結之後（setSync），每次寫入順便在 meta 記下「這份資料還沒上傳」（dirty:種類:編號），
 // 別台傳來的資料由 applyRemote 套用。沒連結時這些都不會發生，行為和以前相同。
 
-import { buildSale, stockChanges, dayKey, uid, isWholesale } from './core.js';
+import { buildSale, settleNext, stockChanges, dayKey, uid, isWholesale } from './core.js';
 import { priceCart, isPromo } from './promo.js';
 import { isProductRecord, isSaleRecord } from './csv.js';
 import {
-  productDoc, stockDoc, saleDoc, promoDoc, settingDoc, tombDoc, isDoc, stockAfter, voidedEntry, saleStamp, isVendorKey, isVendorValue
+  productDoc, stockDoc, saleDoc, promoDoc, settingDoc, tombDoc, isDoc, stockAfter, voidedEntry, backEntries, leftItems, returnedItems, laterSettle, saleStamp, isVendorKey, isVendorValue
 } from './sync-core.js';
 
 const STORE_NAMES = ['products', 'sales', 'meta'];
@@ -143,7 +143,7 @@ function makeStore(db) {
     return row ? row.value : undefined;
   }
 
-  // 這台結帳（sign −1）或作廢（sign ＋1）時改庫存；at 是結帳或作廢的時間。
+  // 這台結帳（sign −1）或作廢、批發退貨（sign ＋1）時改庫存；at 是發生的時間。
   // 沒連結：直接加減。連結後：只有發生在「最後一次盤點」之後的才算——和套用別台資料時是同一條規則，
   // 這樣就算某一台的時鐘比較快，各台算出來的庫存還是一樣。
   async function applyStock(tx, items, sign, at) {
@@ -185,14 +185,20 @@ function makeStore(db) {
     return row;
   }
 
+  // 「sync:voided」：作廢過的交易與批發的退貨，重算庫存時用（見 sync-core.js 的 backEntries）。
   async function rebuildVoided(tx) {
     const sales = await request(tx.objectStore('sales').getAll());
     const voided = [];
-    sales.forEach(function (s) {
-      if (s.voided && s.voidedAt) voided.push(voidedEntry(s));
-    });
+    sales.forEach(function (s) { backEntries(s).forEach(function (e) { voided.push(e); }); });
     tx.objectStore('meta').put({ key: 'sync:voided', value: voided });
     return sales;
+  }
+
+  // 這台剛作廢、或登記了退貨的那一筆：清單裡換成最新的。
+  async function keepBack(tx, sale) {
+    if (!syncDevice) return;
+    const list = ((await metaValue(tx, 'sync:voided')) || []).filter(function (e) { return e.id !== sale.id; });
+    tx.objectStore('meta').put({ key: 'sync:voided', value: list.concat(backEntries(sale)) });
   }
 
   return {
@@ -281,31 +287,30 @@ function makeStore(db) {
         sale.voided = true;
         sale.voidedAt = time;
         sales.put(sale);
-        await applyStock(tx, sale.items, 1, time);
-        if (syncDevice) {
-          const list = (await metaValue(tx, 'sync:voided')) || [];
-          if (!list.some(function (e) { return e.id === sale.id; })) list.push(voidedEntry(sale));
-          tx.objectStore('meta').put({ key: 'sync:voided', value: list });
-          mark(tx, 'sale', sale.id, time);
-        }
+        await applyStock(tx, leftItems(sale), 1, time);
+        await keepBack(tx, sale);
+        mark(tx, 'sale', sale.id, time);
         return sale;
       });
     },
 
-    // 批發的收款狀態：paid 是 true 就記下結帳時間，false 改回未收。作廢的不能改。
-    settleSale: function (id, paid, time) {
+    // 批發的收款與退貨，input 見 core.js 的 settleNext。退回來的加回庫存。作廢的不能改。
+    // input.from：填的人看到的是哪一份（settle.at，可省略）；和現在的不同就不存，免得拿舊的數字蓋掉別台剛收的錢。
+    settleSale: function (id, input, time) {
       return write(async function (tx) {
         const sales = tx.objectStore('sales');
         const sale = await request(sales.get(id));
         if (!sale || !isWholesale(sale)) throw new Error('找不到這筆批發紀錄');
         if (sale.voided) throw new Error('這筆已經作廢');
         const was = sale.settle;
-        if ((was.paidAt !== null) === !!paid) return sale;
-        // 一定比上一次改的晚：這台的時鐘比別台慢時，各台還是會採用這一次。
-        const at = Math.max(time, was.at + 1);
-        sale.settle = { paidAt: paid ? time : null, at: at };
+        if (input.from !== undefined && input.from !== was.at) throw new Error('這張單剛剛在別台改過，請關掉重新打開再填');
+        const next = settleNext(sale, input, time);
+        if (next === was) return sale;
+        sale.settle = next;
         sales.put(sale);
-        mark(tx, 'sale', sale.id, at);
+        if (next.log.length > was.log.length) await applyStock(tx, returnedItems(sale, next.log[next.log.length - 1]), 1, next.at);
+        await keepBack(tx, sale);
+        mark(tx, 'sale', sale.id, next.at);
         return sale;
       });
     },
@@ -350,6 +355,10 @@ function makeStore(db) {
 
     getAllSales: function () {
       return readAll('sales').then(function (list) { return list.sort(byTime); });
+    },
+
+    getSale: function (id) {
+      return request(db.transaction('sales', 'readonly').objectStore('sales').get(id));
     },
 
     // 交易筆數（含作廢）。
@@ -778,16 +787,7 @@ function makeStore(db) {
           if (!remote.items.every(function (it) { return Number.isInteger(it.qty); })) return;
           if (remote.voided && !Number.isInteger(remote.voidedAt)) return;
           const local = await request(sales.get(doc.i));
-          // 收款狀態和作廢各自合併：一台勾已收款、另一台作廢，兩件事都留得住。同一時間改的，以已收款為準，各台才會一致。
-          if (local && isWholesale(local) && isWholesale(remote)) {
-            const mine = local.settle;
-            const theirs = remote.settle;
-            if (theirs.at > mine.at || (theirs.at === mine.at && (theirs.paidAt || 0) > (mine.paidAt || 0))) {
-              local.settle = theirs;
-              sales.put(local);
-              changed.sales = true;
-            }
-          }
+          if (isWholesale(remote)) { await applyWholesale(local, remote); return; }
           if (!local) {
             sales.put(remote);
             changed.sales = true;
@@ -807,6 +807,29 @@ function makeStore(db) {
             await moveVoid(local, remote.voidedAt);
             sales.put(local);
             changed.sales = true;
+          }
+        }
+
+        // 批發：收款退貨和作廢各自合併——一台收款、另一台作廢，兩件事都留得住。收款退貨以比較晚改的那一份為準，
+        // 作廢以比較早的時間為準。庫存牽涉到每一次退貨的時間，不一筆一筆加減，直接從盤點重算。
+        async function applyWholesale(local, remote) {
+          const next = Object.assign({}, local || remote);
+          if (local && isWholesale(local)) {
+            const paid = laterSettle(remote.settle, local.settle);
+            const gone = remote.voided && (!local.voided || remote.voidedAt < local.voidedAt);
+            if (!paid && !gone) return;
+            if (paid) next.settle = remote.settle;
+            if (gone) { next.voided = true; next.voidedAt = remote.voidedAt; }
+          }
+          sales.put(next);
+          changed.sales = true;
+          voided = (await voidedList()).filter(function (e) { return e.id !== next.id; }).concat(backEntries(next));
+          voidedTouched = true;
+          for (let n = 0; n < next.items.length; n++) {
+            const pid = next.items[n].productId;
+            if (pid === null || pid === undefined || recompute[pid]) continue;
+            const stock = await metaValue(tx, 'stock:' + pid);
+            if (stock && stock.base !== null && stock.base !== undefined) recompute[pid] = true;
           }
         }
 

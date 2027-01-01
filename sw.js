@@ -26,6 +26,7 @@ const FILES = [
   'js/version.js',
   'js/product-form.js',
   'js/pay-dialog.js',
+  'js/settle-dialog.js',
   'js/view-checkout.js',
   'js/view-products.js',
   'js/view-sales.js',

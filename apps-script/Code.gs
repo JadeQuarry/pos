@@ -513,7 +513,8 @@ function serve(req, env, mine, state) {
 //
 // log 只會一直變長，而一份試算表有容量上限。封存就是把很久以前的交易移出這一份 log：
 //   · 不是交易的列（商品、庫存、優惠、設定、刪除記號）全部原樣留下。
-//   · 交易看「最後時間」（有作廢就是作廢時間，否則是交易時間）：在界線之後的留下，其他的移出。
+//   · 交易看「最後時間」（結帳、作廢、批發的收款退貨，最晚的那一個）：在界線之後的留下，其他的移出。
+//     批發還沒收到錢的不管多久都留下。
 //   · 被移出的交易碰到的商品，補一份時間是界線的庫存基準，讓各台算出來的庫存和封存前一樣。
 // 寧可多留，不可少留：讀不懂的列、看不懂的交易一律留下。
 
@@ -555,10 +556,30 @@ function saleUsable(v, id) {
   return !v.voided || isWhole(v.voidedAt);
 }
 
+// 兩份批發的收款紀錄，x 是不是比 y 晚改（和 App 的 js/sync-core.js 同一條規則）。
+function laterSettle(x, y) {
+  if (!y) return true;
+  if (x.at !== y.at) return x.at > y.at;
+  if ((x.paidAt || 0) !== (y.paidAt || 0)) return (x.paidAt || 0) > (y.paidAt || 0);
+  return JSON.stringify(x) > JSON.stringify(y);
+}
+
+// 批發每一次退貨放回庫存的數量：[{ at 時間, p 商品, q 數量 }]。看不懂的略過。
+function returnsOf(v) {
+  var out = [];
+  (Array.isArray(v.settle.log) ? v.settle.log : []).forEach(function (one) {
+    (one && isWhole(one.at) && Array.isArray(one.back) ? one.back : []).forEach(function (b) {
+      var it = b ? v.items[b.n] : null;
+      if (it && isWhole(b.q) && it.productId !== null && it.productId !== undefined) out.push({ at: one.at, p: String(it.productId), q: b.q });
+    });
+  });
+  return out;
+}
+
 // 封存器。floor 是界線（毫秒）：最後時間在它以前（含）的交易移出。
 // 用法：每一列先 scan 一次 → settle → 每一列再問 keeps（要不要留）→ extraDocs 是要補在最後面的庫存基準。
 function newArchiver(floor) {
-  var sales = {};        // 編號 → { maxA 各列修改時間最大的, odd 有看不懂的版本, rec { time, voided, voidedAt, items } }
+  var sales = {};        // 編號 → { maxA 各列修改時間最大的, odd 有看不懂的版本, rec { time, voided, voidedAt, items, ws 是批發, settle 收款紀錄, back 退貨 } }
   var stock = {};        // 商品編號 → 最新的庫存基準 { base, baseAt }
   var moved = null;      // settle 之後：要移出的交易編號 → true
   var extra = [];
@@ -596,17 +617,16 @@ function newArchiver(floor) {
           if (it.productId !== null && it.productId !== undefined) items.push({ p: String(it.productId), q: it.qty });
         }
       }
-      entry.rec = { time: v.time, voided: !!v.voided, voidedAt: v.voided ? v.voidedAt : 0, items: items, ws: !!v.wholesale, settleAt: 0, paid: false };
+      entry.rec = { time: v.time, voided: !!v.voided, voidedAt: v.voided ? v.voidedAt : 0, items: items, ws: !!v.wholesale, settle: null, back: [] };
     } else if (v.voided && (!entry.rec.voided || v.voidedAt < entry.rec.voidedAt)) {
       // 後來才作廢；兩台各自作廢了同一筆的話，以比較早的作廢時間為準（裝置也是這樣）。
       entry.rec.voided = true;
       entry.rec.voidedAt = v.voidedAt;
     }
-    // 批發的收款狀態：以比較晚改的為準（裝置也是這樣）。
-    var st = v.settle;
-    if (entry.rec.ws && st && isWhole(st.at) && (st.at > entry.rec.settleAt || (st.at === entry.rec.settleAt && isWhole(st.paidAt)))) {
-      entry.rec.settleAt = st.at;
-      entry.rec.paid = isWhole(st.paidAt);
+    // 批發的收款退貨：以比較晚改的為準（裝置也是這樣）。
+    if (entry.rec.ws && v.settle && isWhole(v.settle.at) && laterSettle(v.settle, entry.rec.settle)) {
+      entry.rec.settle = v.settle;
+      entry.rec.back = returnsOf(v);
     }
   }
 
@@ -621,23 +641,27 @@ function newArchiver(floor) {
       var rec = entry.rec;
       var last = rec ? (rec.voided ? rec.voidedAt : rec.time) : 0;
       // 還沒收到錢的批發，不管多久以前都留著。
-      var keep = entry.odd || !rec || entry.maxA > floor || last > floor || (rec.ws && !rec.voided && !rec.paid);
+      var paid = !!rec && !!rec.settle && isWhole(rec.settle.paidAt);
+      var keep = entry.odd || !rec || entry.maxA > floor || last > floor || (rec.ws && !rec.voided && !paid);
       if (keep) count.salesKept += 1;
       else { moved[id] = true; count.salesMoved += 1; }
       if (!rec || rec.time > floor) return;
-      for (var n = 0; n < rec.items.length; n++) {
-        var p = rec.items[n].p;
-        var q = rec.items[n].q;
+      // at 這個時間，商品 p 放回 q 個（作廢、退貨）：在盤點之後、界線以前的，算進新的基準。
+      var count1 = function (p, q, at, into) {
         var st = Object.prototype.hasOwnProperty.call(stock, p) ? stock[p] : null;
-        if (!st || st.base === null) continue;
-        var counted = false;
-        if (rec.time > st.baseAt) { sold[p] = (sold[p] || 0) + q; counted = true; }
-        if (rec.voided && rec.voidedAt > st.baseAt) {
-          counted = true;
-          if (rec.voidedAt <= floor) back[p] = (back[p] || 0) + q;
-        }
-        if (counted && !keep && !touched[p]) { touched[p] = true; touchedOrder.push(p); }
-      }
+        if (!st || st.base === null || !(at > st.baseAt)) return;
+        if (at <= floor) into[p] = (into[p] || 0) + q;
+        if (!keep && !touched[p]) { touched[p] = true; touchedOrder.push(p); }
+      };
+      rec.items.forEach(function (it) {
+        count1(it.p, it.q, rec.time, sold);
+        if (rec.voided) count1(it.p, it.q, rec.voidedAt, back);
+      });
+      // 批發退貨：退的那一刻放回；之後又作廢的話，已經退的就不再放一次。
+      rec.back.forEach(function (b) {
+        count1(b.p, b.q, b.at, back);
+        if (rec.voided) count1(b.p, -b.q, rec.voidedAt, back);
+      });
     });
     touchedOrder.forEach(function (p) {
       var base = stock[p].base - (sold[p] || 0) + (back[p] || 0);

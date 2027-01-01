@@ -1,6 +1,6 @@
 // CSV 的編碼與解析、各種匯出、商品匯入對應、每日彙總、備份格式。純邏輯，不碰畫面。
 
-import { PAY_METHODS, WHOLESALE_METHOD, OLD_PAY_METHODS, ALL_PAY_METHODS, isDay, isWholesale, isSettled, payMethodOf, dayKey, timeText, dateTimeText, monthStart, validateProduct, toHalfWidth, cleanLoc, cleanDeviceName } from './core.js';
+import { PAY_METHODS, WHOLESALE_METHOD, OLD_PAY_METHODS, ALL_PAY_METHODS, isDay, isWholesale, isSettled, wholesaleBill, saleNet, payMethodOf, dayKey, timeText, dateTimeText, monthStart, validateProduct, toHalfWidth, cleanLoc, cleanDeviceName } from './core.js';
 import { isPromo } from './promo.js';
 
 const BOM = '\uFEFF';
@@ -111,13 +111,16 @@ function locCells(loc) {
 
 const LOC_HEAD = ['緯度', '經度', '定位誤差(公尺)'];
 
-// 是哪一台結帳的（1.4.1 起、裝置有名稱時才記；沒記的留空）。放在最後一欄，原本的欄位位置不動。
 // 開頭像公式的字（= + - @）前面補一個空白，Excel 才不會把它當成公式去算。
+function nameCell(name) {
+  return /^[=+\-@]/.test(name) ? ' ' + name : name;
+}
+
+// 是哪一台結帳的（1.4.1 起、裝置有名稱時才記；沒記的留空）。加在後面，原本的欄位位置不動。
 const DEVICE_HEAD = ['裝置名稱'];
 
 function deviceCell(sale) {
-  const name = cleanDeviceName(sale.deviceName);
-  return /^[=+\-@]/.test(name) ? ' ' + name : name;
+  return nameCell(cleanDeviceName(sale.deviceName));
 }
 
 // promos：優惠清單，用來把商品上的標記換成優惠名稱（可省略）。
@@ -140,17 +143,30 @@ export function productsCsv(products, promos) {
   return toCsv(rows);
 }
 
+// 批發的欄位：匯出的期間裡有批發才多出來，放在最後。零售的那幾列留空。
+// 營業額 ＝ 合計 − 退貨金額 − 少收（結清時不收了的差額）。
+const WHOLESALE_HEAD = ['公司', '出貨日', '退貨金額', '少收', '結帳時間'];
+
+function wholesaleCells(sale) {
+  if (!isWholesale(sale)) return WHOLESALE_HEAD.map(function () { return ''; });
+  const bill = wholesaleBill(sale);
+  return [nameCell(sale.wholesale.vendorName), sale.wholesale.shipDay, bill.backTotal, bill.waived,
+    isSettled(sale) ? dateTimeText(sale.settle.paidAt) : ''];
+}
+
 export function salesDetailCsv(sales) {
+  const ws = sales.some(isWholesale);
   const rows = [['單號', '日期', '時間', '狀態', '付款方式', '條碼', '品名', '分類', '單價', '數量', '小計',
-    '折扣', '折後小計', '優惠'].concat(LOC_HEAD, DEVICE_HEAD)];
+    '折扣', '折後小計', '優惠'].concat(LOC_HEAD, DEVICE_HEAD, ws ? ['退貨數量'] : [])];
   sales.forEach(function (s) {
-    s.items.forEach(function (it) {
+    const back = isWholesale(s) ? wholesaleBill(s).back : [];
+    s.items.forEach(function (it, n) {
       const off = discountOf(it);
       rows.push([
         s.no, dayKey(s.time), timeText(s.time), statusText(s), s.payMethod,
         excelSafeCode(it.barcode), it.name, it.category, it.price, it.qty, it.subtotal,
         off, it.subtotal - off, off > 0 ? promoNameOf(s) : ''
-      ].concat(locCells(it.loc), [deviceCell(s)]));
+      ].concat(locCells(it.loc), [deviceCell(s)], ws ? [isWholesale(s) ? back[n] : ''] : []));
     });
   });
   return toCsv(rows);
@@ -158,15 +174,16 @@ export function salesDetailCsv(sales) {
 
 // 「合計」是實際收的金額（折扣後）；折扣前的金額另列在「原價合計」。
 export function salesListCsv(sales) {
+  const ws = sales.some(isWholesale);
   const rows = [['單號', '日期', '時間', '狀態', '付款方式', '品項數', '件數', '合計', '實收', '找零',
-    '原價合計', '折扣', '優惠'].concat(LOC_HEAD, DEVICE_HEAD)];
+    '原價合計', '折扣', '優惠'].concat(LOC_HEAD, DEVICE_HEAD, ws ? WHOLESALE_HEAD : [])];
   sales.forEach(function (s) {
     const off = discountOf(s);
     rows.push([
       s.no, dayKey(s.time), timeText(s.time), statusText(s), s.payMethod,
-      s.items.length, s.qty, s.total, isWholesale(s) ? (isSettled(s) ? s.total : 0) : s.paid, s.change,
+      s.items.length, s.qty, s.total, isWholesale(s) ? wholesaleBill(s).paid : s.paid, s.change,
       s.total + off, off, off > 0 ? promoNameOf(s) : ''
-    ].concat(locCells(s.loc), [deviceCell(s)]));
+    ].concat(locCells(s.loc), [deviceCell(s)], ws ? wholesaleCells(s) : []));
   });
   return toCsv(rows);
 }
@@ -179,16 +196,17 @@ export function dailySummary(sales) {
       d = byDay[s.day] = { day: s.day, count: 0, qty: 0, total: 0, byMethod: {}, voidCount: 0, voidTotal: 0, discount: 0 };
       ALL_PAY_METHODS.forEach(function (m) { d.byMethod[m] = 0; });
     }
+    const net = saleNet(s);      // 批發的退貨、少收，都算回出貨那一天
     if (s.voided) {
       d.voidCount += 1;
-      d.voidTotal += s.total;
+      d.voidTotal += net.total;
       return;
     }
     d.count += 1;
-    d.qty += s.qty;
-    d.total += s.total;
+    d.qty += net.qty;
+    d.total += net.total;
     d.discount += discountOf(s);
-    d.byMethod[payMethodOf(s.payMethod)] += s.total;
+    d.byMethod[payMethodOf(s.payMethod)] += net.total;
   });
   return Object.keys(byDay).sort().map(function (k) { return byDay[k]; });
 }
@@ -380,8 +398,17 @@ function wholesaleOk(s) {
   if (s.wholesale === undefined && s.settle === undefined) return true;
   const w = s.wholesale;
   const p = s.settle;
-  return !!w && typeof w === 'object' && typeof w.vendorId === 'string' && typeof w.vendorName === 'string' && isDay(w.shipDay) &&
-    !!p && typeof p === 'object' && Number.isInteger(p.at) && p.at >= 1 && (p.paidAt === null || Number.isInteger(p.paidAt));
+  const whole = function (v) { return Number.isInteger(v); };
+  const shaped = !!w && typeof w === 'object' && typeof w.vendorId === 'string' && typeof w.vendorName === 'string' && isDay(w.shipDay) &&
+    !!p && typeof p === 'object' && whole(p.at) && p.at >= 1 && (p.paidAt === null || whole(p.paidAt)) &&
+    Array.isArray(p.log) && p.log.every(function (one) {
+      return !!one && whole(one.at) && one.at >= 1 && whole(one.paid) &&
+        Array.isArray(one.back) && one.back.every(function (b) { return !!b && whole(b.n) && whole(b.q) && !!s.items[b.n]; });
+    });
+  if (!shaped || !s.items.every(function (it) { return !!it && whole(it.price) && whole(it.qty); })) return false;
+  // 帳要對得起來：退的不比出貨多，收的不比應收多。
+  const bill = wholesaleBill(s);
+  return bill.paid >= 0 && bill.paid <= bill.due && bill.back.every(function (q, n) { return q >= 0 && q <= s.items[n].qty; });
 }
 
 export function isSaleRecord(s) {

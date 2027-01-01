@@ -1,6 +1,6 @@
-// 紀錄頁：選日期、看當日營業額與每筆交易、作廢。
+// 紀錄頁：選日期、看當日營業額與每筆交易、作廢；批發出貨的收款狀態（收款、退貨的視窗在 settle-dialog.js）。
 
-import { ALL_PAY_METHODS, isWholesale, isSettled, isOwed, findWholesale, dayKey, shiftDay, timeText, dateTimeText, cleanLoc, distanceMeters, cleanDeviceName } from './core.js';
+import { ALL_PAY_METHODS, isWholesale, isSettled, findWholesale, wholesaleBill, saleNet, dayKey, shiftDay, timeText, dateTimeText, cleanLoc, distanceMeters, cleanDeviceName } from './core.js';
 import { dailySummary } from './csv.js';
 import { lineTag } from './promo.js';
 import { $, $all, h, clear, money, toast, openDialog, closeDialog, confirmBox } from './ui.js';
@@ -97,7 +97,7 @@ export function initSales(ctx) {
             h('span', { class: 'row-name', text: timeText(sale.time).slice(0, 5) + ' ' + describe(sale) }),
             h('span', { class: 'row-meta' }, meta)
           ]),
-          h('span', { class: 'row-figures' }, [h('span', { class: 'row-price num', text: money(sale.total) })])
+          h('span', { class: 'row-figures' }, [h('span', { class: 'row-price num', text: money(saleNet(sale).total) })])
         ])
       ]));
     });
@@ -123,6 +123,8 @@ export function initSales(ctx) {
       const meta = [h('span', { class: 'row-ship', text: '出貨 ' + sale.wholesale.shipDay }), settleMark(sale)];
       if (sale.voided) meta.push(h('span', { class: 'row-void', text: '作廢' }));
       else if (isSettled(sale)) meta.push(h('span', { class: 'row-device', text: dateTimeText(sale.settle.paidAt).slice(0, 16) }));
+      const bill = wholesaleBill(sale);
+      const small = function (label, n, bad) { return n > 0 ? h('span', { class: 'row-stock' + (bad ? ' out' : ''), text: label + ' ' + money(n) }) : null; };
       const tick = h('input', { type: 'checkbox', class: 'ws-paid', 'aria-label': '已收款：' + sale.wholesale.vendorName + ' ' + sale.no });
       tick.checked = isSettled(sale);
       box.appendChild(h('li', { class: 'row' + (sale.voided ? ' voided' : ''), dataset: { id: sale.id } }, [
@@ -132,7 +134,12 @@ export function initSales(ctx) {
             h('span', { class: 'row-items', text: describe(sale) }),
             h('span', { class: 'row-meta' }, meta)
           ]),
-          h('span', { class: 'row-figures' }, [h('span', { class: 'row-price num', text: money(sale.total) })])
+          h('span', { class: 'row-figures' }, [
+            h('span', { class: 'row-price num', text: money(saleNet(sale).total) }),
+            small('退貨', bill.backTotal),
+            bill.paid > 0 && !sale.voided ? small('還差', bill.left, true) : null,
+            small('少收', bill.waived)
+          ])
         ]),
         sale.voided ? null : h('label', { class: 'row-paid' }, [tick, h('span', { text: '已收款' })])
       ]));
@@ -160,19 +167,6 @@ export function initSales(ctx) {
     return pane === 'day' ? render() : renderWholesale();
   }
 
-  // 勾選或取消「已收款」。回傳改好的交易；沒成功回 null。
-  async function settle(id, paid) {
-    let sale = null;
-    try {
-      sale = await ctx.store.settleSale(id, paid, Date.now());
-      toast(sale.wholesale.vendorName + ' ' + money(sale.total) + (paid ? ' 已結帳' : ' 改回未收'));
-    } catch (e) {
-      toast('沒有改成：' + e.message, 'error');
-    }
-    ctx.emit('sales');
-    return sale;
-  }
-
   $('#salesMode').addEventListener('click', function (e) {
     const btn = e.target.closest('[data-mode]');
     if (!btn) return;
@@ -187,29 +181,50 @@ export function initSales(ctx) {
     $all('button', $('#wsFilter')).forEach(function (b) { b.setAttribute('aria-pressed', b === btn ? 'true' : 'false'); });
     drawWholesale();
   });
-  $('#wsList').addEventListener('change', function (e) {
-    if (!e.target.classList.contains('ws-paid')) return;
-    settle(e.target.closest('.row').getAttribute('data-id'), e.target.checked);
-  });
   $('#wsList').addEventListener('click', function (e) {
-    const rowEl = e.target.closest('.row-main') && e.target.closest('.row');
+    const rowEl = e.target.closest('.row');
     const sale = rowEl && wsSales.filter(function (s) { return s.id === rowEl.getAttribute('data-id'); })[0];
-    if (sale) showDetail(sale);
+    if (!sale) return;
+    if (e.target.closest('.row-main')) { showDetail(sale); return; }
+    // 勾「已收款」：先打開收款視窗填退貨和實收，按了確定，清單重畫時才會真的打勾。點在字上時瀏覽器會再點一次勾選框，只算那一次。
+    if (!e.target.classList.contains('ws-paid')) return;
+    e.preventDefault();
+    ctx.settle.open(sale.id);
   });
-  $('#salePaid').addEventListener('change', async function () {
-    const was = viewing;
-    if (!was) return;
-    const sale = await settle(was.id, $('#salePaid').checked);
-    if (viewing !== was) return;
-    if (sale) viewing = sale;
-    showSettle(viewing);
+  $('#btnSaleSettle').addEventListener('click', function () {
+    ctx.settle.open(viewing.id, function (next) { if (viewing && viewing.id === next.id) showDetail(next); });
   });
 
-  // 明細裡的收款狀態。
-  function showSettle(sale) {
-    $('#saleSettle').hidden = !isWholesale(sale) || sale.voided;
-    $('#salePaid').checked = isSettled(sale);
-    $('#salePaidNote').textContent = isOwed(sale) ? '未收' : (isSettled(sale) ? '已結帳，結帳時間 ' + dateTimeText(sale.settle.paidAt) : '');
+  // 明細最上面：批發的公司、金額、收了沒有；最下面：每一次收款、退貨的經過。
+  function showWholesale(sale, bill) {
+    $('#saleWs').hidden = !bill;
+    $('#saleTotalRow').hidden = !!bill;
+    $('#salePay').hidden = !!bill;
+    const log = $('#saleLog');
+    clear(log);
+    log.hidden = !bill || sale.settle.log.length === 0;
+    if (!bill) return;
+    $('#saleWho').textContent = sale.wholesale.vendorName;
+    $('#saleShip').textContent = '出貨日 ' + sale.wholesale.shipDay;
+    $('#saleShipped').textContent = money(sale.total);
+    $('#saleBack').textContent = (bill.backTotal > 0 ? '\u2212' : '') + money(bill.backTotal);
+    $('#saleDue').textContent = money(bill.due);
+    $('#saleGot').textContent = money(bill.paid);
+    const state = $('#saleState');
+    state.hidden = sale.voided;
+    state.classList.toggle('owed', !isSettled(sale));
+    state.textContent = isSettled(sale) ? '已結帳 ' + dateTimeText(sale.settle.paidAt).slice(0, 16) + (bill.waived > 0 ? '，少收 ' + money(bill.waived) : '')
+      : '未收，還差 ' + money(bill.left);
+    $('#btnSaleSettle').hidden = sale.voided;
+    $('#btnSaleSettle').classList.toggle('primary', !isSettled(sale));
+    sale.settle.log.forEach(function (one) {
+      const qty = one.back.reduce(function (sum, b) { return sum + b.q; }, 0);
+      const total = one.back.reduce(function (sum, b) { return sum + b.q * sale.items[b.n].price; }, 0);
+      const parts = [];
+      if (one.back.length > 0) parts.push((total < 0 ? '退貨改少 ' : '退貨 ') + Math.abs(qty) + ' 件 ' + money(Math.abs(total)));
+      if (one.paid !== 0) parts.push((one.paid < 0 ? '退還 ' : '收 ') + money(Math.abs(one.paid)));
+      log.appendChild(h('li', null, [h('span', { class: 'num', text: dateTimeText(one.at).slice(0, 16) }), ' ' + parts.join('，')]));
+    });
   }
 
   function setDay(value, follow) {
@@ -233,6 +248,7 @@ export function initSales(ctx) {
 
   function showDetail(sale) {
     viewing = sale;
+    const bill = isWholesale(sale) ? wholesaleBill(sale) : null;
     $('#saleVoided').hidden = !sale.voided;
     $('#saleNo').textContent = sale.no;
     $('#saleTime').textContent = dateTimeText(sale.time);
@@ -240,7 +256,8 @@ export function initSales(ctx) {
     clear(items);
     const promoType = sale.promo && typeof sale.promo.type === 'string' ? sale.promo.type : '';
     const saleLoc = cleanLoc(sale.loc);
-    sale.items.forEach(function (it) {
+    sale.items.forEach(function (it, n) {
+      const back = bill ? bill.back[n] : 0;
       const itemLoc = cleanLoc(it.loc);
       const moved = itemLoc && saleLoc && distanceMeters(itemLoc, saleLoc) > FAR_METERS;
       // 被送或被折的品項標出來（滿額折、打折這類整筆折扣不標在品項上）。
@@ -250,11 +267,12 @@ export function initSales(ctx) {
           h('span', { class: 'item-name', text: it.name }),
           h('span', { class: 'item-calc num' }, [
             money(it.price) + ' × ' + it.qty,
-            tag ? h('span', { class: 'item-tag', text: tag }) : null
+            tag ? h('span', { class: 'item-tag', text: tag }) : null,
+            back > 0 ? h('span', { class: 'item-tag', text: '退 ' + back }) : null
           ]),
           moved ? h('span', { class: 'item-loc' }, ['加入時的位置 ', mapLink(itemLoc)]) : null
         ]),
-        h('span', { class: 'item-subtotal num', text: money(it.subtotal) })
+        h('span', { class: 'item-subtotal num', text: money(it.subtotal - it.price * back) })
       ]));
     });
     const off = discountOf(sale);
@@ -273,13 +291,7 @@ export function initSales(ctx) {
       pay.appendChild(document.createTextNode(' '));
       pay.appendChild(h('span', { text: '找零 ' + money(sale.change) }));
     }
-    if (isWholesale(sale)) {
-      pay.appendChild(document.createTextNode(' '));
-      pay.appendChild(h('span', { text: sale.wholesale.vendorName }));
-      pay.appendChild(document.createTextNode(' '));
-      pay.appendChild(h('span', { text: '出貨日 ' + sale.wholesale.shipDay }));
-    }
-    showSettle(sale);
+    showWholesale(sale, bill);
     // 是哪一台結帳的（那台有名稱時才有記；舊交易、沒連結時結的帳沒有這一行）。
     const device = cleanDeviceName(sale.deviceName);
     $('#saleDevice').hidden = device === '';
@@ -316,7 +328,7 @@ export function initSales(ctx) {
     if (!sale || sale.voided) return;
     const yes = await confirmBox({
       title: '作廢 ' + sale.no + '？',
-      message: '營業額會扣掉這筆 ' + money(sale.total) + '，有管庫存的商品會把數量加回去。\n作廢之後不能復原。',
+      message: '營業額會扣掉這筆 ' + money(saleNet(sale).total) + '，有管庫存的商品會把數量加回去。\n作廢之後不能復原。',
       okText: '作廢',
       danger: true
     });

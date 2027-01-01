@@ -11,6 +11,7 @@ import { createLocator } from './geo.js';
 import { $, $all, money, toast, beep, setSound, initDialogs, topDialog } from './ui.js';
 import { initProductForm } from './product-form.js';
 import { initPayDialog } from './pay-dialog.js';
+import { initSettleDialog } from './settle-dialog.js';
 import { initCheckout } from './view-checkout.js';
 import { initProducts } from './view-products.js';
 import { initSales } from './view-sales.js';
@@ -253,7 +254,7 @@ async function main() {
       return priceCart(cart, input.promo, input.markedIds);
     },
 
-    // 交易有變動（結帳、作廢）：庫存、今日營業額、備份提醒都要更新。
+    // 交易有變動（結帳、作廢、批發收款退貨）：庫存、今日營業額、備份提醒都要更新。
     afterSale: async function () {
       await ctx.reloadProducts();
       await refreshToday();
@@ -407,6 +408,7 @@ async function main() {
   await ctx.reloadVendors();
   ctx.productForm = initProductForm(ctx);
   ctx.pay = initPayDialog(ctx);
+  ctx.settle = initSettleDialog(ctx);
   views.checkout = initCheckout(ctx);
   ctx.on('products', views.checkout.refreshProducts);
   views.products = initProducts(ctx);
@@ -490,6 +492,7 @@ async function main() {
     if (ctx.tryLinkCode(code)) return;
     const dlg = topDialog();
     if (dlg && dlg.id === 'dlgProduct') { ctx.productForm.setBarcode(code); return; }
+    if (dlg && dlg.id === 'dlgSettle') { ctx.settle.scan(code); return; }
     if (dlg && dlg.id !== 'dlgPicker') {
       beep('error');
       toast('請先關閉視窗再刷條碼', 'error');
@@ -524,8 +527,8 @@ async function main() {
     const snap = snapshot;
     snapshot = null;
     if (snap && result.startedInEditable) {
-      // 條碼欄：整欄換成這次刷到的條碼；收銀頁的條碼框清空；其他欄位還原成刷之前的內容。
-      const value = snap.el === $('#scanBox') ? '' : (acceptsScan(snap.el) ? result.code.trim() : snap.value);
+      // 條碼欄：整欄換成這次刷到的條碼；收銀頁的條碼框、收款視窗的搜尋框清空；其他欄位還原成刷之前的內容。
+      const value = snap.el === $('#scanBox') || snap.el === $('#settleSearch') ? '' : (acceptsScan(snap.el) ? result.code.trim() : snap.value);
       restore(snap, value);
       // 輸入法可能在這之後才把組字中的內容寫進欄位，稍後再還原一次。
       setTimeout(function () { restore(snap, value); }, 60);

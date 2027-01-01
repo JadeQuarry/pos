@@ -1,4 +1,4 @@
-// 批發：切換模式、建公司、填專案價，到出貨、搜尋、勾已收款。
+// 批發：切換模式、建公司、填專案價，到出貨、搜尋、收款、退貨。
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -57,6 +57,49 @@ async function addCompany(page, name) {
   await page.locator('#btnVendorAdd').click();
   await nameCompany(page, name);
 }
+
+// 直接寫入一張出貨單（lines：商品加上 price 單價、qty 數量），打開紀錄頁的公司清單。
+async function seedShipment(page, lines) {
+  await page.evaluate(async (list) => {
+    const store = await (await import('./js/store.js')).openStore();
+    const core = await import('./js/core.js');
+    const cart = list.reduce((c, p) => core.addProduct(c, p, p.qty), core.emptyCart());
+    await store.createSale({ cart, time: Date.now(), wholesale: { vendorId: 'v1', vendorName: '阿明商行', shipDay: '2026-12-25' } });
+  }, lines);
+  await page.reload();
+  await ready(page);
+  await showCompanies(page);
+}
+async function showCompanies(page) {
+  await tab(page, 'sales');
+  await page.locator('#salesMode [data-mode="wholesale"]').click();
+}
+const openSettle = async (page) => {
+  await page.locator('#wsList .ws-paid').click();
+  await waitVisible(page, '#dlgSettle');
+};
+const saveSettle = async (page) => {
+  await page.locator('#btnSettleOk').click();
+  await waitHidden(page, '#dlgSettle');
+};
+// 收款視窗下面的四個金額：出貨、退貨、應收、實收。
+async function waitSums(page, want) {
+  const read = () => page.evaluate(() => ['settleShipped', 'settleBack', 'settleDue', 'settleNow'].map((id) => document.getElementById(id).textContent).join(' '));
+  for (let n = 0; n < 50 && await read() !== want; n++) await page.waitForTimeout(20);
+  assert.equal(await read(), want);
+}
+const line = (name) => '#settleItems li:has(.item-name:text-is("' + name + '"))';
+const backOf = (page, name) => page.locator(line(name) + ' .line-qty').textContent();
+async function padIn(page, button, digits) {
+  await page.locator(button).click();
+  await waitVisible(page, '#dlgPad');
+  await page.locator('#padKeys [data-pad="clear"]').click();
+  await tapPad(page, '#padKeys', digits);
+  await page.locator('#btnPadOk').click();
+  await waitHidden(page, '#dlgPad');
+}
+const lastToast = (page, text) => waitText(page, '#toasts .toast:last-child', text);
+const SHIPPED = [Object.assign({}, TOTE, { price: 200, qty: 3 }), Object.assign({}, COASTER, { price: 90, qty: 2 })];
 
 test('最上面一直看得到現在是零售還是批發；點它會到「更多」切換；收銀頁沒有切換鍵；重開還在', async () => {
   const page = await h.open(PHONE, [TOTE], scale);
@@ -250,20 +293,223 @@ test('批發整個流程：選公司換成專案價、留空照牌價、出貨�
   await page.locator('#wsSearch').fill('阿明');
   await waitCount(page, '#wsList .row', 1);
   await shot(page, '紀錄');
-  await page.locator('#wsList .ws-paid').check();
+  await openSettle(page);                                // 勾下去先看金額，按確定才算收到
+  await waitText(page, '#settleWho', '阿明商行 出貨 2026-12-25');
+  await waitSums(page, '$400 $0 $400 $400');
+  await page.locator('#btnSettleCancel').click();
+  await waitHidden(page, '#dlgSettle');
+  assert.equal(await page.locator('#wsList .ws-paid').isChecked(), false);
+  await openSettle(page);
+  await saveSettle(page);
+  await lastToast(page, '阿明商行 已結帳，實收 $400');
   await waitText(page, '#wsList .row-settled', '已結帳');
+  assert.equal(await page.locator('#wsList .ws-paid').isChecked(), true);
   await waitText(page, '#wsOwed', '$0');
   await page.locator('#wsFilter [data-filter="owed"]').click();
   await waitCount(page, '#wsList .row', 0);
   await page.locator('#wsFilter [data-filter="paid"]').click();
   await page.locator('#wsList .row-main').click();
   await waitVisible(page, '#dlgSale');
-  assert.match(await page.locator('#salePaidNote').textContent(), /結帳時間 \d{4}-\d\d-\d\d \d\d:\d\d/);
-  await page.locator('#salePaid').uncheck();
-  await waitText(page, '#salePaidNote', '未收');
+  assert.match(await page.locator('#saleState').textContent(), /^已結帳 \d{4}-\d\d-\d\d \d\d:\d\d/);
+  await page.locator('#btnSaleSettle').click();          // 在明細裡也能改
+  await waitText(page, '#settleBeforeText', '已結帳，收了 $400');
+  await page.locator('#btnSettleReset').click();
+  await waitVisible(page, '#dlgConfirm');
+  await waitText(page, '#confirmMessage', '收款會全部拿掉，變成還差 $400。已經登記的退貨不變。');
+  await page.locator('#btnConfirmOk').click();
+  await waitHidden(page, '#dlgSettle');
+  await waitText(page, '#saleState', '未收，還差 $400');
   assert.equal((await dbSales(page))[0].settle.paidAt, null);
   await page.locator('#btnSaleClose').click();
   noErrors(page);
+});
+
+test('收款視窗：刷一下退 1 個，也能按加減、點數字打；應收跟著變；沒收齊留在未收，下次接著收，差額可以不收', async () => {
+  const page = await h.open(PHONE, [TOTE, POUCH, COASTER], scale);
+  await seedShipment(page, SHIPPED);
+  await openSettle(page);
+  await waitSums(page, '$780 $0 $780 $780');
+  await waitText(page, '#settleOutcome', '按確定就是已結帳');
+  await scan(page, TOTE.barcode);
+  await waitSums(page, '$780 −$200 $580 $580');
+  await scan(page, TOTE.barcode);
+  await scan(page, TOTE.barcode);
+  await scan(page, TOTE.barcode);                        // 出貨只有 3 個
+  await lastToast(page, '「帆布提袋」出貨 3 個，已經全部退了');
+  await scan(page, POUCH.barcode);
+  await lastToast(page, '這張出貨單沒有「束口收納袋」');
+  await scan(page, '4710000000099');
+  await lastToast(page, '這張出貨單沒有條碼 4710000000099');
+  await waitSums(page, '$780 −$600 $180 $180');
+  await page.locator(line('帆布提袋') + ' .line-minus').click();
+  await padIn(page, line('木質杯墊') + ' .line-qty', '9');
+  await lastToast(page, '「木質杯墊」出貨 2 個，退貨請填 0 到 2');
+  assert.equal(await backOf(page, '木質杯墊'), '0');
+  await padIn(page, line('木質杯墊') + ' .line-qty', '1');
+  await waitSums(page, '$780 −$490 $290 $290');
+  await shot(page, '收款');
+
+  await padIn(page, '#settleNow', '300');
+  await lastToast(page, '最多收 $290');
+  await waitSums(page, '$780 −$490 $290 $290');
+  await page.locator('#btnSettleFull').click();          // 只登記退貨，錢還沒收
+  await waitSums(page, '$780 −$490 $290 $0');
+  await waitText(page, '#settleOutcome', '按確定先記未收，還差 $290');
+  await page.locator('#btnSettleFull').click();
+  await waitSums(page, '$780 −$490 $290 $290');
+  await padIn(page, '#settleNow', '100');
+  await waitText(page, '#settleOutcome', '按確定先記未收，還差 $190');
+  await scan(page, TOTE.barcode);                        // 又退一個：應收比剛剛打的還少，就照應收
+  await waitSums(page, '$780 −$690 $90 $90');
+  await page.locator(line('帆布提袋') + ' .line-minus').click();
+  await waitSums(page, '$780 −$490 $290 $100');
+  await saveSettle(page);
+  await lastToast(page, '阿明商行 未收，還差 $190');
+  await waitText(page, '#wsOwed', '$190');
+  await waitText(page, '#wsList .row-figures', '$290退貨 $490還差 $190');
+  assert.equal(await page.locator('#wsList .ws-paid').isChecked(), false);
+  assert.deepEqual((await dbProducts(page)).filter((p) => p.stock !== null).map((p) => [p.name, p.stock]).sort(), [['帆布提袋', 4], ['木質杯墊', 11]].sort());
+
+  await openSettle(page);                                // 下次再來收：只要填這次收的
+  await waitText(page, '#settleBeforeText', '之前收了 $100');
+  await waitText(page, '#settleNowLabel', '這次收');
+  await waitSums(page, '$780 −$490 $290 $190');
+  assert.equal(await backOf(page, '帆布提袋') + await backOf(page, '木質杯墊'), '21');
+  await waitHidden(page, '#settleWaiveRow');
+  await padIn(page, '#settleNow', '150');
+  await waitText(page, '#settleWaiveText', '差額 $40 不收了');
+  await page.locator('#settleWaive').check();
+  await waitText(page, '#settleOutcome', '按確定就是已結帳，少收 $40');
+  await page.locator(line('帆布提袋') + ' .line-minus').click();      // 差額變大了：不能當作也不收
+  assert.equal(await page.locator('#settleWaive').isChecked(), false);
+  await waitText(page, '#settleOutcome', '按確定先記未收，還差 $240');
+  await page.locator(line('帆布提袋') + ' .line-plus').click();
+  await waitText(page, '#settleOutcome', '按確定就是已結帳，少收 $40');
+  await saveSettle(page);
+  await lastToast(page, '阿明商行 已結帳，實收 $250');
+  await waitText(page, '#wsOwed', '$0');
+  await waitText(page, '#wsList .row-figures', '$250退貨 $490少收 $40');
+  await page.locator('#salesMode [data-mode="day"]').click();
+  await waitText(page, '#sumTotal', '$250');
+  await waitText(page, '#salesList .row-price', '$250');
+  noErrors(page);
+});
+
+test('結帳之後又退貨：算出要退還多少；明細最上面是金額和狀態，品項標出退幾個，下面是每一次的經過', async () => {
+  const page = await h.open(PHONE, [TOTE, COASTER], scale);
+  await seedShipment(page, SHIPPED);
+  await openSettle(page);
+  await saveSettle(page);
+  await openSettle(page);
+  await waitText(page, '#settleBeforeText', '已結帳，收了 $780');
+  await waitSums(page, '$780 $0 $780 $0');
+  await scan(page, TOTE.barcode);
+  await waitText(page, '#settleNowLabel', '退還對方');
+  await waitSums(page, '$780 −$200 $580 $200');
+  assert.equal(await page.locator('#settleNow').isDisabled(), true);
+  await saveSettle(page);
+  await lastToast(page, '阿明商行 已結帳，實收 $580');
+
+  await page.locator('#wsList .row-main').click();
+  await waitVisible(page, '#dlgSale');
+  await waitText(page, '#saleWho', '阿明商行');
+  await waitText(page, '#saleShip', '出貨日 2026-12-25');
+  assert.deepEqual(await page.locator('#saleWs b').allTextContents(), ['$780', '−$200', '$580', '$580']);
+  assert.match(await page.locator('#saleState').textContent(), /^已結帳 /);
+  await waitText(page, '#saleItems li:nth-child(1)', '帆布提袋$200 × 3退 1$400');
+  await waitText(page, '#saleItems li:nth-child(2)', '木質杯墊$90 × 2$180');
+  assert.deepEqual((await page.locator('#saleLog li').allTextContents()).map((t) => t.replace(/^\d{4}-\d\d-\d\d \d\d:\d\d /, '')), ['收 $780', '退貨 1 件 $200，退還 $200']);
+  await waitHidden(page, '#saleTotal');                  // 合計就是上面的出貨，不寫兩次
+  const order = await page.evaluate(() => ['saleWs', 'saleItems', 'saleLog'].map((id) => Math.round(document.getElementById(id).getBoundingClientRect().top)));
+  assert.ok(order[0] < order[1] && order[1] < order[2], JSON.stringify(order));
+  await shot(page, '明細');
+  await page.locator('#btnSaleVoid').click();
+  assert.match(await page.locator('#confirmMessage').textContent(), /這筆 \$580/);
+  await page.locator('#btnConfirmOk').click();
+  await waitHidden(page, '#dlgSale');
+  assert.equal((await dbProducts(page)).find((p) => p.id === 'a').stock, 5);
+  assert.equal(await page.locator('#wsList .ws-paid').count(), 0);
+  await page.locator('#wsList .row-main').click();       // 作廢的只能看
+  await waitVisible(page, '#dlgSale');
+  await waitHidden(page, '#btnSaleSettle');
+  noErrors(page);
+});
+
+test('明細、收款視窗開著的時候別台改了這張單：不會蓋掉別台收的錢，再打開就是最新的', async () => {
+  const page = await h.open(PHONE, [TOTE, COASTER]);
+  await seedShipment(page, SHIPPED);
+  const elsewhere = (paid) => page.evaluate(async (n) => {
+    const store = await (await import('./js/store.js')).openStore();
+    const sale = (await store.getAllSales())[0];
+    await store.settleSale(sale.id, { back: [0, 0], paid: n, waive: false }, Date.now());
+  }, paid);
+  await page.locator('#wsList .row-main').click();
+  await waitVisible(page, '#dlgSale');
+  await elsewhere(100);
+  await page.locator('#btnSaleSettle').click();
+  await waitText(page, '#settleBeforeText', '之前收了 $100');
+  await elsewhere(300);
+  await page.locator('#btnSettleOk').click();
+  await lastToast(page, '沒有存成：這張單剛剛在別台改過，請關掉重新打開再填');
+  await page.locator('#btnSettleCancel').click();
+  await waitHidden(page, '#dlgSettle');
+  await page.locator('#btnSaleSettle').click();
+  await waitText(page, '#settleBeforeText', '之前收了 $300');
+  await saveSettle(page);
+  assert.deepEqual((await dbSales(page))[0].settle.log.map((one) => one.paid), [100, 200, 480]);
+  noErrors(page);
+});
+
+test('一張單品項很多：金額和按鍵一直在下面看得到；可以搜尋，刷到的、有退的排最上面；全部退再改少，按錯可以取消', async () => {
+  const many = Array.from({ length: 30 }, (x, n) => ({ id: 'm' + (n + 1), barcode: String(4720000000001 + n), name: '品項 ' + (n + 1), category: '', price: 10, qty: 12 }));
+  for (const size of [PHONE, { width: 360, height: 640 }]) {
+    const page = await h.open(size, [], scale);
+    await seedShipment(page, many);
+    await openSettle(page);
+    const names = () => page.locator('#settleItems .item-name').allTextContents();
+    const inView = () => page.evaluate(() => ['settleShipped', 'settleBack', 'settleDue', 'settleNow', 'btnSettleOk'].every((id) => {
+      const el = document.getElementById(id);
+      const r = el.getBoundingClientRect();
+      const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return r.top >= 0 && r.bottom <= window.innerHeight && (at === el || el.contains(at));
+    }));
+    const room = await page.evaluate(() => { const box = document.getElementById('settleItems'); return [box.clientHeight, box.scrollHeight > box.clientHeight]; });
+    assert.ok(room[0] >= 150 && room[1], '品項區 ' + JSON.stringify(room));
+    assert.ok(await inView());
+    await page.evaluate(() => { const box = document.getElementById('settleItems'); box.scrollTop = box.scrollHeight; });
+    assert.ok(await inView());
+
+    await scan(page, many[24].barcode);                  // 刷到的那一項跳到最上面，捲回去給他看
+    assert.deepEqual((await names()).slice(0, 2), ['品項 25', '品項 1']);
+    assert.equal(await page.evaluate(() => document.getElementById('settleItems').scrollTop), 0);
+    await page.locator('#settleSearch').fill('品項 17');
+    assert.deepEqual(await names(), ['品項 17']);
+    await padIn(page, line('品項 17') + ' .line-qty', '12');
+    assert.ok(await inView());
+    await page.locator('#settleSearch').fill('沒有這個');
+    await waitText(page, '#settleEmpty', '這張出貨單沒有符合的品項。');
+    await page.locator('#settleSearch').focus();
+    await scan(page, many[2].barcode);                   // 游標停在搜尋框也照樣刷，搜尋字清掉
+    assert.deepEqual((await names()).slice(0, 4), ['品項 3', '品項 17', '品項 25', '品項 1']);
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('#settleSearch').inputValue(), '');
+    assert.equal((await names()).length, 30);
+    await shot(page, '收款-很多品項');
+    await waitSums(page, '$3,600 −$140 $3,460 $3,460');
+
+    await page.locator('#btnSettleAll').click();
+    await waitSums(page, '$3,600 −$3,600 $0 $0');
+    await waitText(page, '#btnSettleAll', '取消全部退');
+    await page.locator('#btnSettleAll').click();
+    await waitSums(page, '$3,600 −$140 $3,460 $3,460');
+    await page.locator('#btnSettleAll').click();
+    await padIn(page, line('品項 3') + ' .line-qty', '5');              // 有賣掉 7 個
+    await waitText(page, '#btnSettleAll', '全部退');
+    await waitSums(page, '$3,600 −$3,530 $70 $70');
+    await saveSettle(page);
+    await waitText(page, '#wsList .row-figures', '$70退貨 $3,530');
+    noErrors(page);
+  }
 });
 
 test('出貨清單開著的時候才去填這家公司的專案價：回到收銀頁就是新的價錢；自己改過單價的不動', async () => {
