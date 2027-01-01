@@ -319,7 +319,7 @@ export function buildSale(input) {
 }
 
 // ---------- 批發 ----------
-// 公司（批發的客戶）：{ id, name }。商品上的 vendorPrices 是 { 公司編號: 專案價 }，可以沒有；沒有設定的公司照牌價。
+// 公司（批發的客戶）：{ id, name, area }，area 是地區，空白是沒有選。商品上的 vendorPrices 是 { 公司編號: 專案價 }，可以沒有；沒有設定的公司照牌價。
 
 export const VENDOR_NAME_MAX = 20;
 
@@ -327,6 +327,24 @@ export const VENDOR_NAME_MAX = 20;
 export function cleanVendorName(text) {
   if (typeof text !== 'string') return '';
   return text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, VENDOR_NAME_MAX).trim();
+}
+
+// 公司的地區：22 個縣市，由北到南，東部和離島在最後。一律用選的，才不會出現「台中」「臺中」「中市」好幾種寫法。
+export const AREAS = [
+  '基隆市', '台北市', '新北市', '桃園市', '新竹市', '新竹縣', '苗栗縣', '台中市', '彰化縣', '南投縣', '雲林縣',
+  '嘉義市', '嘉義縣', '台南市', '高雄市', '屏東縣', '宜蘭縣', '花蓮縣', '台東縣', '澎湖縣', '金門縣', '連江縣'
+];
+
+// 看不懂的地區當成沒有選。
+export function cleanArea(area) {
+  return AREAS.indexOf(area) >= 0 ? area : '';
+}
+
+// 公司照地區分組：[{ area, name, list }]，由北到南，沒有選地區的「未分類」在最後。沒有公司的地區不列，組裡的順序不變。
+export function vendorsByArea(vendors) {
+  return AREAS.concat('').map(function (area) {
+    return { area: area, name: area || '未分類', list: vendors.filter(function (v) { return v.area === area; }) };
+  }).filter(function (group) { return group.list.length > 0; });
 }
 
 // 公司名稱裡有沒有 query，不分大小寫；沒打就都算有。

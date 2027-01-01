@@ -159,7 +159,9 @@ test('「更多」的公司名單：公司再多也只有一行，寫著有幾�
   // 名單自己捲，搜尋、新增、關閉一直看得到；搜尋時視窗不會跟著變大變小。
   await openCompanies(page);
   await waitCount(page, rows, 30);
-  await shot(page, '公司名單');
+  await waitHidden(page, '#vendorArea');                      // 都沒有選地區：不分組，也不用選地區
+  await waitCount(page, '#vendorList .vendor-area', 0);
+  await waitCount(page, '#wsVendor optgroup', 0);
   assert.ok(await page.locator('#vendorList').evaluate((el) => { el.scrollTop = el.scrollHeight; return el.scrollTop > 0; }));
   for (const key of ['#vendorSearch', '#btnVendorAdd', '#btnVendorsClose']) {
     const box = await page.locator(key).boundingBox();
@@ -206,6 +208,91 @@ test('「更多」的公司名單：公司再多也只有一行，寫著有幾�
   await waitText(page, '#vendorCount', '30 家');
   await openCompanies(page);                                  // 再打開是全部，不是上次搜尋的
   await waitCount(page, rows, 30);
+  noErrors(page);
+});
+
+test('公司用縣市分地區：新增、修改時用選的；名單和選公司的選單照地區分組，由北到南；可以只看一個地區', async () => {
+  const page = await h.open(PHONE, [TOTE], scale);
+  const rows = '#vendorList .vendor-row';
+  await page.evaluate(async () => {
+    const store = await (await import('./js/store.js')).openStore();
+    const list = [['v1', '阿明商行', '台中市'], ['v2', '大同行', '台北市'], ['v3', '龍門商號', '台中市'], ['v4', '小森雜貨', ''], ['v5', '丁丁文具', '']];
+    for (const [id, name, area] of list) await store.saveVendor({ id, name, area }, 1);
+  });
+  await page.reload();
+  await ready(page);
+  await openCompanies(page);
+  await waitCount(page, rows, 5);
+  const shown = () => page.locator('#vendorList li').evaluateAll((els) => els.map((el) => (el.querySelector('b') || el).textContent));
+  const choices = () => page.locator('#vendorArea option').allTextContents();
+  const focused = () => page.evaluate(() => document.activeElement.id);
+  assert.deepEqual(await shown(), ['台北市（1）', '大同行', '台中市（2）', '阿明商行', '龍門商號', '未分類（2）', '丁丁文具', '小森雜貨']);
+  assert.deepEqual(await choices(), ['全部地區', '台北市（1）', '台中市（2）', '未分類（2）']);
+
+  // 只看一個地區，再搭配搜尋。
+  await page.locator('#vendorArea').selectOption('台中市');
+  await waitCount(page, rows, 2);
+  await page.locator('#vendorSearch').fill('龍');
+  await waitCount(page, rows, 1);
+  await page.locator('#vendorSearch').fill('大同');
+  await waitText(page, '#vendorEmpty', '這個地區沒有符合的公司，其他地區有 1 家。按「新增公司」會直接帶入這個名稱。');
+  await page.locator('#vendorSearch').fill('春天花坊');
+  await waitText(page, '#vendorEmpty', '這個地區沒有符合的公司。按「新增公司」會直接帶入這個名稱。');
+  await page.locator('#vendorSearch').fill('');
+
+  // 正在看台中市的時候新增，地區先選好台中市；改選別的地區，就回到全部地區。
+  const fill = async (name, area) => {
+    await waitVisible(page, '#dlgVendor');
+    if (name) await page.locator('#vdName').fill(name);
+    if (area) await page.locator('#vdArea').selectOption(area);
+    await page.locator('#vdSave').click();
+    await waitHidden(page, '#dlgVendor');
+  };
+  await page.locator('#btnVendorAdd').click();
+  assert.equal(await page.locator('#vdArea').inputValue(), '台中市');
+  assert.equal(await page.locator('#vdArea option').count(), 23);
+  await page.locator('#vdName').fill('天天百貨');
+  await page.locator('#vdName').press('Enter');               // 打完名稱按 Enter 是跳到地區，還不存
+  assert.equal(await focused(), 'vdArea');
+  await fill();
+  assert.deepEqual(await shown(), ['台中市（3）', '天天百貨', '阿明商行', '龍門商號']);
+  await page.locator('#btnVendorAdd').click();
+  await fill('光復書局', '花蓮縣');
+  await waitCount(page, rows, 7);
+  assert.equal(await page.locator('#vendorArea').inputValue(), '*');
+
+  // 把未分類的一家一家分好：分好就從畫面上拿掉，全部分完回到全部地區。
+  await page.locator('#vendorArea').selectOption({ label: '未分類（2）' });
+  await waitCount(page, rows, 2);
+  await page.locator(rows + ' button').first().click();
+  assert.equal(await page.locator('#vdArea').inputValue(), '');
+  assert.equal(await focused(), 'dlgVendor');                 // 修改時不跳出鍵盤，才不會擋住地區
+  await fill('', '高雄市');
+  assert.deepEqual(await shown(), ['未分類（1）', '小森雜貨']);
+  await page.locator(rows + ' button').first().click();
+  await fill('', '台北市');
+  const all = ['台北市（2）', '大同行', '小森雜貨', '台中市（3）', '天天百貨', '阿明商行', '龍門商號', '高雄市（1）', '丁丁文具', '花蓮縣（1）', '光復書局'];
+  assert.deepEqual(await shown(), all);
+  assert.equal(await page.locator('#vendorArea').inputValue(), '*');
+  await page.locator(rows, { hasText: '丁丁文具' }).locator('button').click();      // 修改時是原本選的地區
+  assert.equal(await page.locator('#vdArea').inputValue(), '高雄市');
+  await page.locator('#vdCancel').click();
+  await closeCompanies(page);
+
+  // 收銀頁、商品頁、修改商品的選單都照地區分組，「＋ 新增公司」在最後。
+  const grouped = ['台北市：大同行、小森雜貨', '台中市：天天百貨、阿明商行、龍門商號', '高雄市：丁丁文具', '花蓮縣：光復書局'];
+  const groups = (select) => page.locator(select + ' optgroup').evaluateAll((els) => els.map((g) => g.label + '：' + Array.from(g.children, (o) => o.textContent).join('、')));
+  assert.deepEqual(await groups('#wsVendor'), grouped);
+  assert.deepEqual(await groups('#prodVendor'), grouped);
+  await openProduct(page, 'a');
+  assert.deepEqual(await groups('#pfVendor'), grouped);
+  assert.equal(await page.locator('#pfVendor > option').last().textContent(), '＋ 新增公司');
+  await page.locator('#pfCancel').click();
+  await setMode(page, 'wholesale');
+  await page.locator('#wsVendor').selectOption({ label: '阿明商行' });
+  await page.reload();
+  await ready(page);
+  assert.equal(await page.locator('#wsVendor option:checked').textContent(), '阿明商行');
   noErrors(page);
 });
 
