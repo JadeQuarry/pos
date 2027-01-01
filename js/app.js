@@ -16,6 +16,7 @@ import { initProducts } from './view-products.js';
 import { initSales } from './view-sales.js';
 import { initMore } from './view-more.js';
 import { initPromos } from './view-promos.js';
+import { initVendors } from './view-vendors.js';
 import { initSync } from './view-sync.js';
 
 // 左上角與分頁標題：已經取了裝置名稱（申請連結時取的）就顯示它，否則顯示這個。
@@ -164,6 +165,7 @@ async function main() {
     byBarcode: {},
     productOrder: [],      // 「選商品」裡自己排的順序（商品編號的清單；空的就是照品名）
     promos: [],            // 優惠清單
+    vendors: [],           // 大盤名單 [{ id, name }]
     activePromoId: null,   // 目前開著哪一個優惠（一次只開一個）
     tab: 'checkout',
     settings: {
@@ -221,6 +223,11 @@ async function main() {
       ctx.emit('promos');
     },
 
+    reloadVendors: async function () {
+      state.vendors = await store.getVendors();
+      ctx.emit('vendors');
+    },
+
     // 開啟某個優惠（會關掉其他的）；傳 null 為不使用優惠。
     setActivePromo: async function (id) {
       await store.setActivePromo(id);
@@ -267,6 +274,7 @@ async function main() {
     reloadAll: async function () {
       await ctx.reloadProducts();
       await ctx.reloadPromos();
+      await ctx.reloadVendors();
       applySettings();
       await refreshToday();
       await refreshMoreDot();
@@ -393,6 +401,7 @@ async function main() {
   initDialogs();
   await ctx.reloadProducts();
   await ctx.reloadPromos();
+  await ctx.reloadVendors();
   ctx.productForm = initProductForm(ctx);
   ctx.pay = initPayDialog(ctx);
   views.checkout = initCheckout(ctx);
@@ -401,6 +410,7 @@ async function main() {
   views.sales = initSales(ctx);
   views.more = initMore(ctx);
   ctx.promos = initPromos(ctx);
+  ctx.vendors = initVendors(ctx);
   views.sync = initSync(ctx);
   ctx.on('backup', refreshMoreDot);
   ctx.on('linked', refreshMoreDot);
@@ -416,6 +426,7 @@ async function main() {
       const reordered = changes.settings && JSON.stringify(await readProductOrder()) !== JSON.stringify(state.productOrder);
       if (changes.products || reordered) await ctx.reloadProducts();
       if (changes.promos || changes.settings) await ctx.reloadPromos();
+      if (changes.settings) await ctx.reloadVendors();
       if (changes.sales) {
         await refreshToday();
         ctx.emit('sales');

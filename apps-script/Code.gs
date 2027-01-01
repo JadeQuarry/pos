@@ -596,11 +596,17 @@ function newArchiver(floor) {
           if (it.productId !== null && it.productId !== undefined) items.push({ p: String(it.productId), q: it.qty });
         }
       }
-      entry.rec = { time: v.time, voided: !!v.voided, voidedAt: v.voided ? v.voidedAt : 0, items: items };
+      entry.rec = { time: v.time, voided: !!v.voided, voidedAt: v.voided ? v.voidedAt : 0, items: items, ws: !!v.wholesale, settleAt: 0, paid: false };
     } else if (v.voided && (!entry.rec.voided || v.voidedAt < entry.rec.voidedAt)) {
       // 後來才作廢；兩台各自作廢了同一筆的話，以比較早的作廢時間為準（裝置也是這樣）。
       entry.rec.voided = true;
       entry.rec.voidedAt = v.voidedAt;
+    }
+    // 批發的收款狀態：以比較晚改的為準（裝置也是這樣）。
+    var st = v.settle;
+    if (entry.rec.ws && st && isWhole(st.at) && (st.at > entry.rec.settleAt || (st.at === entry.rec.settleAt && isWhole(st.paidAt)))) {
+      entry.rec.settleAt = st.at;
+      entry.rec.paid = isWhole(st.paidAt);
     }
   }
 
@@ -614,7 +620,8 @@ function newArchiver(floor) {
       var entry = sales[id];
       var rec = entry.rec;
       var last = rec ? (rec.voided ? rec.voidedAt : rec.time) : 0;
-      var keep = entry.odd || !rec || entry.maxA > floor || last > floor;
+      // 還沒收到錢的批發，不管多久以前都留著。
+      var keep = entry.odd || !rec || entry.maxA > floor || last > floor || (rec.ws && !rec.voided && !rec.paid);
       if (keep) count.salesKept += 1;
       else { moved[id] = true; count.salesMoved += 1; }
       if (!rec || rec.time > floor) return;
@@ -794,11 +801,13 @@ function looksLikePromo(v) {
 function newCatalog() {
   var live = { product: {}, promo: {} };     // 編號 → { at 修改時間, v 內容 }
   var tomb = { product: {}, promo: {} };     // 編號 → 刪除記號的時間
+  var vendorRows = {};                       // 大盤編號 → { at 修改時間, v { name, gone } }
 
   function scan(row) {
     // 先看種類：log 裡大部分是交易，那些列不用花時間解開內容。
     var kind = String(row[3]);
-    if (kind !== 'product' && kind !== 'promo') return;
+    var vendor = kind === 'setting' && String(row[4]).indexOf(VENDOR_KEY) === 0;
+    if (kind !== 'product' && kind !== 'promo' && !vendor) return;
     var doc;
     try {
       doc = rowToDoc(row);
@@ -806,6 +815,13 @@ function newCatalog() {
       return;
     }
     if (!isWhole(doc.a) || doc.a < 1 || doc.i === '') return;
+    if (vendor) {
+      var value = doc.v ? doc.v.value : null;
+      var vid = doc.i.slice(VENDOR_KEY.length);
+      if (vid === '' || !value || typeof value.name !== 'string' || cellText(value.name) === '') return;
+      if (!hasKey(vendorRows, vid) || doc.a > vendorRows[vid].at) vendorRows[vid] = { at: doc.a, v: value };
+      return;
+    }
     var kept = live[doc.k];
     var gone = tomb[doc.k];
     var tombAt = hasKey(gone, doc.i) ? gone[doc.i] : 0;
@@ -838,6 +854,19 @@ function newCatalog() {
     product: function (id) { return hasKey(live.product, id) ? live.product[id] : null; },
     list: function () { return idsOf('product').map(function (id) { return live.product[id]; }); },
     promoNames: promoNames,
+    // 現在的大盤 [{ id, name }]，照名稱排。兩台各自建了同名的，第二個起加上（2）、（3），表上的標題才分得出來。
+    vendors: function () {
+      var out = Object.keys(vendorRows).filter(function (id) { return !vendorRows[id].v.gone; }).map(function (id) {
+        return { id: id, name: cellText(vendorRows[id].v.name) };
+      }).sort(function (x, y) { return compareText(x.name, y.name) || compareText(x.id, y.id); });
+      var seen = {};
+      out.forEach(function (v) {
+        var base = v.name;
+        for (var n = 2; hasKey(seen, v.name); n++) v.name = base + '（' + n + '）';
+        seen[v.name] = true;
+      });
+      return out;
+    },
     // 下拉選單用的名稱，照名稱排，同名的只列一次。
     promoList: function () {
       var names = promoNames();
@@ -862,6 +891,107 @@ function newCatalog() {
       return found;
     }
   };
+}
+
+// ---------- 商品表：批發價 ----------
+//
+// 有了大盤（在 App 裡新增）之後，表的右邊多出「批發價」和每個大盤一欄；一個大盤都沒有時，表和以前一模一樣。
+// 這一塊接在優惠名單的右邊：第一欄隱藏，第 1 列記著這一塊有哪些大盤，下面每一列記著那個商品原本的批發價
+// （和價錢同一次寫，不會只寫到一半）；接著是看得到的「批發價」與各個大盤。
+// 程式裡用「項目」稱呼一格批發價：'w' 是一般批發價，'w:大盤編號' 是那個大盤的專屬價。
+
+var VENDOR_KEY = 'vendor:';         // 大盤在 log 裡是設定，名稱是 vendor:編號
+var BLOCK_MARK = '大盤欄位（請勿修改）';
+var WHOLESALE_HEAD = '批發價';
+
+// 一個商品某一項的批發價；沒有設定回 null。
+function wholesaleOf(p, key) {
+  var price = key === 'w' ? p.wholesale
+    : (p.vendorPrices && typeof p.vendorPrices === 'object' && hasKey(p.vendorPrices, key.slice(2)) ? p.vendorPrices[key.slice(2)] : null);
+  return isWhole(price) && price >= 0 && price <= PRICE_MAX ? price : null;
+}
+
+// 一個商品原本的批發價，寫在隱藏欄的字：只記有設定的。
+function sideBaseText(p, keys) {
+  var base = {};
+  keys.forEach(function (key) { if (wholesaleOf(p, key) !== null) base[key] = wholesaleOf(p, key); });
+  return JSON.stringify(base);
+}
+
+// 一個商品在這一塊的格子：隱藏欄、批發價、各個大盤（空字串是沒有設定）。
+function sideCells(p, keys) {
+  return [sideBaseText(p, keys)].concat(keys.map(function (key) {
+    var price = wholesaleOf(p, key);
+    return price === null ? '' : price;
+  }));
+}
+
+function keysOfVendors(vendors) {
+  return vendors.length === 0 ? [] : ['w'].concat(vendors.map(function (v) { return 'w:' + v.id; }));
+}
+
+// 第 1 列（從 K 欄起的內容）→ { promos 優惠名稱, block }。block：{ at 隱藏欄是從 K 欄起的第幾格（0 開始）, keys 每一欄是哪一項, text 隱藏欄的字,
+// heads 標題, odd 認不得的標題 }；沒有這一塊是 null。欄位整欄被拖去別的位置也沒關係：照標題認。
+function readSideHead(cells) {
+  var text = cells.map(cellText);
+  var at = -1;
+  text.some(function (t, n) {
+    if (t.indexOf(BLOCK_MARK) !== 0) return false;
+    at = n;
+    return true;
+  });
+  if (at < 0) return { promos: text.filter(function (t) { return t !== ''; }), block: null };
+  var idOf = {};
+  try {
+    JSON.parse(text[at].slice(BLOCK_MARK.length)).forEach(function (v) { idOf[cellText(v.name)] = v.id; });
+  } catch (err) {
+    idOf = {};
+  }
+  var heads = text.slice(at + 1);
+  while (heads.length > 0 && heads[heads.length - 1] === '') heads.pop();
+  var used = {};
+  var odd = [];
+  var keys = heads.map(function (head) {
+    var key = head === WHOLESALE_HEAD ? 'w' : (hasKey(idOf, head) ? 'w:' + idOf[head] : '');
+    if (key === '' || hasKey(used, key)) {
+      odd.push(head);
+      return '';
+    }
+    used[key] = true;
+    return key;
+  });
+  return { promos: text.slice(0, at).filter(function (t) { return t !== ''; }), block: { at: at, keys: keys, text: text[at], heads: heads, odd: odd } };
+}
+
+// 這一塊第 1 列要寫的字：隱藏欄、批發價、各個大盤。叫「批發價」的大盤會和一般批發價分不出來，後面補字。
+function blockHead(vendors) {
+  var names = vendors.map(function (v) { return v.name === WHOLESALE_HEAD ? v.name + '（大盤）' : v.name; });
+  return [BLOCK_MARK + JSON.stringify(vendors.map(function (v, n) { return { id: v.id, name: names[n] }; })), WHOLESALE_HEAD].concat(names);
+}
+
+// 把一列的批發價格子（第一格是隱藏欄）放進整理過的列：r.side[項目] = { price 數字或 null, bad 填錯了 }；r.sideBase 是原本的。
+function addSide(r, keys, cells) {
+  var any = false;
+  try {
+    r.sideBase = JSON.parse(cellText(cells[0]) || '{}') || {};
+  } catch (err) {
+    r.sideBase = {};
+  }
+  keys.forEach(function (key, n) {
+    if (key === '') return;
+    var raw = cells[n + 1];
+    var empty = cellText(raw) === '';
+    var price = empty ? null : priceOf(raw);
+    r.side[key] = { price: price, bad: !empty && price === null };
+    if (!empty) any = true;
+  });
+  if (any) r.blank = false;
+  return r;
+}
+
+// 這一列某一項原本的批發價；沒有記是 null。
+function sideBase(r, key) {
+  return hasKey(r.sideBase, key) ? r.sideBase[key] : null;
 }
 
 function barcodeOf(p) {
@@ -912,7 +1042,9 @@ function readProductRow(cells, rowNumber) {
     price: priceOf(at(PCOL.price)),
     star: isTicked(at(PCOL.star)),
     promo: cellText(at(PCOL.promo)),
-    del: isTicked(at(PCOL.del))
+    del: isTicked(at(PCOL.del)),
+    side: {},          // 批發價（見 addSide）
+    sideBase: {}
   };
   // 品名、條碼、分類、單價都沒填。
   row.empty = row.name === '' && row.barcode === '' && row.category === '' && cellText(at(PCOL.price)) === '';
@@ -931,6 +1063,9 @@ function changedOf(row) {
   if (row.price !== base.p) out.push('price');
   if (row.star !== (base.s === true)) out.push('star');
   if (row.promo !== cellText(base.o)) out.push('promo');
+  Object.keys(row.side).forEach(function (key) {
+    if (row.side[key].bad || row.side[key].price !== sideBase(row, key)) out.push(key);
+  });
   return out;
 }
 
@@ -1002,7 +1137,10 @@ function sameProduct(x, y) {
   var plain = function (p) {
     var out = {};
     Object.keys(p).sort().forEach(function (key) {
-      if (key !== 'updatedAt' && key !== 'stock') out[key] = p[key];
+      if (key === 'vendorPrices' && p[key] && typeof p[key] === 'object') {
+        // 大盤的先後不算差別。
+        out[key] = Object.keys(p[key]).sort().map(function (id) { return [id, p[key][id]]; });
+      } else if (key !== 'updatedAt' && key !== 'stock') out[key] = p[key];
     });
     return JSON.stringify(out);
   };
@@ -1028,6 +1166,8 @@ function planProducts(rows, catalog, now, makeId) {
   var seen = {};          // 編號 → 第一次出現在第幾列
   var touched = [];       // 這次改了條碼或新加的：{ row, id }
   var fresh = [];         // 這次新加的：{ row, id }
+  var vendorName = {};    // 大盤編號 → 名稱
+  catalog.vendors().forEach(function (v) { vendorName[v.id] = v.name; });
   var after = {};         // 送出之後每個商品的條碼、品名、分類、單價
   var glimpse = function (p) {
     return { barcode: barcodeOf(p), name: cellText(p.name), category: cellText(p.category), price: p.price };
@@ -1040,6 +1180,27 @@ function planProducts(rows, catalog, now, makeId) {
     if (r.blank) return;
     var fail = function (text) { errors.push({ row: r.row, text: text }); };
     var promoId = null;
+    // 批發價：把 keys 這幾項寫進商品 p（空白是不設定）。有填錯的回 false。
+    var putSide = function (p, keys) {
+      var wrong = keys.some(function (key) { return r.side[key].bad; });
+      if (wrong) {
+        fail('批發價請填 0 到 9,999,999 的整數，或留空');
+        return false;
+      }
+      var own = {};
+      Object.keys(p.vendorPrices && typeof p.vendorPrices === 'object' ? p.vendorPrices : {}).forEach(function (id) { own[id] = p.vendorPrices[id]; });
+      keys.forEach(function (key) {
+        var price = r.side[key].price;
+        if (key === 'w') {
+          if (price === null) delete p.wholesale;
+          else p.wholesale = price;
+        } else if (price === null) delete own[key.slice(2)];
+        else own[key.slice(2)] = price;
+      });
+      if (Object.keys(own).length > 0) p.vendorPrices = own;
+      else delete p.vendorPrices;
+      return true;
+    };
     var promoOk = function () {
       if (r.promo === '') return true;
       var found = catalog.promoIdOf(r.promo);
@@ -1062,6 +1223,7 @@ function planProducts(rows, catalog, now, makeId) {
       var id = makeId();
       var made = { id: id, createdAt: now, updatedAt: now, barcode: r.barcode, name: r.name, price: r.price, category: r.category, promoId: promoId };
       if (r.star) made.star = true;
+      if (!putSide(made, Object.keys(r.side))) return;
       docs.push(productDocOf(made));
       notes.added.push(r.name + ' ' + money(r.price));
       order.push(id);
@@ -1122,6 +1284,12 @@ function planProducts(rows, catalog, now, makeId) {
       said.push(r.star ? '設成常用' : '取消常用');
     }
     if (has('promo')) { next.promoId = promoId; said.push('優惠 ' + blankAs(cellText(r.base.o)) + ' → ' + blankAs(r.promo)); }
+    var sides = diff.filter(function (field) { return hasKey(r.side, field); });
+    if (!putSide(next, sides)) return;
+    sides.forEach(function (key) {
+      var show = function (n) { return n === null ? '（沒有）' : money(n); };
+      said.push((key === 'w' ? '批發價' : '「' + (vendorName[key.slice(2)] || '？') + '」專屬價') + ' ' + show(sideBase(r, key)) + ' → ' + show(r.side[key].price));
+    });
     if (sameProduct(next, cur.v)) return;      // 別台已經改成一樣的了
     next.updatedAt = at;
     docs.push(productDocOf(next));
@@ -1300,6 +1468,8 @@ function followPlan(rows, catalog, listed) {
   list.forEach(function (name) { inList[name] = true; });
   var text = function (value) { return safeSummary(String(value)); };
   var sets = [];
+  var sides = [];         // 批發價要改的列 { row, prices { 項目: 價錢 }, base 隱藏欄的字 }
+  var keys = keysOfVendors(catalog.vendors());
   var drops = [];
   var onSheet = {};       // 表上有哪些編號
   var after = 1;
@@ -1338,6 +1508,17 @@ function followPlan(rows, catalog, listed) {
     }
     if (shown && baseKey(r.base) !== baseKey(shown)) put(PCOL.base, JSON.stringify(shown));
     if (any) sets.push({ row: r.row, cells: cells });
+    // 批發價：擁有人改過的留著，其他的換成現在的值。
+    if (!shown || keys.length === 0) return;
+    var side = {};
+    var moved = false;
+    keys.forEach(function (key) {
+      if (own(key)) return;
+      side[key] = wholesaleOf(cur.v, key);
+      if (!hasKey(r.side, key) || r.side[key].price !== side[key]) moved = true;
+    });
+    var base = sideBaseText(cur.v, keys);
+    if (moved || keys.some(function (key) { return sideBase(r, key) !== wholesaleOf(cur.v, key); })) sides.push({ row: r.row, prices: side, base: base });
   });
 
   var rest = [];
@@ -1352,12 +1533,14 @@ function followPlan(rows, catalog, listed) {
   });
 
   var same = listed.length === list.length && list.every(function (name, n) { return name === listed[n]; });
-  return { names: same ? null : list, sets: sets, adds: adds, after: after, drops: drops };
+  return { names: same ? null : list, sets: sets, sides: sides, adds: adds, addSides: keys.length === 0 ? [] : rest.map(function (p) { return sideCells(p, keys); }), after: after, drops: drops };
 }
 
 // 裝置送來的資料裡有沒有商品或優惠（有的話，「商品」分頁要跟上）。
 function touchesProducts(docs) {
-  return Array.isArray(docs) && docs.some(function (doc) { return !!doc && (doc.k === 'product' || doc.k === 'promo'); });
+  return Array.isArray(docs) && docs.some(function (doc) { 
+    return !!doc && (doc.k === 'product' || doc.k === 'promo' || (doc.k === 'setting' && String(doc.i).indexOf(VENDOR_KEY) === 0));
+  });
 }
 
 // 第 1 列從第 col 欄起往右 count 格，寫成試算表的寫法：K1、K1:M1。
@@ -1982,7 +2165,7 @@ var PRODUCT_NOTE = '在這一頁改商品：改完要從選單按「POS 共用 �
   + '\n刪商品：在那一列的「刪除」打勾，送出之後那一列就會從表上消失。只把列刪掉、沒有打勾，不算刪商品：各台都還有它，之後會再回到表上。'
   + '\n各台在 App 裡改的商品，這一頁會自己跟上；你還沒送出的格子會留著。'
   + '\n要換順序請整列一起搬（拖曳最左邊的列號），或用「資料 → 排序工作表」。'
-  + '\n庫存、優惠的內容在 App 裡管。';
+  + '\n庫存、優惠的內容、大盤的名單在 App 裡管。有大盤的話，右邊會有批發價和各個大盤的專屬價；留空就照批發價，批發價也留空就照單價。';
 
 // 寫進文字格子之前：開頭是試算表可能當成公式的字，就補一個空白（讀回來時 cellText 會把它去掉，所以不算修改）。
 function safeCell(text) {
@@ -2004,9 +2187,41 @@ function productSheetOk_(sheet) {
 function readProductRows_(sheet) {
   var last = sheet.getLastRow();
   if (last < 2 || sheet.getMaxColumns() < PRODUCT_CELLS) return [];
-  return sheet.getRange(2, 1, last - 1, PRODUCT_CELLS).getValues().map(function (cells, n) {
+  var rows = sheet.getRange(2, 1, last - 1, PRODUCT_CELLS).getValues().map(function (cells, n) {
     return readProductRow(cells, n + 2);
   });
+  var block = sideHead_(sheet).block;
+  if (block && block.keys.length > 0) {
+    sheet.getRange(2, PROMO_COL + block.at, last - 1, 1 + block.keys.length).getValues().forEach(function (cells, n) { addSide(rows[n], block.keys, cells); });
+  }
+  return rows;
+}
+
+// 第 1 列 K 欄往右寫了什麼（見 readSideHead）。
+function sideHead_(sheet) {
+  var cols = sheet.getMaxColumns();
+  if (cols < PROMO_COL) return { promos: [], block: null };
+  return readSideHead(sheet.getRange(1, PROMO_COL, 1, cols - PROMO_COL + 1).getValues()[0]);
+}
+
+// 送出之前：批發價那幾欄的標題認不得的話不送，免得價錢算到別的大盤。
+function checkSideHead_(sheet) {
+  var block = sideHead_(sheet).block;
+  if (block && block.odd.length > 0) {
+    throw new Error('批發價那幾欄有認不得的標題「' + block.odd[0] + '」（新增大盤、改大盤的名稱要在 App 裡做）。請先按「重新整理」');
+  }
+}
+
+// 畫批發價那一塊。at：隱藏欄是第幾欄；rows：要設格式的列數；lines：第 2 列起每一列的價錢。
+// 標題最後才寫：標題還沒寫上去，這一塊就不算數；中途出錯的話，空著的格子才不會被當成擁有人把價錢刪掉。
+function drawSide_(sheet, at, vendors, rows, lines) {
+  var head = blockHead(vendors);
+  sheet.getRange(2, at, rows, 1).setNumberFormat('@');
+  sheet.getRange(2, at + 1, rows, head.length - 1).setNumberFormat('#,##0');
+  if (lines.length > 0) sheet.getRange(2, at, lines.length, head.length).setValues(lines);
+  sheet.getRange(1, at, 1, head.length).setNumberFormat('@').setValues([head.map(safeCell)]);
+  sheet.showColumns(at + 1, head.length - 1);
+  for (var n = 1; n < head.length; n++) sheet.setColumnWidth(at + n, 90);
 }
 
 // 把商品畫到分頁上（整頁重畫）。products：照要畫的順序排好的商品；catalog：現在的商品與優惠。
@@ -2015,7 +2230,10 @@ function drawProducts_(sheet, products, catalog) {
   var promoNames = catalog.promoNames();
   var count = products.length;
   var filled = count + SPARE_ROWS;          // 有勾選格與下拉選單的列數
-  var width = PRODUCT_HEAD.length + Math.max(names.length, 1);
+  var vendors = catalog.vendors();
+  var keys = keysOfVendors(vendors);
+  var sideAt = PROMO_COL + Math.max(names.length, 1);      // 批發價那一塊的隱藏欄（有大盤才有）
+  var width = sideAt - 1 + (vendors.length > 0 ? 1 + keys.length : 0);
   // 要寫的內容先全部準備好，再開始動分頁。
   var rows = products.map(function (p) {
     var cells = productCells(p, promoNames);
@@ -2061,6 +2279,9 @@ function drawProducts_(sheet, products, catalog) {
 
   sheet.setFrozenRows(1);
   sheet.hideColumns(PCOL.id, width - PCOL.id + 1);
+  if (vendors.length > 0) {
+    drawSide_(sheet, sideAt, vendors, maxRows - 1, products.map(function (p) { return sideCells(p, keys); }));
+  }
   sheet.setColumnWidth(PCOL.name, 220);
   sheet.setColumnWidth(PCOL.barcode, 150);
   sheet.setColumnWidth(PCOL.category, 110);
@@ -2121,6 +2342,7 @@ function previewProducts_(book, app, name) {
   var env = sheetEnv_(app, name);
   var target = book.getSheetByName(app.products);
   if (!target || !productSheetOk_(target)) throw new Error('「商品」分頁不見了，或第一列被改過');
+  checkSideHead_(target);
   return planProducts(readProductRows_(target), readCatalog(env), env.now(), makeProductId_);
 }
 
@@ -2131,6 +2353,7 @@ function sendProducts_(book, app, name, notes, state) {
   var catalog = readCatalog(env);
   var target = book.getSheetByName(app.products);
   if (!target || !productSheetOk_(target)) throw new Error('「商品」分頁不見了，或第一列被改過');
+  checkSideHead_(target);
   var plan = planProducts(readProductRows_(target), catalog, env.now(), makeProductId_);
   if (plan.errors.length > 0) return { errors: plan.errors };
   if (JSON.stringify(plan.notes) !== JSON.stringify(notes)) return { differs: true };
@@ -2257,29 +2480,61 @@ function followProducts_(book, app, env) {
   var raw = last < 2 ? [] : sheet.getRange(2, 1, last - 1, PRODUCT_CELLS).getValues();
   var rows = raw.map(function (cells, n) { return readProductRow(cells, n + 2); });
   var cols = sheet.getMaxColumns();
-  var listed = [];
-  if (cols >= PROMO_COL) {
-    sheet.getRange(1, PROMO_COL, 1, cols - PROMO_COL + 1).getValues()[0].forEach(function (value) {
-      var name = cellText(value);
-      if (name !== '') listed.push(name);
-    });
+  var head = sideHead_(sheet);
+  var block = head.block;
+  // 擁有人在標題打了認不得的字（例如想直接在表上加一個大盤）：重畫會把那一欄弄丟，所以不動，留給「重新整理」。
+  if (block && block.odd.length > 0) throw new Error('「商品」分頁有認不得的批發價標題，這一次沒有跟上');
+  var rawSide = [];
+  if (block && block.keys.length > 0 && last >= 2) {
+    rawSide = sheet.getRange(2, PROMO_COL + block.at, last - 1, 1 + block.keys.length).getValues();
+    rawSide.forEach(function (cells, n) { addSide(rows[n], block.keys, cells); });
   }
-  var plan = followPlan(rows, catalog, listed);
+  var plan = followPlan(rows, catalog, head.promos);
   var names = catalog.promoList();
   var relist = plan.names !== null || promoRuleOf_(sheet) !== (names.length > 0 ? headRangeA1(PROMO_COL, names.length) : '');
-  var done = { sets: plan.sets.length, adds: plan.adds.length, drops: plan.drops.length, list: relist };
+  // 批發價那一塊：位置、大盤的名單或欄的順序和現在不同，就整塊重寫；一樣的話只改有變的格子。
+  var vendors = catalog.vendors();
+  var keys = keysOfVendors(vendors);
+  var width = PRODUCT_HEAD.length + Math.max(names.length, 1) + (vendors.length > 0 ? 1 + keys.length : 0);
+  var sideAt = PROMO_COL + Math.max(names.length, 1);
+  var sideText = vendors.length > 0 ? JSON.stringify(blockHead(vendors)) : '';
+  var sideNew = (block ? JSON.stringify([block.text].concat(block.heads)) : '') !== sideText
+    || (!!block && vendors.length > 0 && PROMO_COL + block.at !== sideAt);
+  relist = relist || sideNew;
+  var done = { sets: Math.max(plan.sets.length, sideNew ? 0 : plan.sides.length), adds: plan.adds.length, drops: plan.drops.length, list: relist };
   if (!relist && done.sets === 0 && done.adds === 0 && done.drops === 0) return done;
 
-  var width = PRODUCT_HEAD.length + Math.max(names.length, 1);
+  // 每一列的批發價格子要變成什麼（row 是第幾列）。填錯的、擁有人還沒送出的，照原本的字留著。
+  var changedSide = {};
+  plan.sides.forEach(function (one) { changedSide[one.row] = one; });
+  var sideLine = function (row) {
+    var one = hasKey(changedSide, row) ? changedSide[row] : null;
+    return [one ? one.base : (block && rawSide.length > 0 ? rawSide[row - 2][0] : '')].concat(keys.map(function (key) {
+      if (one && hasKey(one.prices, key)) return one.prices[key] === null ? '' : one.prices[key];
+      var from = block ? block.keys.indexOf(key) : -1;
+      var value = from < 0 || rawSide.length === 0 ? '' : rawSide[row - 2][from + 1];
+      return typeof value === 'string' ? safeCell(value) : value;
+    }));
+  };
+  var sideLines = raw.map(function (cells, n) { return sideLine(n + 2); });
 
   // 一、優惠名單要換：先拿掉優惠那一欄的下拉選單，再換第 1 列右邊的名單（欄數剛好夠用）。
   if (relist) {
     sheet.getRange(2, PCOL.promo, sheet.getMaxRows() - 1, 1).clearDataValidations();
     if (cols < width) sheet.insertColumnsAfter(cols, width - cols);
     else trimColumns_(sheet, width);
+    // 批發價那一塊接在優惠名單右邊：名單長短一變它就要跟著搬，所以整塊先清掉再寫。
+    if (block || vendors.length > 0) sheet.getRange(1, PROMO_COL, sheet.getMaxRows(), width - PRODUCT_HEAD.length).clearContent();
     sheet.getRange(1, PROMO_COL, 1, width - PRODUCT_HEAD.length).setNumberFormat('@').clearContent();
     if (names.length > 0) sheet.getRange(1, PROMO_COL, 1, names.length).setValues([names.map(safeCell)]);
     sheet.hideColumns(PCOL.id, width - PCOL.id + 1);
+    if (vendors.length > 0) {
+      drawSide_(sheet, sideAt, vendors, sheet.getMaxRows() - 1, sideLines);
+    }
+  } else if (plan.sides.length > 0) {
+    var firstSide = plan.sides[0].row;      // 照列的先後排的
+    var lastSide = plan.sides[plan.sides.length - 1].row;
+    sheet.getRange(firstSide, sideAt, lastSide - firstSide + 1, 1 + keys.length).setValues(sideLines.slice(firstSide - 2, lastSide - 1));
   }
 
   // 二、改格子。沒有要改的格子照讀到的樣子寫回去（文字開頭像公式的補一個空白，免得寫回去變成公式）。
@@ -2333,9 +2588,14 @@ function followProducts_(book, app, env) {
     sheet.getRange(haveTo + 1, PCOL.promo, more, 1).setNumberFormat('@');
     sheet.getRange(haveTo + 1, PCOL.id, more, width - PCOL.id + 1).setNumberFormat('@');
     sheet.getRange(haveTo + 1, PCOL.price, more, 1).setNumberFormat('#,##0');
+    if (keys.length > 0) {
+      sheet.getRange(haveTo + 1, sideAt, more, 1).setNumberFormat('@');
+      sheet.getRange(haveTo + 1, sideAt + 1, more, keys.length).setNumberFormat('#,##0');
+    }
   }
 
   // 四、表上沒有的商品接在後面。
+  if (plan.adds.length > 0 && keys.length > 0) sheet.getRange(plan.after + 1, sideAt, plan.adds.length, 1 + keys.length).setValues(plan.addSides);
   if (plan.adds.length > 0) sheet.getRange(plan.after + 1, 1, plan.adds.length, PRODUCT_CELLS).setValues(plan.adds);
 
   // 五、下拉選單：名單換過的整欄重加；只是多了幾列的，加在新的那幾列。

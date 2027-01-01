@@ -228,12 +228,12 @@ test('dailySummary 依日期彙總，作廢不計入營業額但另外計數', (
   assert.deepEqual(dailySummary([SALE_3_VOID, SALE_2, SALE_1]), [
     {
       day: '2026-12-28', count: 1, qty: 3, total: 1900,
-      byMethod: { '現金': 1900, '轉帳': 0, 'LINE Pay': 0, '台灣Pay': 0, '行動支付': 0, '信用卡': 0, '其他': 0 },
+      byMethod: { '現金': 1900, '轉帳': 0, 'LINE Pay': 0, '台灣Pay': 0, '批發': 0, '行動支付': 0, '信用卡': 0, '其他': 0 },
       voidCount: 0, voidTotal: 0, discount: 0
     },
     {
       day: '2026-12-29', count: 1, qty: 4, total: 600,
-      byMethod: { '現金': 0, '轉帳': 600, 'LINE Pay': 0, '台灣Pay': 0, '行動支付': 0, '信用卡': 0, '其他': 0 },
+      byMethod: { '現金': 0, '轉帳': 600, 'LINE Pay': 0, '台灣Pay': 0, '批發': 0, '行動支付': 0, '信用卡': 0, '其他': 0 },
       voidCount: 1, voidTotal: 350, discount: 0
     }
   ]);
@@ -276,7 +276,7 @@ test('dailySummary：LINE Pay、台灣Pay 各自統計；以前的付款方式�
     paidBy('e', '2026-12-29', 'LINE Pay', 50)
   ]);
   assert.equal(days.length, 1);
-  assert.deepEqual(days[0].byMethod, { '現金': 0, '轉帳': 0, 'LINE Pay': 150, '台灣Pay': 200, '行動支付': 0, '信用卡': 300, '其他': 400 });
+  assert.deepEqual(days[0].byMethod, { '現金': 0, '轉帳': 0, 'LINE Pay': 150, '台灣Pay': 200, '批發': 0, '行動支付': 0, '信用卡': 300, '其他': 400 });
   assert.equal(days[0].total, 1050);
 });
 

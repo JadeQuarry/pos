@@ -628,7 +628,7 @@ function dropMeta(d, key) {
 test('更新到認得新資料的版本：已連結的裝置把雲端的資料從頭再收一次，補上舊版當時看不懂而略過的；之後不再重收', async () => {
   const w = world();
   const { a, b } = await linkedPair(w);
-  assert.equal(await a.store.getMeta('sync:schema'), 2, '新連結的裝置直接記下這一版的記號');
+  assert.equal(await a.store.getMeta('sync:schema'), 3, '新連結的裝置直接記下這一版的記號');
   w.clock.now += 1000;
   await a.store.setMeta('productOrder', ['b', 'a'], w.clock.now);
   await a.sync.syncNow();
@@ -641,7 +641,7 @@ test('更新到認得新資料的版本：已連結的裝置把雲端的資料�
   await updated.sync.start();
   await updated.fire();
   assert.deepEqual(await updated.store.getMeta('productOrder'), ['b', 'a']);
-  assert.equal(await updated.store.getMeta('sync:schema'), 2);
+  assert.equal(await updated.store.getMeta('sync:schema'), 3);
   assert.equal(await updated.store.getCursor(), w.cloud.rows.length);
   assert.deepEqual(await snapshot(updated), await snapshot(a), '重收一次不會把資料弄亂');
 

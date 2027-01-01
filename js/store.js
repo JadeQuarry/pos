@@ -4,11 +4,11 @@
 // 多台共用：連結之後（setSync），每次寫入順便在 meta 記下「這份資料還沒上傳」（dirty:種類:編號），
 // 別台傳來的資料由 applyRemote 套用。沒連結時這些都不會發生，行為和以前相同。
 
-import { buildSale, stockChanges, dayKey, uid } from './core.js';
+import { buildSale, stockChanges, dayKey, uid, isWholesale } from './core.js';
 import { priceCart, isPromo } from './promo.js';
 import { isProductRecord, isSaleRecord } from './csv.js';
 import {
-  productDoc, stockDoc, saleDoc, promoDoc, settingDoc, tombDoc, isDoc, stockAfter, voidedEntry
+  productDoc, stockDoc, saleDoc, promoDoc, settingDoc, tombDoc, isDoc, stockAfter, voidedEntry, saleStamp, isVendorKey, isVendorValue
 } from './sync-core.js';
 
 const STORE_NAMES = ['products', 'sales', 'meta'];
@@ -17,6 +17,11 @@ const STORE_NAMES = ['products', 'sales', 'meta'];
 // shopName（店名）從 1.4.4 起畫面上不再顯示、也沒有地方可以改；留在這裡是因為還沒更新的裝置可能送來，
 // 收下放著就好，不要當成看不懂的資料。
 const SHARED_SETTINGS = ['activePromo', 'shopName', 'productOrder'];
+
+// 大盤名單也當成各台共用的設定，一個大盤一份（vendor:<編號>）：兩台同時各加一個也不會互相蓋掉。
+function isShared(key) {
+  return SHARED_SETTINGS.indexOf(key) >= 0 || isVendorKey(key);
+}
 
 // 「選商品」的排列順序（productOrder）：商品編號的清單。別台傳來的要長這樣才收。
 function isOrder(value) {
@@ -242,6 +247,7 @@ function makeStore(db) {
     },
 
     // 配發當日流水號、寫入交易、扣庫存，三件事同進同退。
+    // input.wholesale：批發才有，{ vendorId, vendorName, shipDay }；批發不套用優惠。
     // input：{ cart, payMethod, paid, time, promo, markedIds, loc, deviceName }（deviceName：這台當下的名稱，記下是哪一台結帳的）
     // promo 是目前開著的優惠（沒有就省略），markedIds 是標記了它的商品編號；折扣在這裡重算，不信任畫面傳來的金額。
     createSale: function (input) {
@@ -251,12 +257,12 @@ function makeStore(db) {
         const row = await request(meta.get(seqKey));
         const seq = (row ? row.value : 0) + 1;
         const cart = input.cart;
-        const pricing = cart && Array.isArray(cart.lines) ? priceCart(cart, input.promo || null, input.markedIds || {}) : null;
+        const pricing = cart && Array.isArray(cart.lines) ? priceCart(cart, input.wholesale ? null : input.promo || null, input.markedIds || {}) : null;
         const sale = buildSale({
           id: uid(), cart: cart, payMethod: input.payMethod, paid: input.paid, time: input.time, seq: seq,
           code: syncDevice ? syncDevice.code : '',
           pricing: pricing, loc: input.loc || null,
-          deviceName: input.deviceName
+          deviceName: input.deviceName, wholesale: input.wholesale || null
         });
         meta.put({ key: seqKey, value: seq });
         tx.objectStore('sales').put(sale);
@@ -286,6 +292,52 @@ function makeStore(db) {
       });
     },
 
+    // 批發的收款狀態：paid 是 true 就記下結帳時間，false 改回未收。作廢的不能改。
+    settleSale: function (id, paid, time) {
+      return write(async function (tx) {
+        const sales = tx.objectStore('sales');
+        const sale = await request(sales.get(id));
+        if (!sale || !isWholesale(sale)) throw new Error('找不到這筆批發紀錄');
+        if (sale.voided) throw new Error('這筆已經作廢');
+        const was = sale.settle;
+        if ((was.paidAt !== null) === !!paid) return sale;
+        // 一定比上一次改的晚：這台的時鐘比別台慢時，各台還是會採用這一次。
+        const at = Math.max(time, was.at + 1);
+        sale.settle = { paidAt: paid ? time : null, at: at };
+        sales.put(sale);
+        mark(tx, 'sale', sale.id, at);
+        return sale;
+      });
+    },
+
+    // ---------- 大盤名單 ----------
+
+    // [{ id, name }]，照名稱排；刪掉的不列。
+    getVendors: function () {
+      return request(db.transaction('meta', 'readonly').objectStore('meta').getAll(prefixRange('vendor:'))).then(function (rows) {
+        return rows.filter(function (r) { return isVendorValue(r.value) && !r.value.gone; }).map(function (r) {
+          return { id: r.key.slice(7), name: r.value.name };
+        }).sort(function (a, b) { return a.name.localeCompare(b.name, 'zh-Hant') || (a.id < b.id ? -1 : 1); });
+      });
+    },
+
+    // 新增、改名，或刪除（gone）一個大盤。以前的紀錄留著當時的名稱，不受影響。
+    saveVendor: function (vendor, time) {
+      return write(async function (tx) {
+        const key = 'vendor:' + vendor.id;
+        const value = { name: vendor.name };
+        if (vendor.gone) value.gone = true;
+        if (!isVendorKey(key) || !isVendorValue(value)) throw new Error('大盤資料不正確');
+        const meta = tx.objectStore('meta');
+        meta.put({ key: key, value: value });
+        const at = Math.max(time || Date.now(), ((await metaValue(tx, 'at:' + key)) || 0) + 1);
+        if (syncDevice) {
+          meta.put({ key: 'at:' + key, value: at });
+          mark(tx, 'setting', key, at);
+        }
+      });
+    },
+
     getSalesByDay: function (day) {
       const index = db.transaction('sales', 'readonly').objectStore('sales').index('day');
       return request(index.getAll(IDBKeyRange.only(day))).then(function (list) { return list.sort(byTime); });
@@ -305,7 +357,7 @@ function makeStore(db) {
     countSalesUpTo: function (floor) {
       if (!Number.isInteger(floor) || floor <= 0) return Promise.resolve(0);
       return readAll('sales').then(function (rows) {
-        return rows.filter(function (s) { return (s.voided && s.voidedAt ? s.voidedAt : s.time) <= floor; }).length;
+        return rows.filter(function (s) { return saleStamp(s) <= floor; }).length;
       });
     },
 
@@ -447,7 +499,7 @@ function makeStore(db) {
         tx.objectStore('sales').clear();
         const meta = tx.objectStore('meta');
         ['promos'].concat(SHARED_SETTINGS).forEach(function (key) { meta.delete(key); });
-        ['dirty:', 'sync:', 'stock:', 'tomb:', 'at:'].forEach(function (prefix) { meta.delete(prefixRange(prefix)); });
+        ['dirty:', 'sync:', 'stock:', 'tomb:', 'at:', 'vendor:'].forEach(function (prefix) { meta.delete(prefixRange(prefix)); });
       });
     },
 
@@ -516,7 +568,7 @@ function makeStore(db) {
             const tomb = await request(meta.get('tomb:promo:' + e.id));
             if (tomb) doc = tombDoc('promo', e.id, tomb.value);
           }
-        } else if (e.kind === 'setting' && SHARED_SETTINGS.indexOf(e.id) >= 0) {
+        } else if (e.kind === 'setting' && isShared(e.id)) {
           const value = await request(meta.get(e.id));
           const at = await request(meta.get('at:' + e.id));
           doc = settingDoc(e.id, value ? value.value : null, at ? at.value : e.at);
@@ -588,15 +640,17 @@ function makeStore(db) {
         }
         const sales = await rebuildVoided(tx);
         sales.forEach(function (s) {
-          const at = s.voided && s.voidedAt ? s.voidedAt : s.time;
+          const at = saleStamp(s);
           if (at <= line) return;
           want(tx, 'sale', s.id, at);
         });
         promosFrom(await request(meta.get('promos'))).forEach(function (p) {
           want(tx, 'promo', p.id, stamp(p));
         });
-        for (let n = 0; n < SHARED_SETTINGS.length; n++) {
-          const name = SHARED_SETTINGS[n];
+        const vendorKeys = (await request(meta.getAllKeys(prefixRange('vendor:')))).filter(isVendorKey);
+        const shared = SHARED_SETTINGS.concat(vendorKeys);
+        for (let n = 0; n < shared.length; n++) {
+          const name = shared[n];
           const row = await request(meta.get(name));
           if (!row) continue;
           let at = await metaValue(tx, 'at:' + name);
@@ -724,6 +778,16 @@ function makeStore(db) {
           if (!remote.items.every(function (it) { return Number.isInteger(it.qty); })) return;
           if (remote.voided && !Number.isInteger(remote.voidedAt)) return;
           const local = await request(sales.get(doc.i));
+          // 收款狀態和作廢各自合併：一台勾已收款、另一台作廢，兩件事都留得住。同一時間改的，以已收款為準，各台才會一致。
+          if (local && isWholesale(local) && isWholesale(remote)) {
+            const mine = local.settle;
+            const theirs = remote.settle;
+            if (theirs.at > mine.at || (theirs.at === mine.at && (theirs.paidAt || 0) > (mine.paidAt || 0))) {
+              local.settle = theirs;
+              sales.put(local);
+              changed.sales = true;
+            }
+          }
           if (!local) {
             sales.put(remote);
             changed.sales = true;
@@ -798,11 +862,12 @@ function makeStore(db) {
         }
 
         async function applySetting(doc) {
-          if (doc.d === 1 || SHARED_SETTINGS.indexOf(doc.i) < 0) return;
+          if (doc.d === 1 || !isShared(doc.i)) return;
           const value = doc.v ? doc.v.value : undefined;
           if (doc.i === 'activePromo' && !(value === null || typeof value === 'string')) return;
           if (doc.i === 'shopName' && (typeof value !== 'string' || value.length > 100)) return;
           if (doc.i === 'productOrder' && !isOrder(value)) return;
+          if (isVendorKey(doc.i) && !isVendorValue(value)) return;
           const localAt = (await metaValue(tx, 'at:' + doc.i)) || 0;
           if (doc.a <= localAt) return;
           meta.put({ key: doc.i, value: value });

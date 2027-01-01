@@ -1,7 +1,7 @@
 // 多台共用的規則：連結碼、每一份資料的格式、庫存怎麼從交易算出來。
 // 純邏輯，不碰畫面、資料庫與網路；裝置與雲端小程式用的是同一套格式。
 
-import { cleanDeviceName, DEVICE_NAME_MAX } from './core.js';
+import { cleanDeviceName, DEVICE_NAME_MAX, isWholesale, isSettled } from './core.js';
 
 export const MAX_DOC_CHARS = 200000;   // 一份資料轉成文字後的上限
 export const PUSH_LIMIT = 100;         // 一次最多上傳幾份
@@ -91,11 +91,16 @@ export function stockDoc(productId, stock) {
   };
 }
 
-// 交易：只會從正常變成作廢，所以修改時間是作廢時間（沒作廢就是交易時間）。
+// 交易：會變的只有作廢與批發的收款狀態，修改時間是這幾個時間裡最晚的。
+export function saleStamp(sale) {
+  const at = sale.voided && sale.voidedAt ? sale.voidedAt : sale.time;
+  return isWholesale(sale) && sale.settle && sale.settle.at > at ? sale.settle.at : at;
+}
+
 export function saleDoc(sale) {
   return {
-    k: 'sale', i: sale.id, a: sale.voided && sale.voidedAt ? sale.voidedAt : sale.time, v: sale,
-    s: str(sale.no) + ' $' + sale.total + saleSuffix(sale)
+    k: 'sale', i: sale.id, a: saleStamp(sale), v: sale,
+    s: str(sale.no) + ' $' + sale.total + (isWholesale(sale) ? ' 批發 ' + sale.wholesale.vendorName + (isSettled(sale) ? ' 已結帳' : ' 未收') : '') + saleSuffix(sale)
   };
 }
 
@@ -106,12 +111,22 @@ function saleSuffix(sale) {
   return '（' + device + '）' + (sale.voided ? '作廢' : '');
 }
 
+// 大盤名單：每個大盤是一份設定，名稱是 vendor:<編號>，內容 { name, gone }（gone 是已刪除）。
+// 用設定來傳，舊版的小程式與 App 都照收（看不懂的設定會略過），不用另外加種類。
+export function isVendorKey(key) {
+  return typeof key === 'string' && /^vendor:[A-Za-z0-9_-]{1,60}$/.test(key);
+}
+
+export function isVendorValue(v) {
+  return !!v && typeof v === 'object' && typeof v.name === 'string' && v.name !== '' && v.name.length <= 100;
+}
+
 export function promoDoc(promo) {
   return { k: 'promo', i: promo.id, a: stamp(promo), v: promo, s: str(promo.name) };
 }
 
 export function settingDoc(name, value, at) {
-  return { k: 'setting', i: name, a: at, v: { value: value }, s: name };
+  return { k: 'setting', i: name, a: at, v: { value: value }, s: isVendorKey(name) && isVendorValue(value) ? '大盤 ' + value.name + (value.gone ? '（已刪除）' : '') : name };
 }
 
 // 已刪除的記號：讓別台也刪掉，並且不被舊資料復活。

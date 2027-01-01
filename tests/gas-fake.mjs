@@ -56,6 +56,7 @@ function fakeSheet(name) {
     setColumnWidth: (col, px) => { sheet.widths[col] = px; return sheet; },
     isColumnHiddenByUser: (col) => !!sheet.hiddenCols[col],
     hideColumns: (col, count) => { for (let n = 0; n < (count || 1); n++) sheet.hiddenCols[col + n] = true; return sheet; },
+    showColumns: (col, count) => { for (let n = 0; n < (count || 1); n++) delete sheet.hiddenCols[col + n]; return sheet; },
     // 刪掉一列：下面的列往上遞補（核取方塊、下拉選單、註解的記號也跟著移）。
     deleteRow: (row) => {
       if (sheet.book) sheet.book.maybeFail('deleteRow:' + sheet.name);

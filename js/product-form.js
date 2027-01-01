@@ -1,8 +1,8 @@
 // 商品表單：新增與修改共用。收銀頁刷到沒建檔的條碼、商品頁新增與編輯都用它。
 
-import { validateProduct, findDuplicateBarcode, categoriesOf, makeInternalBarcode, isStarred, uid } from './core.js';
+import { validateProduct, parseAmount, findDuplicateBarcode, categoriesOf, makeInternalBarcode, isStarred, uid } from './core.js';
 import { describePromo } from './promo.js';
-import { $, h, clear, toast, openDialog, closeDialog, confirmBox, isSubmitEnter } from './ui.js';
+import { $, $all, h, clear, toast, openDialog, closeDialog, confirmBox, isSubmitEnter } from './ui.js';
 
 export function initProductForm(ctx) {
   const dlg = $('#dlgProduct');
@@ -13,7 +13,9 @@ export function initProductForm(ctx) {
   const fCategory = $('#pfCategory');
   const fStar = $('#pfStar');
   const fPromo = $('#pfPromo');
-  const order = [fBarcode, fName, fPrice, fStock, fCategory];
+  const fWholesale = $('#pfWholesale');
+  const vendorBox = $('#pfVendors');
+  const order = [fBarcode, fName, fPrice, fStock, fWholesale, fCategory];
 
   // 按了表單裡的「新增優惠」之後，記下當時已有的優惠；建好就自動選上新的那一個。
   let promosBeforeAdd = null;
@@ -34,6 +36,45 @@ export function initProductForm(ctx) {
     setError(fName, $('#pfNameError'), '');
     setError(fPrice, $('#pfPriceError'), '');
     setError(fStock, $('#pfStockError'), '');
+    setError(fWholesale, $('#pfWholesaleError'), '');
+    $('#pfVendorsError').hidden = true;
+    $all('input', vendorBox).forEach(function (input) { input.classList.remove('invalid'); });
+  }
+
+  // 每個大盤一格專屬價。
+  function renderVendors(prices) {
+    clear(vendorBox);
+    ctx.state.vendors.forEach(function (v) {
+      const has = !!prices && Object.prototype.hasOwnProperty.call(prices, v.id);
+      const input = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: '9', dataset: { vendor: v.id } });
+      input.value = has ? String(prices[v.id]) : '';
+      vendorBox.appendChild(h('label', null, [h('span', { text: v.name }), input]));
+    });
+    $('#pfVendorField').hidden = ctx.state.vendors.length === 0;
+  }
+
+  // 讀出批發價與專屬價，寫進 record；有填錯的回 false。表單沒列出來的大盤（已刪除的）維持原樣。
+  function readWholesale(record) {
+    let ok = true;
+    const text = fWholesale.value.trim();
+    const price = parseAmount(text);
+    if (text === '') delete record.wholesale;
+    else if (price === null) { setError(fWholesale, $('#pfWholesaleError'), '批發價請輸入 0 以上的整數，或留空'); ok = false; }
+    else record.wholesale = price;
+    const prices = Object.assign({}, record.vendorPrices);
+    $all('input', vendorBox).forEach(function (input) {
+      const id = input.getAttribute('data-vendor');
+      const typed = input.value.trim();
+      const n = parseAmount(typed);
+      if (typed === '') delete prices[id];
+      else if (n === null) {
+        setError(input, $('#pfVendorsError'), '專屬價請輸入 0 以上的整數，或留空');
+        ok = false;
+      } else prices[id] = n;
+    });
+    if (Object.keys(prices).length > 0) record.vendorPrices = prices;
+    else delete record.vendorPrices;
+    return ok;
   }
 
   function renderCategoryChips() {
@@ -86,6 +127,8 @@ export function initProductForm(ctx) {
     fPrice.value = editing ? String(editing.price) : '';
     fStock.value = editing && editing.stock !== null && editing.stock !== undefined ? String(editing.stock) : '';
     stockAtOpen = fStock.value;
+    fWholesale.value = editing && Number.isInteger(editing.wholesale) ? String(editing.wholesale) : '';
+    renderVendors(editing ? editing.vendorPrices : null);
     fCategory.value = editing ? editing.category : '';
     fStar.checked = isStarred(editing);
     $('#pfDelete').hidden = !editing;
@@ -113,7 +156,9 @@ export function initProductForm(ctx) {
     setError(fStock, $('#pfStockError'), checked.errors.stock);
     const dup = findDuplicateBarcode(ctx.state.products, checked.value.barcode, editing ? editing.id : null);
     if (dup) setError(fBarcode, $('#pfBarcodeError'), '這個條碼已經用在「' + dup.name + '」');
-    if (!checked.ok || dup) return;
+    const ws = editing ? { vendorPrices: editing.vendorPrices } : {};
+    const wsOk = readWholesale(ws);
+    if (!checked.ok || dup || !wsOk) return;
 
     saving = true;
     $('#pfSave').disabled = true;
@@ -123,6 +168,9 @@ export function initProductForm(ctx) {
     const record = editing
       ? Object.assign({}, editing, checked.value, mark, { updatedAt: now })
       : Object.assign({ id: uid(), createdAt: now, updatedAt: now }, checked.value, mark);
+    delete record.wholesale;
+    delete record.vendorPrices;
+    Object.assign(record, ws);
     // 常用款：打勾就記 star: true；沒勾就不留這一項（別台同步後也會跟著拿掉）。
     if (fStar.checked) record.star = true;
     else delete record.star;

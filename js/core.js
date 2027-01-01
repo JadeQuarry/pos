@@ -5,6 +5,10 @@
 export const PAY_METHODS = ['現金', '轉帳', 'LINE Pay', '台灣Pay'];
 // 以前可以選、現在不再提供的付款方式。舊交易（還有尚未更新的裝置傳來的交易）照原本的名稱顯示與統計。
 export const OLD_PAY_METHODS = ['行動支付', '信用卡', '其他'];
+// 批發（大盤）出貨時還沒收錢，不選付款方式，這一欄固定記成「批發」。
+export const WHOLESALE_METHOD = '批發';
+// 統計與顯示時的順序：現在的、批發、以前的。
+export const ALL_PAY_METHODS = PAY_METHODS.concat([WHOLESALE_METHOD], OLD_PAY_METHODS);
 export const MAX_AMOUNT = 9999999;
 export const MAX_QTY = 9999;
 export const CART_STORAGE_KEY = 'pos.cart.v1';   // 結帳清單暫存在 localStorage 的名稱
@@ -145,7 +149,7 @@ export function setQty(cart, key, qty) {
 export function setPrice(cart, key, price) {
   if (!Number.isInteger(price) || price < 0 || price > MAX_AMOUNT) return cart;
   const lines = cloneLines(cart);
-  lines.forEach(function (l) { if (l.key === key) l.price = price; });
+  lines.forEach(function (l) { if (l.key === key) { l.price = price; l.fixed = true; } });   // fixed：手動改過，切換零售與批發時不動它
   return { lines: lines };
 }
 
@@ -240,19 +244,23 @@ function lastLineLoc(cart) {
 
 // 付款方式的名稱：認得的（現在的與以前的）照原名，其餘歸到「其他」。
 export function payMethodOf(name) {
-  return PAY_METHODS.indexOf(name) >= 0 || OLD_PAY_METHODS.indexOf(name) >= 0 ? name : '其他';
+  return ALL_PAY_METHODS.indexOf(name) >= 0 ? name : '其他';
 }
 
-// input：{ id, cart, payMethod, paid, time, seq, pricing, loc }
+// input：{ id, cart, payMethod, paid, time, seq, pricing, loc, wholesale }
+// wholesale：批發才有，{ vendorId, vendorName, shipDay }。這時不看付款方式與實收，記成還沒收款。
 // pricing 是 priceCart 的結果（沒開優惠可省略）；loc 是結帳當下的位置（沒有可省略）。
 export function buildSale(input) {
   const cart = input.cart;
   if (!cart || cart.lines.length === 0) throw new Error('清單是空的');
-  const method = payMethodOf(input.payMethod);
+  const ws = input.wholesale || null;
+  if (ws && (typeof ws.vendorId !== 'string' || ws.vendorId === '' || cleanVendorName(ws.vendorName) === '')) throw new Error('請先選大盤');
+  if (ws && !isDay(ws.shipDay)) throw new Error('請填出貨日');
+  const method = ws ? WHOLESALE_METHOD : payMethodOf(input.payMethod);
   const pricing = input.pricing || plainPricing(cart);
   checkPricing(cart, pricing);
   const total = pricing.total;
-  let paid = total;
+  let paid = ws ? 0 : total;
   let change = 0;
   if (method === '現金') {
     const c = calcChange(total, input.paid);
@@ -296,10 +304,86 @@ export function buildSale(input) {
     voided: false,
     voidedAt: null
   };
+  if (ws) {
+    sale.wholesale = { vendorId: ws.vendorId, vendorName: cleanVendorName(ws.vendorName), shipDay: ws.shipDay };
+    // 收款狀態：paidAt 是結帳時間（null 是未收）；at 是這個狀態什麼時候改的，各台以比較晚改的為準。
+    sale.settle = { paidAt: null, at: input.time };
+  }
   // 是哪一台結帳的：那台當下的名稱。那台還沒有名稱（沒連結，或用以前的版本連結、當時沒取名）就不寫這一欄。
   const deviceName = cleanDeviceName(input.deviceName);
   if (deviceName !== '') sale.deviceName = deviceName;
   return sale;
+}
+
+// ---------- 批發（大盤） ----------
+// 大盤：{ id, name }。商品上的批發價：wholesale 是一般批發價，vendorPrices 是 { 大盤編號: 專屬價 }，都可以沒有。
+
+export const VENDOR_NAME_MAX = 20;
+
+// 把大盤的名稱整理乾淨：換行變空白、去掉頭尾空白、最多 VENDOR_NAME_MAX 個字。
+export function cleanVendorName(text) {
+  if (typeof text !== 'string') return '';
+  return text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, VENDOR_NAME_MAX).trim();
+}
+
+// 'YYYY-MM-DD'，而且真的有這一天。
+export function isDay(text) {
+  return typeof text === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(text) && shiftDay(text, 0) === text;
+}
+
+function priceOk(v) {
+  return Number.isInteger(v) && v >= 0 && v <= MAX_AMOUNT;
+}
+
+// 這個大盤拿這個商品的單價：專屬價 → 一般批發價 → 零售價。vendorId 空白是還沒選大盤。
+export function wholesalePrice(product, vendorId) {
+  const own = product.vendorPrices;
+  if (vendorId && own && typeof own === 'object' && Object.prototype.hasOwnProperty.call(own, vendorId) && priceOk(own[vendorId])) {
+    return own[vendorId];
+  }
+  return priceOk(product.wholesale) ? product.wholesale : product.price;
+}
+
+// 切換零售、批發或換了大盤：清單上的商品照新的價格。自訂品項、手動改過單價的、商品已經不在的維持原樣。
+// priceFor(商品) 回傳這個商品現在該賣多少。
+export function repriceCart(cart, products, priceFor) {
+  const byId = Object.create(null);
+  products.forEach(function (p) { byId[p.id] = p; });
+  const lines = cloneLines(cart);
+  lines.forEach(function (l) {
+    if (l.fixed !== true && l.productId && byId[l.productId]) l.price = priceFor(byId[l.productId]);
+  });
+  return { lines: lines };
+}
+
+export function isWholesale(sale) {
+  return !!sale && !!sale.wholesale && typeof sale.wholesale === 'object';
+}
+
+export function isSettled(sale) {
+  return isWholesale(sale) && !!sale.settle && Number.isInteger(sale.settle.paidAt);
+}
+
+// 還沒收到錢的批發（作廢的不算）。
+export function isOwed(sale) {
+  return isWholesale(sale) && !sale.voided && !isSettled(sale);
+}
+
+// 紀錄頁的大盤清單：名稱找得到 query、狀態符合 filter（'all'、'owed'、'paid'），出貨日新的在前。
+// 作廢的只出現在「全部」。回傳 { list, count, owed }：owed 是列出來的這些還沒收的金額合計，count 是筆數。
+export function findWholesale(sales, query, filter) {
+  const q = str(query).trim().toLowerCase();
+  const list = sales.filter(function (s) {
+    if (!isWholesale(s)) return false;
+    if (q && str(s.wholesale.vendorName).toLowerCase().indexOf(q) < 0) return false;
+    if (filter === 'owed') return isOwed(s);
+    if (filter === 'paid') return !s.voided && isSettled(s);
+    return true;
+  }).sort(function (a, b) {
+    return a.wholesale.shipDay === b.wholesale.shipDay ? b.time - a.time : (a.wholesale.shipDay < b.wholesale.shipDay ? 1 : -1);
+  });
+  const owing = list.filter(isOwed);
+  return { list: list, count: owing.length, owed: owing.reduce(function (sum, s) { return sum + s.total; }, 0) };
 }
 
 // ---------- 裝置名稱 ----------

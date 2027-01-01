@@ -1,7 +1,7 @@
 // 離線快取：把整個 App 的檔案存進裝置，之後沒有網路也能開。
 // 發布新版時改這裡的 VERSION（與 js/version.js 相同），使用者會看到「有新版本」的更新鍵。
 
-const VERSION = '1.7.2';
+const VERSION = '1.8.0';
 const CACHE = 'pos-' + VERSION;
 const FILES = [
   './',
@@ -20,6 +20,7 @@ const FILES = [
   'js/sync-core.js',
   'js/sync.js',
   'js/view-sync.js',
+  'js/view-vendors.js',
   'js/vendor/qrcode.js',
   'js/ui.js',
   'js/version.js',

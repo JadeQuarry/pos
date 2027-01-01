@@ -1,6 +1,6 @@
 // CSV 的編碼與解析、各種匯出、商品匯入對應、每日彙總、備份格式。純邏輯，不碰畫面。
 
-import { PAY_METHODS, OLD_PAY_METHODS, payMethodOf, dayKey, timeText, dateTimeText, monthStart, validateProduct, toHalfWidth, cleanLoc, cleanDeviceName } from './core.js';
+import { PAY_METHODS, WHOLESALE_METHOD, OLD_PAY_METHODS, ALL_PAY_METHODS, isDay, isWholesale, isSettled, payMethodOf, dayKey, timeText, dateTimeText, monthStart, validateProduct, toHalfWidth, cleanLoc, cleanDeviceName } from './core.js';
 import { isPromo } from './promo.js';
 
 const BOM = '\uFEFF';
@@ -164,7 +164,7 @@ export function salesListCsv(sales) {
     const off = discountOf(s);
     rows.push([
       s.no, dayKey(s.time), timeText(s.time), statusText(s), s.payMethod,
-      s.items.length, s.qty, s.total, s.paid, s.change,
+      s.items.length, s.qty, s.total, isWholesale(s) ? (isSettled(s) ? s.total : 0) : s.paid, s.change,
       s.total + off, off, off > 0 ? promoNameOf(s) : ''
     ].concat(locCells(s.loc), [deviceCell(s)]));
   });
@@ -177,7 +177,7 @@ export function dailySummary(sales) {
     let d = byDay[s.day];
     if (!d) {
       d = byDay[s.day] = { day: s.day, count: 0, qty: 0, total: 0, byMethod: {}, voidCount: 0, voidTotal: 0, discount: 0 };
-      PAY_METHODS.concat(OLD_PAY_METHODS).forEach(function (m) { d.byMethod[m] = 0; });
+      ALL_PAY_METHODS.forEach(function (m) { d.byMethod[m] = 0; });
     }
     if (s.voided) {
       d.voidCount += 1;
@@ -195,8 +195,8 @@ export function dailySummary(sales) {
 
 export function dailySummaryCsv(sales) {
   const days = dailySummary(sales);
-  // 以前的付款方式：匯出的期間裡有金額才列出那一欄，這樣各欄加起來一定等於營業額。
-  const methods = PAY_METHODS.concat(OLD_PAY_METHODS.filter(function (m) {
+  // 批發與以前的付款方式：匯出的期間裡有金額才列出那一欄，這樣各欄加起來一定等於營業額。
+  const methods = PAY_METHODS.concat([WHOLESALE_METHOD].concat(OLD_PAY_METHODS).filter(function (m) {
     return days.some(function (d) { return d.byMethod[m] > 0; });
   }));
   const rows = [['日期', '交易筆數', '銷售件數', '營業額'].concat(methods, ['作廢筆數', '作廢金額', '折扣合計'])];
@@ -371,13 +371,23 @@ function locOk(v) {
 // 折扣、優惠、位置是 1.1.0 才有的欄位，舊資料沒有也可以。
 export function isProductRecord(p) {
   return !!p && typeof p === 'object' && typeof p.id === 'string' && typeof p.name === 'string' && Number.isInteger(p.price) &&
-    (absent(p.promoId) || typeof p.promoId === 'string');
+    (absent(p.promoId) || typeof p.promoId === 'string') && amountOk(p.wholesale) &&
+    (p.vendorPrices === undefined || (!!p.vendorPrices && typeof p.vendorPrices === 'object' && !Array.isArray(p.vendorPrices)));
+}
+
+// 批發的欄位（1.8.0 起）：零售的交易沒有；有的話要完整。
+function wholesaleOk(s) {
+  if (s.wholesale === undefined && s.settle === undefined) return true;
+  const w = s.wholesale;
+  const p = s.settle;
+  return !!w && typeof w === 'object' && typeof w.vendorId === 'string' && typeof w.vendorName === 'string' && isDay(w.shipDay) &&
+    !!p && typeof p === 'object' && Number.isInteger(p.at) && p.at >= 1 && (p.paidAt === null || Number.isInteger(p.paidAt));
 }
 
 export function isSaleRecord(s) {
   return !!s && typeof s === 'object' && typeof s.id === 'string' && Array.isArray(s.items) && s.items.length > 0 &&
     typeof s.total === 'number' && typeof s.time === 'number' && typeof s.day === 'string' &&
-    amountOk(s.discount) && amountOk(s.subtotal) && locOk(s.loc) &&
+    amountOk(s.discount) && amountOk(s.subtotal) && locOk(s.loc) && wholesaleOk(s) &&
     (absent(s.promo) || (typeof s.promo === 'object' && typeof s.promo.name === 'string')) &&
     s.items.every(function (it) {
       return !!it && amountOk(it.discount) && amountOk(it.gift) && locOk(it.loc);

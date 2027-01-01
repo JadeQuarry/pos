@@ -1,9 +1,9 @@
 // 紀錄頁：選日期、看當日營業額與每筆交易、作廢。
 
-import { PAY_METHODS, OLD_PAY_METHODS, dayKey, shiftDay, timeText, dateTimeText, cleanLoc, distanceMeters, cleanDeviceName } from './core.js';
+import { ALL_PAY_METHODS, isWholesale, isSettled, isOwed, findWholesale, dayKey, shiftDay, timeText, dateTimeText, cleanLoc, distanceMeters, cleanDeviceName } from './core.js';
 import { dailySummary } from './csv.js';
 import { lineTag } from './promo.js';
-import { $, h, clear, money, toast, openDialog, closeDialog, confirmBox } from './ui.js';
+import { $, $all, h, clear, money, toast, openDialog, closeDialog, confirmBox } from './ui.js';
 
 function today() {
   return dayKey(Date.now());
@@ -30,6 +30,12 @@ function discountOf(record) {
 
 function promoNameOf(sale) {
   return sale.promo && typeof sale.promo.name === 'string' ? sale.promo.name : '優惠';
+}
+
+// 批發的收款狀態：未收，或已結帳。作廢的、零售的不標。
+function settleMark(sale) {
+  if (!isWholesale(sale) || sale.voided) return null;
+  return isSettled(sale) ? h('span', { class: 'row-settled', text: '已結帳' }) : h('span', { class: 'row-owed', text: '未收' });
 }
 
 function describe(sale) {
@@ -65,8 +71,8 @@ export function initSales(ctx) {
     $('#sumVoid').textContent = s.voidCount + ' 筆';
     const methods = $('#sumMethods');
     clear(methods);
-    // 現在的付款方式在前，以前的（舊交易才有）排在後面；有金額的才列。
-    PAY_METHODS.concat(OLD_PAY_METHODS).forEach(function (m) {
+    // 現在的付款方式在前，批發、以前的（舊交易才有）排在後面；有金額的才列。
+    ALL_PAY_METHODS.forEach(function (m) {
       if (s.byMethod[m] > 0) {
         methods.appendChild(h('li', null, [h('span', { text: m }), ' ', h('b', { class: 'num', text: money(s.byMethod[m]) })]));
       }
@@ -79,6 +85,7 @@ export function initSales(ctx) {
         h('span', { class: 'row-code num', text: sale.no }),
         h('span', { class: 'row-cat', text: sale.payMethod })
       ];
+      if (isWholesale(sale)) meta.push(h('span', { class: 'row-device', text: sale.wholesale.vendorName }), settleMark(sale));
       if (discountOf(sale) > 0) meta.push(h('span', { class: 'row-promo', text: promoNameOf(sale) }));
       if (sale.voided) meta.push(h('span', { class: 'row-void', text: '作廢' }));
       // 哪一台結帳的（1.4.4 起直接寫在清單上）；沒有記名稱的舊交易不寫。
@@ -95,6 +102,114 @@ export function initSales(ctx) {
       ]));
     });
     $('#salesEmpty').hidden = sales.length > 0;
+  }
+
+  // ---------- 大盤 ----------
+
+  const MAX_ROWS = 200;
+  const wsSearch = $('#wsSearch');
+  let pane = 'day';        // 'day' 每日交易、'wholesale' 大盤
+  let filter = 'all';
+  let wsSales = [];
+  let wsTicket = 0;
+
+  function drawWholesale() {
+    const found = findWholesale(wsSales, wsSearch.value, filter);
+    $('#wsOwed').textContent = money(found.owed);
+    $('#wsOwedCount').textContent = found.count + ' 筆';
+    const box = $('#wsList');
+    clear(box);
+    found.list.slice(0, MAX_ROWS).forEach(function (sale) {
+      const meta = [h('span', { class: 'row-ship', text: '出貨 ' + sale.wholesale.shipDay }), settleMark(sale)];
+      if (sale.voided) meta.push(h('span', { class: 'row-void', text: '作廢' }));
+      else if (isSettled(sale)) meta.push(h('span', { class: 'row-device', text: dateTimeText(sale.settle.paidAt).slice(0, 16) }));
+      const tick = h('input', { type: 'checkbox', class: 'ws-paid', 'aria-label': '已收款：' + sale.wholesale.vendorName + ' ' + sale.no });
+      tick.checked = isSettled(sale);
+      box.appendChild(h('li', { class: 'row' + (sale.voided ? ' voided' : ''), dataset: { id: sale.id } }, [
+        h('button', { type: 'button', class: 'row-main' }, [
+          h('span', { class: 'row-text' }, [
+            h('span', { class: 'row-name', text: sale.wholesale.vendorName }),
+            h('span', { class: 'row-items', text: describe(sale) }),
+            h('span', { class: 'row-meta' }, meta)
+          ]),
+          h('span', { class: 'row-figures' }, [h('span', { class: 'row-price num', text: money(sale.total) })])
+        ]),
+        sale.voided ? null : h('label', { class: 'row-paid' }, [tick, h('span', { text: '已收款' })])
+      ]));
+    });
+    if (found.list.length > MAX_ROWS) {
+      box.appendChild(h('li', { class: 'rows-more', text: '還有 ' + (found.list.length - MAX_ROWS) + ' 筆沒列出，請用搜尋縮小範圍。' }));
+    }
+    const empty = $('#wsEmpty');
+    empty.hidden = found.list.length > 0;
+    empty.textContent = wsSales.length === 0 ? '還沒有批發出貨。在收銀頁切到「批發」，出貨之後會列在這裡。' : '沒有符合的紀錄。';
+  }
+
+  async function renderWholesale() {
+    const mine = ++wsTicket;
+    const all = await ctx.store.getAllSales();
+    if (mine !== wsTicket) return;
+    wsSales = all.filter(isWholesale);
+    drawWholesale();
+  }
+
+  function renderPane() {
+    $all('#salesMode button').forEach(function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-mode') === pane ? 'true' : 'false'); });
+    $('#salesDayPane').hidden = pane !== 'day';
+    $('#salesWsPane').hidden = pane !== 'wholesale';
+    return pane === 'day' ? render() : renderWholesale();
+  }
+
+  // 勾選或取消「已收款」。回傳改好的交易；沒成功回 null。
+  async function settle(id, paid) {
+    let sale = null;
+    try {
+      sale = await ctx.store.settleSale(id, paid, Date.now());
+      toast(sale.wholesale.vendorName + ' ' + money(sale.total) + (paid ? ' 已結帳' : ' 改回未收'));
+    } catch (e) {
+      toast('沒有改成：' + e.message, 'error');
+    }
+    ctx.emit('sales');
+    return sale;
+  }
+
+  $('#salesMode').addEventListener('click', function (e) {
+    const btn = e.target.closest('[data-mode]');
+    if (!btn) return;
+    pane = btn.getAttribute('data-mode');
+    renderPane();
+  });
+  wsSearch.addEventListener('input', drawWholesale);
+  $('#wsFilter').addEventListener('click', function (e) {
+    const btn = e.target.closest('[data-filter]');
+    if (!btn) return;
+    filter = btn.getAttribute('data-filter');
+    $all('button', $('#wsFilter')).forEach(function (b) { b.setAttribute('aria-pressed', b === btn ? 'true' : 'false'); });
+    drawWholesale();
+  });
+  $('#wsList').addEventListener('change', function (e) {
+    if (!e.target.classList.contains('ws-paid')) return;
+    settle(e.target.closest('.row').getAttribute('data-id'), e.target.checked);
+  });
+  $('#wsList').addEventListener('click', function (e) {
+    const rowEl = e.target.closest('.row-main') && e.target.closest('.row');
+    const sale = rowEl && wsSales.filter(function (s) { return s.id === rowEl.getAttribute('data-id'); })[0];
+    if (sale) showDetail(sale);
+  });
+  $('#salePaid').addEventListener('change', async function () {
+    const was = viewing;
+    if (!was) return;
+    const sale = await settle(was.id, $('#salePaid').checked);
+    if (viewing !== was) return;
+    if (sale) viewing = sale;
+    showSettle(viewing);
+  });
+
+  // 明細裡的收款狀態。
+  function showSettle(sale) {
+    $('#saleSettle').hidden = !isWholesale(sale) || sale.voided;
+    $('#salePaid').checked = isSettled(sale);
+    $('#salePaidNote').textContent = isOwed(sale) ? '未收' : (isSettled(sale) ? '已結帳，結帳時間 ' + dateTimeText(sale.settle.paidAt) : '');
   }
 
   function setDay(value, follow) {
@@ -158,6 +273,13 @@ export function initSales(ctx) {
       pay.appendChild(document.createTextNode(' '));
       pay.appendChild(h('span', { text: '找零 ' + money(sale.change) }));
     }
+    if (isWholesale(sale)) {
+      pay.appendChild(document.createTextNode(' '));
+      pay.appendChild(h('span', { text: sale.wholesale.vendorName }));
+      pay.appendChild(document.createTextNode(' '));
+      pay.appendChild(h('span', { text: '出貨日 ' + sale.wholesale.shipDay }));
+    }
+    showSettle(sale);
     // 是哪一台結帳的（那台有名稱時才有記；舊交易、沒連結時結的帳沒有這一行）。
     const device = cleanDeviceName(sale.deviceName);
     $('#saleDevice').hidden = device === '';
@@ -213,13 +335,13 @@ export function initSales(ctx) {
   dlgSale.addEventListener('close', function () { viewing = null; });
 
   ctx.on('sales', function () {
-    if (ctx.state.tab === 'sales') render();
+    if (ctx.state.tab === 'sales') renderPane();
   });
 
   return {
     show: function () {
       if (followToday) day = today();
-      render();
+      renderPane();
     }
   };
 }
