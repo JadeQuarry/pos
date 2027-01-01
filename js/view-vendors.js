@@ -1,7 +1,7 @@
 // 公司名單（批發的客戶）：更多頁的那一行、打開的名單、一家公司的出貨退貨與店面庫存、新增修改刪除的視窗，以及各頁共用的「選公司」選單。
 
 import { uid, cleanVendorName, findVendors, vendorsByArea, vendorStock, dayKey, daysBetween, AREAS } from './core.js';
-import { $, h, clear, toast, openDialog, closeDialog, confirmBox, isSubmitEnter } from './ui.js';
+import { $, h, clear, money, toast, openDialog, closeDialog, confirmBox, isSubmitEnter } from './ui.js';
 
 const NEW_VENDOR = '+';   // 選單最後一項「新增公司」的值（公司的編號不會有這個字）
 const ALL_AREAS = '*';    // 名單上「全部地區」的值（空白是「未分類」）
@@ -129,11 +129,17 @@ export function initVendors(ctx) {
     const foot = $('#vendorStockSum');
     clear(foot);
     foot.appendChild(stockRow('合計', sum));
-    $('#vendorStockRate').textContent = sum.out > 0 ? Math.round(sum.back * 100 / sum.out) + '%' : '—';
+    $('#vendorStockRate').textContent = rateText(sum.backMoney, sum.outMoney);
+    $('#vendorStockRateQty').textContent = '件數 ' + rateText(sum.back, sum.out);
     $('#vendorStockLast').textContent = sum.lastShip === '' ? '—' : agoText(sum.lastShip);
-    $('#vendorStockPace').textContent = sum.perMonth === null ? '資料還不夠' : '約 ' + sum.perMonth + ' 個';
+    $('#vendorStockPace').textContent = sum.perMonth === null ? '資料還不夠' : '約 ' + money(sum.perMonth.money);
+    $('#vendorStockPaceQty').textContent = sum.perMonth === null ? '' : '約 ' + sum.perMonth.qty + ' 個';
     $('#vendorStockFacts').hidden = $('#vendorStockTable').hidden = sum.rows.length === 0;
     $('#vendorStockEmpty').hidden = sum.rows.length > 0;
+  }
+
+  function rateText(back, out) {
+    return out > 0 ? Math.round(back * 100 / out) + '%' : '—';
   }
 
   // 出貨日可以自己選，選到以後的日期就直接寫日期。

@@ -287,6 +287,7 @@ test('公司名單點公司名稱：看各品項的出貨、退貨、店面庫�
   await waitVisible(page, '#vendorStockTable');
   assert.deepEqual(await table(), ['帆布提袋 3 1 2', '合計 3 1 2']);
   assert.deepEqual(await page.locator('#vendorStockFacts b').allTextContents(), ['33%', '今天', '資料還不夠']);
+  await waitText(page, '#vendorStockRateQty', '件數 33%');
 
   // 很多品項、退得比出貨多：表頭、合計、關閉一直看得到，左右不會超出。
   await page.evaluate(async () => {
