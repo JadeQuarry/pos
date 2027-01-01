@@ -112,15 +112,17 @@ export function describeCloudFull(rows) {
     '選單裡沒有這一項的話，要先把 Google 上的小程式更新到新版。';
 }
 
-// 雲端封存到哪裡。floor：界線（毫秒；那一刻以前的交易已經移出雲端），沒封存過是 0。
+// 「雲端紀錄」底下的一行：再幾列就該封存。還沒同步過（不知道幾列）回空字串。
+export function describeRowsLeft(rows) {
+  if (!Number.isInteger(rows) || rows <= 0) return '';
+  if (rows >= CLOUD_ROWS_WARN) return '已經到 ' + rowsText(CLOUD_ROWS_WARN) + '，該封存舊交易了。';
+  return '再 ' + rowsText(CLOUD_ROWS_WARN - rows) + '就該封存舊交易（到 ' + rowsText(CLOUD_ROWS_WARN) + '時）。';
+}
+
+// floor：雲端封存的界線（毫秒；那一刻以前的交易已經移出雲端），沒封存過是 0。
 // 界線的下一毫秒就是「從哪一天起的交易還留著」。
 function keptFrom(floor) {
   return dayKey(floor + 1);
-}
-
-export function describeFloor(floor) {
-  if (!Number.isInteger(floor) || floor <= 0) return '';
-  return '雲端只留 ' + keptFrom(floor) + ' 起的交易；更早的已經封存，只留在原本就有它們的裝置上。';
 }
 
 // 連結之前：這台有 count 筆比界線更早的交易。它們不會上傳。
@@ -322,19 +324,22 @@ export function initSync(ctx) {
       renderLast(st);
       $('#syncPending').textContent = st.pending + ' 筆';
       $('#syncRows').textContent = rowsText(st.cloudRows);
-      const floorText = describeFloor(st.floor);
-      $('#syncFloorNote').hidden = floorText === '';
-      $('#syncFloorNote').textContent = floorText;
+      const leftText = describeRowsLeft(st.cloudRows);
+      $('#syncRowsLeft').hidden = leftText === '';
+      $('#syncRowsLeft').textContent = leftText;
       // 這台的名稱：連結時取的，之後固定，這裡只顯示（用以前的版本連結的沒有名稱，就不顯示這一行）。
       // 新版小程式：擁有人可以在試算表改，下一次同步會跟著變。舊版小程式的試算表沒有名稱這一欄。
       $('#syncNameRow').hidden = !acc.name;
       $('#syncDeviceName').textContent = acc.name;
+      const cashier = acc.role === 'cashier';
+      // 收銀改不了名稱與權限：不寫要去哪裡改。
+      $('#syncNameNote').hidden = cashier;
       $('#syncNameNote').textContent = '名稱在連結後就固定，交易紀錄會記下它。' +
         (sync.linkCode() === '' ? '要改的話，請擁有人到試算表「裝置-POS」分頁改「裝置名稱」。' : '');
       // 這台的權限：照現在真的能做的寫（改回管理、資料還沒收完的那一段還是收銀）。
-      const cashier = acc.role === 'cashier';
       $('#syncRole').textContent = cashier ? '收銀' : '管理';
-      $('#syncRoleNote').textContent = (cashier ? '這台只能零售結帳，看得到今天的零售。要改的話，請擁有人' : '這台什麼都能做。要改的話，') + '到試算表「裝置-POS」分頁改「權限」。';
+      $('#syncRoleNote').hidden = cashier;
+      $('#syncRoleNote').textContent = '這台什麼都能做。要改的話，到試算表「裝置-POS」分頁改「權限」。';
       $('#syncGate').hidden = !gated;
       $('#syncGate').textContent = gated ? describeGate(acc, st.pending, true) : '';
       const line = gated ? '' : statusLine(st, online());
