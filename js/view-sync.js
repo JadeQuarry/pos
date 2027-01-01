@@ -309,10 +309,9 @@ export function initSync(ctx) {
       const c = chipOf(st, online(), acc);
       chip.className = 'sync-chip' + (c.kind ? ' ' + c.kind : '');
       $('#syncChipText').textContent = c.text;
-      // 手機上正常時只顯示圖示，所以狀態也寫進給螢幕閱讀器的說明裡。
+      // 狀態也寫進給螢幕閱讀器的說明裡。
       chip.setAttribute('aria-label', '多台共用：' + c.text + '。點一下看說明');
     }
-    ctx.layoutHeader();
     $('#syncOff').hidden = on || asking;
     $('#syncWait').hidden = !asking;
     $('#syncOn').hidden = !on;

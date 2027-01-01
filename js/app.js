@@ -309,16 +309,9 @@ async function main() {
       ctx.emit('sales');
     },
 
-    layoutHeader: layoutHeader,
     switchTab: switchTab,
     applySettings: applySettings
   };
-
-  // 定位與同步兩個標示都在時，手機的頁首會太擠，交給樣式把正常的那個縮成只剩圖示。
-  function layoutHeader() {
-    const both = !$('#gpsChip').hidden && !$('#syncChip').hidden;
-    $('#top').classList.toggle('chips-2', both);
-  }
 
   // 左上角與分頁標題顯示這台的裝置名稱（1.4.4 起；以前顯示的店名已經拿掉）。
   // 名稱是申請連結時取的，核准之後以擁有人在試算表那一格寫的為準；沒有名稱（沒連結）就顯示「POS 收銀」。
@@ -369,7 +362,6 @@ async function main() {
     const info = $('#gpsInfo');
     info.textContent = on ? '定位狀態：' + gpsDetail() : '';
     info.hidden = !on || status === 'off';
-    layoutHeader();
   }
 
   // 開關打開就開始追蹤（第一次瀏覽器會詢問是否允許），關掉就停。
@@ -422,7 +414,9 @@ async function main() {
     // 收銀看得到別台的交易，但這裡只算自己這台的，才對得上手邊的錢。
     const list = await store.getSalesByDay(dayKey(Date.now()));
     const summary = dailySummary(ctx.isCashier() ? list.filter(ctx.madeHere) : list)[0];
-    $('#todayTotal').textContent = money(summary ? summary.total : 0);
+    const text = money(summary ? summary.total : 0);
+    $('#todayTotal').textContent = text;
+    $('#todayChip').classList.toggle('long', text.length > 8);   // 破百萬：手機上字縮小，標示的寬度不變
   }
 
   function switchTab(name) {
