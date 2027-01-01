@@ -4,7 +4,7 @@
 // 多台共用：連結之後（setSync），每次寫入順便在 meta 記下「這份資料還沒上傳」（dirty:種類:編號），
 // 別台傳來的資料由 applyRemote 套用。沒連結時這些都不會發生，行為和以前相同。
 
-import { buildSale, settleNext, stockChanges, dayKey, uid, isWholesale, cleanArea } from './core.js';
+import { buildSale, settleNext, stockChanges, dayKey, madeBy, uid, isWholesale, cleanArea } from './core.js';
 import { priceCart, isPromo } from './promo.js';
 import { isProductRecord, isSaleRecord } from './csv.js';
 import {
@@ -213,6 +213,12 @@ function makeStore(db) {
   // 有沒有還沒上傳（dirty）或雲端不收、先留著（held）的記號。
   async function waitingUp(tx, id) {
     return (await metaValue(tx, 'dirty:sale:' + id)) !== undefined || (await metaValue(tx, 'held:sale:' + id)) !== undefined;
+  }
+
+  // 收銀時從雲端收到的交易（brief：欄位不全）拿掉。自己開的是完整的，不會動到。
+  async function dropBrief(tx) {
+    const sales = tx.objectStore('sales');
+    (await request(sales.getAll())).forEach(function (s) { if (s.brief) sales.delete(s.id); });
   }
 
   const api = {
@@ -545,12 +551,11 @@ function makeStore(db) {
     // · 商品的專案價、公司名單：拿掉。
     // · 還沒上傳的修改（商品、庫存、優惠、設定）：雲端不收了，這台的版本丟掉，回傳丟掉幾項（重收時會換成雲端的）。
     // · 庫存：拿掉，收銀不用知道。
-    // · 交易：只留這台自己今天的、以及還沒上傳的；其他的拿掉。
+    // · 交易：只留這台自己今天的、以及還沒上傳的；其他的拿掉（別台今天的零售，重收時雲端會再給一份）。
     // · 還沒上傳、雲端又不收的交易（批發、作廢過的、有自訂品項的）：不能丟，記成 held 先留著，改回管理時補傳。
     // all：剛連結的裝置，這台的商品、優惠、設定都不是雲端來的，全部清掉。code：這台的代號，用來認哪些是自己開的單。
     toCashier: function (options) {
       const opts = options || {};
-      const own = new RegExp('-' + (opts.code || '') + '\\d+$');
       return write(async function (tx) {
         const products = tx.objectStore('products');
         const sales = tx.objectStore('sales');
@@ -600,7 +605,7 @@ function makeStore(db) {
             meta.delete('dirty:sale:' + s.id);
             continue;
           }
-          if (!opts.all && !(s.day === opts.today && !isWholesale(s) && own.test(s.no))) sales.delete(s.id);
+          if (!opts.all && !(s.day === opts.today && !isWholesale(s) && madeBy(s, opts.code || ''))) sales.delete(s.id);
         }
         await rebuildVoided(tx);
         meta.put({ key: 'trimmed', value: true });
@@ -624,6 +629,7 @@ function makeStore(db) {
           meta.put({ key: 'dirty:' + row.key.slice(5), value: row.value });
           meta.delete(row.key);
         });
+        await dropBrief(tx);       // 換成完整的
         await rebuildVoided(tx);   // 庫存要從頭算，作廢的清單先對好
         meta.delete('trimmed');
         meta.put({ key: 'sync:cursor', value: 0 });
@@ -796,7 +802,7 @@ function makeStore(db) {
         const sales = await rebuildVoided(tx);
         sales.forEach(function (s) {
           const at = saleStamp(s);
-          if (at <= line) return;
+          if (at <= line || s.brief) return;   // brief：收銀時收到的別台的交易，雲端本來就有
           if (!cashier || cashierMaySend(s)) want(tx, 'sale', s.id, at);
           else if (!has('sale', s.id, at)) meta.put({ key: 'held:sale:' + s.id, value: at });
         });
@@ -833,13 +839,15 @@ function makeStore(db) {
     },
 
     // 解除連結時清掉同步用的紀錄：待上傳、下載進度、作廢清單、庫存基準。商品、交易與刪除記號留著。
+    // 收銀時收到的別台的交易也清掉。
     clearSyncState: function () {
-      return write(function (tx) {
+      return write(async function (tx) {
         const meta = tx.objectStore('meta');
         meta.delete(prefixRange('dirty:'));
         meta.delete(prefixRange('held:'));
         meta.delete(prefixRange('sync:'));
         meta.delete(prefixRange('stock:'));
+        await dropBrief(tx);
       });
     },
 
@@ -932,7 +940,6 @@ function makeStore(db) {
 
         async function applySale(doc) {
           const remote = doc.v;
-          if (doc.d !== 1 && remote.void === 1 && remote.id === doc.i) { await applyOwnVoid(remote); return; }
           if (doc.d === 1 || !isSaleRecord(remote) || remote.id !== doc.i) return;
           if (!remote.items.every(function (it) { return Number.isInteger(it.qty); })) return;
           if (remote.voided && !Number.isInteger(remote.voidedAt)) return;
@@ -974,17 +981,6 @@ function makeStore(db) {
             const stock = await metaValue(tx, 'stock:' + pid);
             if (stock && stock.base !== null && stock.base !== undefined) recompute[pid] = true;
           }
-        }
-
-        // 收銀裝置收到的：自己開的單被管理作廢了。只有單號和時間，這台沒有庫存要算。
-        async function applyOwnVoid(remote) {
-          const local = await request(sales.get(remote.id));
-          if (!local || isWholesale(local) || !Number.isInteger(remote.voidedAt)) return;
-          if (local.voided && local.voidedAt <= remote.voidedAt) return;
-          local.voided = true;
-          local.voidedAt = remote.voidedAt;
-          sales.put(local);
-          changed.sales = true;
         }
 
         // 批發：收款退貨和作廢各自合併——一台收款、另一台作廢，兩件事都留得住。收款退貨以比較晚改的那一份為準，

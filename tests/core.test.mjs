@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseAmount, formatMoney, dayKey, timeText, dateTimeText, saleNo, uid, PAY_METHODS, OLD_PAY_METHODS, payMethodOf,
-  cashierCart, emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, cartTotal,
+  cashierCart, madeBy, emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, cartTotal,
   calcChange, buildSale, stockChanges, validateProduct, findDuplicateBarcode,
   searchProducts, orderProducts, mergeOrder, starFirst, isStarred, categoriesOf, ean13CheckDigit, makeInternalBarcode, shiftDay, monthStart,
   cleanLoc, setLineLoc, distanceMeters, cleanDeviceName, DEVICE_NAME_MAX
@@ -622,4 +622,9 @@ test('cashierCart：拿掉自訂品項；手動改過的單價回到牌價，商
   const out = cashierCart(c, [p('a', 100), p('b', 200)]);
   assert.deepEqual(out.lines.map((l) => [l.productId, l.price, l.qty, l.fixed]), [['a', 100, 2, undefined], ['b', 200, 2, undefined], ['gone2', 50, 2, undefined]]);
   assert.equal(JSON.stringify(c), before, '不改到原本的清單');
+});
+
+test('madeBy：單號裡的代號是不是這一台', () => {
+  assert.deepEqual(['20261229-B0001', '20261229-AB0001', '20261229-B10001', '20261229-0001', undefined].map((no) => madeBy({ no: no }, 'B')), [true, false, true, false, false]);
+  assert.equal(madeBy({ no: '20261229-0001' }, ''), true, '沒有代號（沒連結過）');
 });

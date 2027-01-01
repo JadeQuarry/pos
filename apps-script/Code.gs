@@ -324,17 +324,39 @@ function cashierMaySend(doc) {
   return v.items.every(function (it) { return it.qty > 0 && typeof it.productId === 'string' && it.productId !== ''; });   // 自訂品項的金額是自己打的，不收
 }
 
-// 給收銀裝置的一份資料。不能給的（銷售、庫存、公司名單）換成一列空的（裝置會略過），流水號才接得下去。
-// 銷售只有一種情況會給：這台（代號 code）自己開的零售單被作廢了，給單號和作廢的時間，那台當天的合計才對得上。
-function docForCashier(doc, code) {
+// 收銀裝置看得到的一筆銷售：當天的零售。只挑結帳明細要用的欄位，沒有位置；brief 讓 App 認得這不是完整的那一份。
+var CASHIER_SALE = ['id', 'no', 'time', 'day', 'subtotal', 'discount', 'total', 'qty', 'promo', 'payMethod', 'paid', 'change', 'voided', 'voidedAt', 'deviceName'];
+var CASHIER_ITEM = ['productId', 'barcode', 'name', 'category', 'price', 'qty', 'subtotal', 'discount', 'gift'];
+var DAY_MS = 24 * 60 * 60 * 1000;
+var TAIWAN_MS = 8 * 60 * 60 * 1000;
+
+function pick_(from, keys) {
+  var out = {};
+  keys.forEach(function (key) { if (from[key] !== undefined) out[key] = from[key]; });
+  return out;
+}
+
+function saleForCashier(v) {
+  var out = pick_(v, CASHIER_SALE);
+  out.items = v.items.map(function (it) { return pick_(it, CASHIER_ITEM); });
+  out.brief = 1;
+  return out;
+}
+
+// time 和 now 是不是台灣的同一天。now 是小程式的時間，不看裝置送來的日期。
+function sameTaiwanDay(time, now) {
+  return Math.floor((time + TAIWAN_MS) / DAY_MS) === Math.floor((now + TAIWAN_MS) / DAY_MS);
+}
+
+// 給收銀裝置的一份資料。不能給的（批發、以前的銷售、庫存、公司名單）換成一列空的（裝置會略過），流水號才接得下去。
+function docForCashier(doc, now) {
   if (doc.bad) return doc;
   var hidden = { r: doc.r, k: 'setting', i: 'hidden', a: 1, d: 1 };
   var v = doc.v;
   if (doc.k === 'stock' || (doc.k === 'setting' && doc.i.indexOf(VENDOR_KEY) === 0)) return hidden;
   if (doc.k === 'sale') {
-    if (doc.d === 1 || !saleUsable(v, doc.i) || !v.voided || v.wholesale || !code) return hidden;
-    if (!new RegExp('-' + code + '\\d+$').test(String(v.no))) return hidden;
-    return { r: doc.r, k: 'sale', i: doc.i, a: doc.a, v: { void: 1, id: doc.i, voidedAt: v.voidedAt } };
+    if (doc.d === 1 || !saleUsable(v, doc.i) || v.wholesale || !sameTaiwanDay(v.time, now)) return hidden;
+    return { r: doc.r, k: 'sale', i: doc.i, a: doc.a, v: saleForCashier(v) };
   }
   var out = { r: doc.r, k: doc.k, i: doc.i, a: doc.a };   // 摘要寫著金額，不給
   if (doc.d === 1) {
@@ -575,6 +597,7 @@ function serve(req, env, mine, state) {
   var last = env.lastRev();
   var got = env.read(req.since, limit);
   var out = [];
+  var now = env.now();
   for (var g = 0; g < got.length; g++) {
     var one;
     try {
@@ -584,7 +607,7 @@ function serve(req, env, mine, state) {
       one = { bad: 1 };
     }
     one.r = req.since + g + 1;   // 流水號照位置算，不依賴儲存格裡的數字
-    out.push(cashier ? docForCashier(one, mine.code) : one);
+    out.push(cashier ? docForCashier(one, now) : one);
   }
   var reached = out.length > 0 ? out[out.length - 1].r : req.since;
   var answer = withRole(withEpoch({ ok: true, docs: out, rev: last, more: reached < last, name: shownNameOf(mine), time: env.now() }, env), mine, env);

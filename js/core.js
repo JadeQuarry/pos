@@ -396,6 +396,11 @@ export function repriceCart(cart, products, priceFor) {
   return { lines: lines };
 }
 
+// 這筆是不是代號 code 的裝置開的（單號是「日期-代號流水號」）。
+export function madeBy(sale, code) {
+  return new RegExp('-' + code + '\\d+$').test(str(sale.no));
+}
+
 // 裝置變成「收銀」時的清單：不能有自己打的金額。自訂品項拿掉；手動改過的單價回到牌價，商品已經不在、查不到牌價的也拿掉。
 export function cashierCart(cart, products) {
   const byId = Object.create(null);
