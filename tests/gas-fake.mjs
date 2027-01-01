@@ -183,8 +183,8 @@ function fakeSheet(name) {
         const rule = sheet.validations[r + ',' + c];
         if (rule && !rule.allowInvalid && String(v) !== '') {
           const from = sheet.book.sheets[rule.list.sheet];
-          const allowed = [];
-          for (let i = 0; i < rule.list.rows; i++) {
+          const allowed = rule.values ? rule.values.slice() : [];
+          for (let i = 0; !rule.values && i < rule.list.rows; i++) {
             for (let j = 0; j < rule.list.cols; j++) {
               const one = from && from.cells[rule.list.row - 1 + i] ? from.cells[rule.list.row - 1 + i][rule.list.col - 1 + j] : undefined;
               if (one !== undefined && one !== '') allowed.push(String(one));
@@ -238,6 +238,7 @@ function fakeSheet(name) {
           if (sheet.checkboxes[key]) return { getCriteriaType: () => 'CHECKBOX', getCriteriaValues: () => [], getAllowInvalid: () => false };
           const rule = sheet.validations[key];
           if (!rule) return null;
+          if (rule.values) return { getCriteriaType: () => 'VALUE_IN_LIST', getCriteriaValues: () => [rule.values.slice(), rule.dropdown], getAllowInvalid: () => rule.allowInvalid };
           const source = sheet.book.sheets[rule.list.sheet].getRange(rule.list.row, rule.list.col, rule.list.rows, rule.list.cols);
           return { getCriteriaType: () => 'VALUE_IN_RANGE', getCriteriaValues: () => [source, rule.dropdown], getAllowInvalid: () => rule.allowInvalid };
         },
@@ -475,11 +476,12 @@ export function loadScript(options) {
       getUi: () => uiApi,
       flush: () => { if (hooks.flush) { const fn = hooks.flush; hooks.flush = null; fn(); } },
       ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' },
-      // 下拉選單的規則：只做「從某個範圍選」這一種。
+      // 下拉選單的規則：做「從某個範圍選」和「從寫好的幾個字選」這兩種。
       newDataValidation: () => {
         const rule = { list: null, dropdown: false, allowInvalid: true };
         const builder = {
           requireValueInRange(range, dropdown) { rule.list = { sheet: range.at.sheet.name, row: range.at.row, col: range.at.col, rows: range.at.rows, cols: range.at.cols }; rule.dropdown = dropdown !== false; return builder; },
+          requireValueInList(values, dropdown) { rule.list = { sheet: null }; rule.values = values.slice(); rule.dropdown = dropdown !== false; return builder; },
           setAllowInvalid(allow) { rule.allowInvalid = !!allow; return builder; },
           build() { if (!rule.list) throw new Error('測試模型的下拉選單一定要指定來源範圍'); return rule; }
         };

@@ -36,7 +36,7 @@ function ready() {
   const g = loadScript({ extra: '\n' + TOOL, expose: ['checkIdsTmp', 'probeCellsTmp'] });
   g.api.setup();
   assert.equal(ask(g, { op: 'join', invite: g.props.KEY, device: D1, name: '櫃台' }).ok, true);
-  g.sheets['裝置-POS'].cells.find((r, n) => n > 0 && r[8] === D1.id)[0] = true;
+  Object.assign(g.sheets['裝置-POS'].cells.find((r, n) => n > 0 && r[9] === D1.id), { 0: true, 3: '管理' });
   assert.equal(ask(g, { op: 'join', invite: g.props.KEY, device: D2, name: '平板' }).ok, true);
   const docs = [product('a', '帆布提袋'), product('b', '收納袋'), product('c', '隨行杯'), saleDoc('s1', 5000), { k: 'product', i: 'c', a: 200, d: 1, s: '已刪除' }];
   assert.equal(ask(g, { op: 'sync', device: D1, since: 0, limit: 1, docs: docs }).ok, true);
@@ -136,11 +136,11 @@ test('商品分頁：順便數公式的格子，不算進 clean（擁有人自�
 
 test('裝置分頁裡有新規則會擋掉的識別碼（開頭是 - 或 _）、或公式：數得出來', () => {
   const g = ready();
-  g.sheets['裝置-POS'].cells[2][8] = '-device-bbbbbbb';
+  g.sheets['裝置-POS'].cells[2][9] = '-device-bbbbbbb';
   g.api.checkIdsTmp();
   assert.deepEqual(appIn(reportOf(g, CHECK), 'pos').devices, { rows: 2, refused: 1, formulas: 0 });
   assert.equal(reportOf(g, CHECK).clean, false);
-  g.sheets['裝置-POS'].cells[2][8] = D2.id;
+  g.sheets['裝置-POS'].cells[2][9] = D2.id;
   g.sheets['裝置-POS'].formulas['2,3'] = '=z';
   g.api.checkIdsTmp();
   assert.deepEqual(appIn(reportOf(g, CHECK), 'pos').devices, { rows: 2, refused: 0, formulas: 1 });

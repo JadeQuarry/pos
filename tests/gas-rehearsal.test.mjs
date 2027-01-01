@@ -25,7 +25,7 @@ function ready() {
   const g = loadScript({ extra: TOOL, expose: ['tryArchiveTmp'] });
   g.api.setup();
   assert.equal(ask(g, { op: 'join', invite: g.props.KEY, device: D1, name: '櫃台' }).ok, true);
-  g.sheets['裝置-POS'].cells.find((r, n) => n > 0 && r[8] === D1.id)[0] = true;
+  Object.assign(g.sheets['裝置-POS'].cells.find((r, n) => n > 0 && r[9] === D1.id), { 0: true, 3: '管理' });
   const docs = [
     { k: 'product', i: 'real1', a: 1000, s: '正式商品', v: { id: 'real1', name: '正式商品', price: 10, barcode: '', category: '', createdAt: 1, updatedAt: 1000 } },
     { k: 'sale', i: 'realsale', a: NOW - 2 * DAY, s: '正式交易', v: { id: 'realsale', no: 'R1', time: NOW - 2 * DAY, day: 'x', total: 10, subtotal: 10, discount: 0, payMethod: '現金', paid: 10, change: 0,

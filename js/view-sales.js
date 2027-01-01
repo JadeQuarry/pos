@@ -169,6 +169,11 @@ export function initSales(ctx) {
   }
 
   function renderPane() {
+    if (ctx.isCashier()) {       // 收銀：只看自己今天的
+      pane = 'day';
+      day = today();
+      followToday = true;
+    }
     $all('#salesMode button').forEach(function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-mode') === pane ? 'true' : 'false'); });
     $('#salesDayPane').hidden = pane !== 'day';
     $('#salesWsPane').hidden = pane !== 'wholesale';
@@ -377,6 +382,12 @@ export function initSales(ctx) {
   });
 
   dlgSale.addEventListener('close', function () { viewing = null; });
+
+  ctx.on('role', function () {
+    closeDialog(dlgSale);
+    wsSales = [];
+    if (ctx.state.tab === 'sales') renderPane();
+  });
 
   ctx.on('sales', function () {
     if (ctx.state.tab === 'sales') renderPane();

@@ -62,8 +62,9 @@ async function device(w, name) {
 async function linkUp(w, d) {
   const got = await d.sync.request(w.code, { name: d.name });
   assert.equal(got.state, 'pending');
-  const row = w.g.sheets['裝置-POS'].cells.find((r, n) => n > 0 && r[8] === d.config().deviceId);
+  const row = w.g.sheets['裝置-POS'].cells.find((r, n) => n > 0 && r[9] === d.config().deviceId);
   assert.ok(row, '裝置分頁有這一台的申請');
+  row[3] = '管理';
   row[0] = true;
   await d.sync.checkNow();
   assert.equal(d.sync.access().state, 'granted');

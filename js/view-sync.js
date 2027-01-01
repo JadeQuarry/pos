@@ -302,6 +302,10 @@ export function initSync(ctx) {
       $('#syncGate').textContent = gated ? describeGate(acc, st.pending, true) : '';
       $('#syncStatus').hidden = gated;
       $('#syncStatus').textContent = gated ? '' : describeSync(st, online());
+      // 收銀的裝置不能自己解除連結（解除之後就不再上傳）；已經被取消、移除的才可以。
+      $('#btnSyncUnlink').hidden = acc.role === 'cashier' && !gated;
+      $('#syncHeldNote').hidden = st.held === 0;
+      $('#syncHeldNote').textContent = '這台還有 ' + st.held + ' 筆以前是管理時留下、還沒上傳的批發、作廢或自訂品項，收銀不能傳。請擁有人先把權限改回「管理」，等它傳完再改成「收銀」。';
       // 卡住的時候「立即同步」「連結新裝置」都做不了：收起來，換成「重新檢查」。
       $('#btnSyncNow').hidden = gated;
       $('#btnSyncShare').hidden = gated;
@@ -310,7 +314,7 @@ export function initSync(ctx) {
       $('#btnSyncRenew').hidden = acc.state !== 'dup';
     }
     // 雲端紀錄累積太多：「更多」最上面出現一行提醒（分頁上的提醒點由 app.js 管）。沒連結就沒有。
-    const full = on ? describeCloudFull(st.cloudRows) : '';
+    const full = on && acc.role !== 'cashier' ? describeCloudFull(st.cloudRows) : '';
     $('#cloudFullNote').hidden = full === '';
     $('#cloudFullNote').textContent = full;
     if (busy && step === 'ready') showProgress(progressText(st) || '連結中…', false);
@@ -596,10 +600,17 @@ export function initSync(ctx) {
     const products = ctx.state.products.length;
     const hasLocal = products > 0 || sales > 0;
     const hasCloud = rows > 0;
+    const cashier = sync.access().role === 'cashier';
     const mine = '商品 ' + products + ' 項、交易 ' + sales + ' 筆';
     localSummary = mine;
     let text;
-    if (!hasCloud && hasLocal) {
+    if (cashier && hasLocal) {
+      text = '這台的權限是「收銀」，只能用雲端的資料。這台現有的' + mine + '不會上傳，連結時會換成雲端的。這台的資料要留著用的話，先請擁有人到試算表把權限改成「管理」。';
+      needMode = true;
+      mode = 'replace';
+    } else if (cashier) {
+      text = '這台的權限是「收銀」：連結後可以零售結帳，看得到自己今天的銷售。';
+    } else if (!hasCloud && hasLocal) {
       text = '雲端還沒有資料。連結後，這台的' + mine + '會上傳到雲端；之後其他裝置連結，就會拿到同一份。';
     } else if (!hasCloud) {
       text = '雲端還沒有資料。連結後，這台新增的商品與交易會自動上傳。';
@@ -619,6 +630,7 @@ export function initSync(ctx) {
     const note = describeSkipped(skipped, floor);
     $('#syncLinkInfo').textContent = text + (note ? '\n' + note : '');
     ready = true;
+    $('#syncMode [data-mode="merge"]').hidden = cashier;
     renderMode();
     if (!needMode) finish('merge');
   }

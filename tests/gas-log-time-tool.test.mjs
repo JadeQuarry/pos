@@ -32,7 +32,7 @@ function ready(options) {
   g.api.setup();
   ['pos', 'stock'].forEach((app) => {
     assert.equal(ask(g, { op: 'join', app: app, invite: g.props.KEY, device: D1, name: '櫃台' }).ok, true);
-    g.sheets[app === 'stock' ? '裝置-寄賣' : '裝置-POS'].cells.find((r, n) => n > 0 && r[8] === D1.id)[0] = true;
+    Object.assign(g.sheets[app === 'stock' ? '裝置-寄賣' : '裝置-POS'].cells.find((r, n) => n > 0 && r[app === 'stock' ? 8 : 9] === D1.id), app === 'stock' ? { 0: true } : { 0: true, 3: '管理' });
   });
   assert.equal(ask(g, { op: 'sync', device: D1, since: 0, docs: CASES.map((one, n) => product('p' + n, '提袋' + n, 100 + n)) }).ok, true);
   assert.equal(ask(g, { op: 'sync', app: 'stock', device: D1, since: 0, docs: [item('i1'), item('i2')] }).ok, true);

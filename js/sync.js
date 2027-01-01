@@ -11,7 +11,13 @@
 // 號碼牌另外存一格（deps.tickets），不和連結設定放在一起；帶著身分的請求一次只送一個（見 guarded）。
 // 雲端每發一張都附上次序（tn）：萬一兩個畫面的回應到的先後顛倒，照次序留比較新的那一張（見 keepTicket）。
 
-import { uid } from './core.js';
+//
+// 權限（1.11.0 起）：擁有人在試算表的「權限」欄選這台是管理還是收銀，雲端在每次的回應附上（role）。
+// 收銀的裝置拿不到銷售、庫存、公司名單、專案價，也只能送新的零售交易。
+// 權限一變，這台手上的資料就要跟著換：變收銀先把不該留的清掉，變管理要把缺的補回來，兩種都從頭再收一次。
+// 變管理時要等整份收完（cfg.lift）才算數，不然專案價還沒補回來就能改商品，會把缺了專案價的傳上去。
+
+import { uid, dayKey } from './core.js';
 import { parseLinkCode, formatLinkCode, endpointOf, PUSH_LIMIT, PULL_LIMIT, MAX_DOC_CHARS, newSecret, cleanName, waitDelay, isTicket } from './sync-core.js';
 
 const RETRY_MS = [5000, 15000, 60000, 300000];   // 連續失敗時的重試間隔
@@ -33,6 +39,8 @@ const MESSAGES = {
   pending: '要等擁有人核准',
   epoch: '雲端的資料整理過（封存舊交易），這台還沒對上，等一下會再試',
   revoked: '擁有人已經取消這台的連結',
+  role: '這台的權限是「收銀」，不能做這件事',
+  update: '這台的 App 要先更新：把 POS 關掉再打開',
   dup: '這個裝置的身分有另一支手機在用，雲端已經把它停用'
 };
 
@@ -101,6 +109,7 @@ export function createSync(deps) {
   let clockOff = false;
   let cloudRows = 0;       // 雲端的紀錄目前有幾列（快滿的提醒用）
   let skipped = [];
+  let held = 0;            // 收銀裝置上，雲端不收、先留在這台的有幾筆
   let progress = null;
   let timer = null;
   let failures = 0;
@@ -110,6 +119,7 @@ export function createSync(deps) {
   let renewing = null;    // 換新的身分時準備好的那一組（送出去卻沒收到回應時，下次用同一組，才對得上同一列）
   const statusListeners = [];
   const remoteListeners = [];
+  const roleListeners = [];
 
   // 已連結＝這台的資料會同步、單號帶裝置代號。換版後等待核准、或被取消的裝置仍然算（資料留著等補傳）。
   function linked() {
@@ -130,8 +140,15 @@ export function createSync(deps) {
     return 'none';
   }
 
+  // 這台的權限：'admin' 或 'cashier'。已核准、還沒按完成的，看雲端說它會是哪一種。
+  function role() {
+    if (!cfg) return 'admin';
+    return (cfg.ok ? cfg.ok.role : cfg.role) === 'cashier' ? 'cashier' : 'admin';
+  }
+
   function access() {
     return {
+      role: role(),
       state: accessState(),
       check: cfg && cfg.check ? cfg.check : '',
       name: cfg && cfg.name ? cfg.name : '',
@@ -249,6 +266,7 @@ export function createSync(deps) {
       skipped: skipped.map(function (s) { return { kind: s.kind, id: s.id }; }),
       progress: progress ? Object.assign({}, progress) : null,
       cloudRows: linked() ? cloudRows : 0,
+      held: linked() ? held : 0,
       floor: linked() && cfg.floor ? cfg.floor : 0
     };
   }
@@ -311,7 +329,7 @@ export function createSync(deps) {
     // epoch：這台記的雲端世代（封存過幾次）。舊的小程式不認得這一項，會直接略過。
     if (cfg.v === 2) {
       return guarded(function () {
-        return send(cfg.dep, Object.assign({ v: 2, op: 'sync', device: me(), epoch: cfg.epoch || 0 }, extra || {}));
+        return send(cfg.dep, Object.assign({ v: 2, op: 'sync', device: me(), epoch: cfg.epoch || 0, roles: 1 }, extra || {}));
       });
     }
     // 舊版小程式。雲端不認得這台（例如裝置名單被清掉）就重新登記一次再試。
@@ -346,7 +364,7 @@ export function createSync(deps) {
         adopt(res.device);
         return;
       }
-      cfg.ok = { no: res.device.no, code: res.device.code, rows: res.rev, floor: Number.isInteger(res.floor) && res.floor > 0 ? res.floor : 0 };
+      cfg.ok = { role: res.role === 'cashier' ? 'cashier' : 'admin', no: res.device.no, code: res.device.code, rows: res.rev, floor: Number.isInteger(res.floor) && res.floor > 0 ? res.floor : 0 };
     } else if (res.state === 'revoked') {
       delete cfg.wait;
       cfg.revoked = true;
@@ -493,15 +511,69 @@ export function createSync(deps) {
     if (res.more && (!res.docs || res.docs.length === 0)) throw syncError('server');
   }
 
+  // 雲端說的權限和這台現在的不一樣：丟出去給 syncOnce 換過來再重收。舊的小程式不會說，當成管理。
+  function checkRole(res) {
+    const next = res.role === 'cashier' ? 'cashier' : 'admin';
+    if (next === (cfg.lift ? 'admin' : role())) return;
+    const e = syncError('role');
+    e.role = next;
+    throw e;
+  }
+
+  async function changeRole(next, changes) {
+    if (next === 'cashier') {
+      // 清掉之前先擋住，免得這段時間又存進不該有的修改。
+      store.setRole('cashier');
+      const lost = await store.toCashier({ all: !!cfg.fresh, today: dayKey(now()), code: cfg.code });
+      cfg.role = 'cashier';
+      delete cfg.lift;
+      config.set(cfg);
+      roleListeners.forEach(function (fn) {
+        try { fn(cfg.fresh ? 0 : lost); } catch (ignore) { /* 畫面更新失敗不影響同步 */ }
+      });
+    } else {
+      cfg.lift = true;
+      config.set(cfg);
+      await store.toAdmin();
+    }
+    Object.keys(changes).forEach(function (k) { changes[k] = true; });
+  }
+
+  // 變回管理，而且整份都收完了。
+  function finishLift(changes) {
+    if (!cfg.lift) return;
+    delete cfg.lift;
+    delete cfg.role;
+    held = 0;
+    config.set(cfg);
+    store.setRole(null);
+    Object.keys(changes).forEach(function (k) { changes[k] = true; });
+    roleListeners.forEach(function (fn) {
+      try { fn(0); } catch (ignore) { /* 畫面更新失敗不影響同步 */ }
+    });
+  }
+
+  // 收銀裝置：今天以前、已經上傳的交易拿掉。沒連上網路也照做。
+  async function trim(changes) {
+    if (!store.isCashier()) return;
+    try {
+      if (await store.trimSales(dayKey(now())) > 0 && changes) changes.sales = true;
+      held = await store.countHeld();
+    } catch (ignore) { /* 下一次同步時再做 */ }
+  }
+
   // 剛連結（或上次連結沒做完）：先把雲端全部抓下來，再決定這台有哪些雲端還沒有、要上傳。
   async function firstPull(changes) {
     await store.clearSyncState();
+    // 這台以前是收銀、解除連結之後再連回來：手上的商品少了專案價，要讓雲端的蓋過來。
+    if (role() === 'admin' && await store.getMeta('trimmed', false)) await store.toAdmin();
     await store.rebuildVoided();
     const known = {};
     let cursor = 0;
     for (;;) {
       const res = await callSync({ since: cursor, limit: PULL_LIMIT });
       noteTime(res);
+      checkRole(res);
       checkProgress(res);
       const docs = res.docs || [];
       docs.forEach(function (d) {
@@ -535,7 +607,12 @@ export function createSync(deps) {
       const cursor = await store.getCursor();
       const res = await callSync({ docs: docs, since: cursor, limit: PULL_LIMIT });
       noteTime(res);
-      await store.clearDirty(entries);
+      const refused = entries.filter(function (e) {
+        return (res.refused || []).some(function (x) { return x.k === e.kind && x.i === e.id; });
+      });
+      await store.clearDirty(entries.filter(function (e) { return refused.indexOf(e) < 0; }));
+      checkRole(res);
+      if (refused.length > 0) await store.holdDirty(refused);
       if (skipped.length > 0) await unskip(docs);
       checkProgress(res);
       const pulled = res.docs || [];
@@ -590,8 +667,13 @@ export function createSync(deps) {
       try {
         if (cfg.fresh) await firstPull(changes);
         await exchange(changes);
+        finishLift(changes);
         return;
       } catch (e) {
+        if (e && e.code === 'role' && e.role && tries < EPOCH_TRIES) {
+          await changeRole(e.role, changes);
+          continue;
+        }
         if (!e || e.code !== 'epoch' || tries >= EPOCH_TRIES || !Number.isInteger(e.epoch) || e.epoch < 0) throw e;
         cfg.epoch = e.epoch;
         cfg.floor = Number.isInteger(e.floor) && e.floor > 0 ? e.floor : 0;
@@ -646,6 +728,7 @@ export function createSync(deps) {
           }
         }
       }
+      await trim(changes);
       running = null;
       emit();
       if (changes.products || changes.sales || changes.promos || changes.settings) {
@@ -766,6 +849,7 @@ export function createSync(deps) {
       if (!saved || !saved.dep || !saved.deviceId) return;
       if (!saved.key && saved.v !== 2) return;   // 只留著身分（解除連結後）
       cfg = saved;
+      store.setRole(cfg.role);
       if (!linked()) {
         // 申請過、還沒連結（等待核准、被取消…）：接著問。
         emit();
@@ -780,6 +864,7 @@ export function createSync(deps) {
       store.setSync({ no: cfg.no, code: cfg.code });
       const saveSkipped = await store.getMeta('sync:skipped', []);
       skipped = Array.isArray(saveSkipped) ? saveSkipped : [];
+      await trim(null);
       pending = await store.countDirty();
       // 還沒連上雲端之前，先用這台上次讀到第幾列（讀完的時候就等於雲端的列數）。
       cloudRows = await store.getCursor();
@@ -966,6 +1051,7 @@ export function createSync(deps) {
         if (tickets) tickets.clear();
       }
       store.setSync(null);
+      store.setRole(null);
       await store.clearSyncState();
       state = 'off';
       pending = 0;
@@ -975,6 +1061,7 @@ export function createSync(deps) {
       clockOff = false;
       cloudRows = 0;
       skipped = [];
+      held = 0;
       progress = null;
       failures = 0;
       gateFailures = 0;
@@ -989,6 +1076,8 @@ export function createSync(deps) {
     },
 
     onStatus: function (fn) { statusListeners.push(fn); },
+    // 這台的權限變了。fn(lost)：變成收銀時，有幾項還沒上傳的修改雲端不收、已經丟掉。
+    onRole: function (fn) { roleListeners.push(fn); },
     onRemote: function (fn) { remoteListeners.push(fn); }
   };
 }

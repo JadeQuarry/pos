@@ -103,7 +103,7 @@ test('還沒連結：狀態是關閉，結帳不會連到雲端', async () => {
   const w = world();
   const a = await device(w);
   await a.sync.start();
-  assert.deepEqual(a.sync.status(), { state: 'off', pending: 0, lastSyncAt: null, error: '', errorCode: '', clockOff: false, device: null, skipped: [], progress: null, cloudRows: 0, floor: 0 });
+  assert.deepEqual(a.sync.status(), { state: 'off', pending: 0, lastSyncAt: null, error: '', errorCode: '', clockOff: false, device: null, skipped: [], progress: null, cloudRows: 0, held: 0, floor: 0 });
   assert.equal(a.sync.linked(), false);
   assert.equal(a.sync.linkCode(), '');
   await a.store.putProduct(TOTE);

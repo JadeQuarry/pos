@@ -40,7 +40,7 @@ function ready(withSheet) {
   const g = loadScript({ extra: '\n' + TOOL, expose: ['planFollowTmp'] });
   g.api.setup();
   assert.equal(ask(g, { op: 'join', invite: g.props.KEY, device: D1, name: '櫃台' }).ok, true);
-  g.sheets['裝置-POS'].cells.find((r, n) => n > 0 && r[8] === D1.id)[0] = true;
+  Object.assign(g.sheets['裝置-POS'].cells.find((r, n) => n > 0 && r[9] === D1.id), { 0: true, 3: '管理' });
   push(g, [product('a', '帆布提袋', { price: 350 }), product('b', '束口收納袋', { promoId: 'p1' }), product('c', '隨行杯'), promo('p1', '買二送一')]);
   if (withSheet !== false) g.api.productsRefresh();
   return g;

@@ -1311,3 +1311,8 @@ html:not([data-ready]) #app { visibility: hidden; }
 #wsList .row-meta > *, #salesList .row-meta > * { margin: 0 8px 0 0; }
 #wsList .row { display: flex; }
 #wsList .row-main { flex: 1; width: auto; min-width: 0; }
+
+/* 權限：收銀的裝置把管理才有的收起來（按鍵自己的 hidden 照舊，這裡只多藏不多顯示） */
+body:not(.cashier) .cashier-only { display: none !important; }
+body.cashier .admin-only { display: none !important; }
+.line-price.fixed { display: inline-flex; align-items: center; text-decoration: none; }

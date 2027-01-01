@@ -225,6 +225,11 @@ export function backEntries(sale) {
   return out;
 }
 
+// 收銀裝置可以上傳的：還沒作廢、沒有自訂品項（金額是自己打的）的零售交易（小程式的 cashierMaySend 也是這樣看）。
+export function cashierMaySend(sale) {
+  return !isWholesale(sale) && !sale.voided && sale.items.every(function (it) { return !!it.productId; });
+}
+
 // 庫存 ＝ 最後一次填的數量 − 之後賣出的（不論後來有沒有作廢；退貨單是負的，等於加回來）＋ 之後作廢、在單裡退貨而放回來的。
 // 賣出、作廢、退貨各自依發生的時間算，所以不管資料到達的先後，各台算出來都一樣。
 // stock：{ base, baseAt }；sales：交易（只會用到晚於 baseAt 的）；voided：backEntries 的清單。

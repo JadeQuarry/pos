@@ -33,7 +33,7 @@ function ready(withProblems) {
   const g = loadScript({ extra: TOOL, expose: ['tryProblemsTmp'] });
   g.api.setup();
   assert.equal(ask(g, { op: 'join', invite: g.props.KEY, device: D1, name: '櫃台' }).ok, true);
-  g.sheets['裝置-POS'].cells.find((r, n) => n > 0 && r[8] === D1.id)[0] = true;
+  Object.assign(g.sheets['裝置-POS'].cells.find((r, n) => n > 0 && r[9] === D1.id), { 0: true, 3: '管理' });
   assert.equal(ask(g, { op: 'sync', device: D1, since: 0, limit: 1, docs: [productDoc(TOTE)] }).ok, true);
   g.api.productsRefresh();
   if (withProblems) {

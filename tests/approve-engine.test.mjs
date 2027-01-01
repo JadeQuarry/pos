@@ -108,7 +108,7 @@ test('新裝置申請：顯示核對碼等待核准；這時不算已連結、�
   const b = await device(w);
   const got = await b.sync.request(CODE, { name: '  新平板\n ' });
   assert.deepEqual(got, { state: 'pending', check: '4821', rows: 0 });
-  assert.deepEqual(b.sync.access(), { state: 'waiting', check: '4821', name: '新平板', rows: 0, floor: 0 });
+  assert.deepEqual(b.sync.access(), { role: 'admin', state: 'waiting', check: '4821', name: '新平板', rows: 0, floor: 0 });
   assert.equal(b.sync.linked(), false);
   assert.equal(b.sync.status().state, 'off');
   assert.equal(b.sync.status().device, null);
@@ -174,7 +174,7 @@ test('擁有人打勾之後：這台問到「已核准」，知道雲端有幾�
   assert.equal(b.config().invite, KEY);
   w.cloud.approve(b.config().deviceId);
   await b.fire();
-  assert.deepEqual(b.sync.access(), { state: 'granted', check: b.config().check, name: '新平板', rows: w.cloud.rows.length, floor: 0 });
+  assert.deepEqual(b.sync.access(), { role: 'admin', state: 'granted', check: b.config().check, name: '新平板', rows: w.cloud.rows.length, floor: 0 });
   assert.equal(b.sync.linked(), false, '還沒按完成連結');
   assert.equal(b.timers.length, 0, '核准之後不用再問');
   assert.equal(b.config().invite, undefined);
@@ -183,7 +183,7 @@ test('擁有人打勾之後：這台問到「已核准」，知道雲端有幾�
   assert.equal(st.state, 'idle');
   assert.deepEqual(st.device, { no: 2, code: 'B' });
   assert.equal(b.sync.linked(), true);
-  assert.deepEqual(b.sync.access(), { state: 'none', check: '', name: '新平板', rows: 0, floor: 0 });
+  assert.deepEqual(b.sync.access(), { role: 'admin', state: 'none', check: '', name: '新平板', rows: 0, floor: 0 });
   assert.deepEqual((await b.store.getAllProducts()).map((p) => p.name), ['帆布提袋']);
   const cfg = b.config();
   assert.deepEqual(Object.keys(cfg).sort(), ['code', 'dep', 'deviceId', 'fresh', 'name', 'no', 'secret', 'v'].sort());
@@ -218,7 +218,7 @@ test('擁有人刪掉等待中的那一列：這台顯示申請已被移除，�
   assert.equal(b.timers.length, 0);
   assert.equal(w.cloud.devices.length, 0);
   const again = await b.sync.reapply();
-  assert.deepEqual(again, { state: 'waiting', check: '7730', name: '新平板', rows: 0, floor: 0 });
+  assert.deepEqual(again, { role: 'admin', state: 'waiting', check: '7730', name: '新平板', rows: 0, floor: 0 });
   assert.equal(w.cloud.devices.length, 1);
   assert.deepEqual(b.timers.map((t) => t.ms), [5000]);
 });
@@ -281,7 +281,7 @@ test('重新開啟 App：等待中的接著問；已核准還沒按完成的維�
   const check = b.config().check;
   const again = await device(w, b);
   await again.sync.start();
-  assert.deepEqual(again.sync.access(), { state: 'waiting', check: check, name: '新平板', rows: 0, floor: 0 });
+  assert.deepEqual(again.sync.access(), { role: 'admin', state: 'waiting', check: check, name: '新平板', rows: 0, floor: 0 });
   assert.deepEqual(again.timers.map((t) => t.ms), [0]);
   w.cloud.approve(again.config().deviceId);
   await again.fire();

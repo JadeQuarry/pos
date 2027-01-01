@@ -27,7 +27,7 @@ function ready() {
   const g = loadScript({ extra: '\n' + TOOL, expose: ['tryTicketsTmp'] });
   g.api.setup();
   ask(g, { op: 'join', invite: g.props.KEY, device: { id: D1.id, secret: D1.secret, t: '', name: '櫃台' } });
-  g.sheets['裝置-POS'].cells.find((r, n) => n > 0 && r[8] === D1.id)[0] = true;
+  Object.assign(g.sheets['裝置-POS'].cells.find((r, n) => n > 0 && r[9] === D1.id), { 0: true, 3: '管理' });
   g.ticket = ask(g, { op: 'hello', device: { id: D1.id, secret: D1.secret, t: '' } }).t;
   assert.match(g.ticket, /^[0-9a-f]{32}$/);
   g.ui.logs.length = 0;
