@@ -1422,3 +1422,9 @@ html:not([data-ready]) #app { visibility: hidden; }
 body:not(.cashier) .cashier-only { display: none !important; }
 body.cashier .admin-only { display: none !important; }
 .line-price.fixed { display: inline-flex; align-items: center; text-decoration: none; }
+
+/* iPhone、iPad 的日期格會照自己的寬度撐開、字偏上：拿掉系統的外框，才會照我們給的寬度。別的裝置不用，也不會套用到。 */
+@supports (-webkit-touch-callout: none) {
+  input[type="date"] { -webkit-appearance: none; appearance: none; display: flex; align-items: center; min-width: 0; max-width: 100%; }
+  input[type="date"]::-webkit-date-and-time-value { margin: 0; text-align: inherit; }
+}
