@@ -1,7 +1,7 @@
 // 多台共用的規則：連結碼、每一份資料的格式、庫存怎麼從交易算出來。
 // 純邏輯，不碰畫面、資料庫與網路；裝置與雲端小程式用的是同一套格式。
 
-import { cleanDeviceName, DEVICE_NAME_MAX, isWholesale, isSettled, wholesaleBill } from './core.js';
+import { cleanDeviceName, DEVICE_NAME_MAX, isWholesale, isReturn, isSettled, wholesaleBill } from './core.js';
 
 export const MAX_DOC_CHARS = 200000;   // 一份資料轉成文字後的上限
 export const PUSH_LIMIT = 100;         // 一次最多上傳幾份
@@ -91,7 +91,7 @@ export function stockDoc(productId, stock) {
   };
 }
 
-// 交易：會變的只有作廢與批發的收款退貨，修改時間是這幾個時間裡最晚的。
+// 交易：會變的只有作廢與批發的結清，修改時間是這幾個時間裡最晚的。
 export function saleStamp(sale) {
   const at = sale.voided && sale.voidedAt ? sale.voidedAt : sale.time;
   return isWholesale(sale) && sale.settle && sale.settle.at > at ? sale.settle.at : at;
@@ -100,18 +100,23 @@ export function saleStamp(sale) {
 export function saleDoc(sale) {
   return {
     k: 'sale', i: sale.id, a: saleStamp(sale), v: sale,
-    s: str(sale.no) + ' $' + sale.total + (isWholesale(sale) ? wholesaleText(sale) : '') + saleSuffix(sale)
+    s: str(sale.no) + ' ' + dollars(sale.total) + (isWholesale(sale) ? wholesaleText(sale) : '') + saleSuffix(sale)
   };
 }
 
-// 批發交易的摘要：公司、退貨、收了沒有。
-function wholesaleText(sale) {
-  const bill = wholesaleBill(sale);
-  return ' 批發 ' + sale.wholesale.vendorName + (bill.backTotal > 0 ? ' 退貨 $' + bill.backTotal : '') +
-    (isSettled(sale) ? ' 已結帳 實收 $' + bill.paid : ' 未收 $' + bill.left);
+// 摘要裡的金額；退貨單是負的。
+function dollars(n) {
+  return (n < 0 ? '-$' : '$') + Math.abs(n);
 }
 
-// 兩份收款紀錄（sale.settle），x 是不是比 y 晚改。同一時間改的以已結帳的為準，再一樣就比內容：各台都會選到同一份。
+// 批發交易的摘要：出貨還是退貨、哪一家公司、結清了沒有。單裡退的貨只有 1.8.0 記的單才有。
+function wholesaleText(sale) {
+  const bill = wholesaleBill(sale);
+  return (isReturn(sale) ? ' 退貨 ' : ' 出貨 ') + sale.wholesale.vendorName + (bill.backTotal > 0 ? ' 單裡退貨 $' + bill.backTotal : '') +
+    (isSettled(sale) ? ' 已結清' : ' 未結清 ' + dollars(bill.left));
+}
+
+// 兩份收款紀錄（sale.settle），x 是不是比 y 晚改。同一時間改的以已結清的為準，再一樣就比內容：各台都會選到同一份。
 // 小程式封存時用同一條規則（apps-script/Code.gs 的 laterSettle）。
 export function laterSettle(x, y) {
   if (x.at !== y.at) return x.at > y.at;
@@ -186,14 +191,14 @@ function byProduct(items) {
   return order.map(function (p) { return { p: p, q: sum[p] }; });
 }
 
-// 作廢要放回庫存的品項：批發已經退回來的就不再算一次。
+// 作廢要放回庫存的品項：1.8.0 在單裡已經退回來的就不再算一次。
 export function leftItems(sale) {
   const back = isWholesale(sale) ? wholesaleBill(sale).back : [];
   return (sale.items || []).map(function (it, n) { return { productId: it.productId, qty: it.qty - (back[n] || 0) }; });
 }
 
-// 批發某一次退貨（settle.log 的一筆）放回庫存的品項；改少的是負數。
-export function returnedItems(sale, one) {
+// 1.8.0 在單裡退的某一次（settle.log 的一筆）放回庫存的品項；改少的是負數。
+function returnedItems(sale, one) {
   return one.back.map(function (b) { return { productId: sale.items[b.n].productId, qty: b.q }; });
 }
 
@@ -202,7 +207,7 @@ export function voidedEntry(sale) {
   return { id: sale.id, t: sale.time, v: sale.voidedAt, items: byProduct(leftItems(sale)) };
 }
 
-// 這筆交易所有放回庫存的紀錄，寫法和 voidedEntry 一樣：批發的每一次退貨（v 是退貨的時間），以及作廢。
+// 這筆交易所有放回庫存的紀錄，寫法和 voidedEntry 一樣：1.8.0 在單裡的每一次退貨（v 是退貨的時間），以及作廢。
 export function backEntries(sale) {
   const out = [];
   if (isWholesale(sale)) {
@@ -215,7 +220,7 @@ export function backEntries(sale) {
   return out;
 }
 
-// 庫存 ＝ 最後一次填的數量 − 之後賣出的（不論後來有沒有作廢）＋ 之後作廢、批發退貨而放回來的。
+// 庫存 ＝ 最後一次填的數量 − 之後賣出的（不論後來有沒有作廢；退貨單是負的，等於加回來）＋ 之後作廢、在單裡退貨而放回來的。
 // 賣出、作廢、退貨各自依發生的時間算，所以不管資料到達的先後，各台算出來都一樣。
 // stock：{ base, baseAt }；sales：交易（只會用到晚於 baseAt 的）；voided：backEntries 的清單。
 export function stockAfter(stock, sales, voided, productId) {

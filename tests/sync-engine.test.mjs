@@ -628,11 +628,12 @@ function dropMeta(d, key) {
 test('更新到認得新資料的版本：已連結的裝置把雲端的資料從頭再收一次，補上舊版當時看不懂而略過的；之後不再重收', async () => {
   const w = world();
   const { a, b } = await linkedPair(w);
-  assert.equal(await a.store.getMeta('sync:schema'), 3, '新連結的裝置直接記下這一版的記號');
+  assert.equal(await a.store.getMeta('sync:schema'), 4, '新連結的裝置直接記下這一版的記號');
   w.clock.now += 1000;
   await a.store.setMeta('productOrder', ['b', 'a'], w.clock.now);
+  const back = await a.store.createSale({ cart: addProduct(emptyCart(), TOTE), time: w.clock.now, wholesale: { vendorId: 'v1', vendorName: '阿明商行', shipDay: '2026-12-30', isReturn: true } });
   await a.sync.syncNow();
-  // 模擬 B 當時還是舊版：那一列已經收過（進度在最後面）但看不懂、沒有套用；設定裡也沒有新版的記號。
+  // 模擬 B 當時還是舊版：那幾列已經收過（進度在最後面）但看不懂、沒有套用；設定裡也沒有新版的記號。
   await b.store.setCursor(w.cloud.rows.length);
   await dropMeta(b, 'sync:schema');
   assert.equal(await b.store.getMeta('productOrder', null), null);
@@ -641,7 +642,8 @@ test('更新到認得新資料的版本：已連結的裝置把雲端的資料�
   await updated.sync.start();
   await updated.fire();
   assert.deepEqual(await updated.store.getMeta('productOrder'), ['b', 'a']);
-  assert.equal(await updated.store.getMeta('sync:schema'), 3);
+  assert.ok((await updated.store.getAllSales()).some((s) => s.id === back.id), '批發的退貨單（1.8.0 會略過）也補收到');
+  assert.equal(await updated.store.getMeta('sync:schema'), 4);
   assert.equal(await updated.store.getCursor(), w.cloud.rows.length);
   assert.deepEqual(await snapshot(updated), await snapshot(a), '重收一次不會把資料弄亂');
 

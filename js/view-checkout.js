@@ -30,7 +30,7 @@ function saveCart(cart) {
   try { localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart)); } catch (e) { /* 存不了就只留在記憶體 */ }
 }
 
-// 收銀模式：{ wholesale 是不是批發, vendorId 公司（空白是還沒選）, shipDay 自己選的出貨日（空白是今天） }
+// 收銀模式：{ wholesale 是不是批發, vendorId 公司（空白是還沒選）, shipDay 自己選的出貨日或退貨日（空白是今天） }
 function modeOf(wholesale) {
   return { wholesale: wholesale, vendorId: '', shipDay: '' };
 }
@@ -79,7 +79,7 @@ export function initCheckout(ctx) {
     return ctx.state.vendors.filter(function (v) { return v.id === mode.vendorId; })[0] || null;
   }
 
-  // 沒有自己選出貨日就是今天：一直停在批發、放著過了一夜，也會跟著換成新的一天。
+  // 沒有自己選日期就是今天：一直停在批發、放著過了一夜，也會跟著換成新的一天。
   function shipDayNow() {
     return mode.shipDay || dayKey(Date.now());
   }
@@ -89,7 +89,7 @@ export function initCheckout(ctx) {
     return mode.wholesale ? wholesalePrice(product, mode.vendorId) : product.price;
   }
 
-  // 最上面的「零售／批發」、「更多」裡的切換鍵，以及收銀頁選公司和出貨日的那一列。
+  // 最上面的「零售／批發」、「更多」裡的切換鍵，以及收銀頁選公司和日期的那一列、最下面的鍵。
   function renderMode() {
     const name = mode.wholesale ? '批發' : '零售';
     const chip = $('#modeChip');
@@ -99,8 +99,10 @@ export function initCheckout(ctx) {
     $all('#saleMode button').forEach(function (b) {
       b.setAttribute('aria-pressed', (b.getAttribute('data-mode') === 'wholesale') === mode.wholesale ? 'true' : 'false');
     });
-    $('#wsBar').hidden = !mode.wholesale;
-    $('#payLabel').textContent = mode.wholesale ? '出貨' : '結帳';
+    document.body.classList.toggle('wholesale', mode.wholesale);   // 各頁的優惠跟著藏起來（見 app.css）
+    $('#wsBar').hidden = $('#wsPay').hidden = !mode.wholesale;
+    $('#btnPay').hidden = mode.wholesale;
+    $('#cartEmpty').textContent = mode.wholesale ? '選公司，刷條碼或點「選商品」，再按「出貨」或「退貨」。' : '刷條碼，或點「選商品」開始結帳。';
     showVendorMenu(mode.vendorId, '請選擇');
     wsShipDay.value = shipDayNow();
   }
@@ -139,46 +141,51 @@ export function initCheckout(ctx) {
     else renderMode();
   });
 
-  // 放著過了一夜再回來：畫面上的出貨日換成新的一天。
+  // 放著過了一夜再回來：畫面上的日期換成新的一天。
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'visible') renderMode();
   });
 
-  // 批發出貨：不收錢，記成未收。
-  async function ship() {
+  // 批發的「出貨」「退貨」：清單記成一張單，不收錢。確認時可以順便勾「已結清」，沒勾就先記未結清。
+  async function ship(isReturn) {
     const vendor = vendorNow();
     if (!vendor) { toast('請先選公司', 'warn'); wsVendor.focus(); return; }
     if (shipping) return;
     shipping = true;
+    const verb = isReturn ? '退貨' : '出貨';
     const shipDay = shipDayNow();
     try {
       const sold = cart;
       const totals = priceCart(sold, null, {});
-      const yes = await confirmBox({
-        title: '出貨給「' + vendor.name + '」？',
-        message: '出貨日 ' + shipDay + '\n合計 ' + money(totals.total) + '，先記成未收。',
-        okText: '確定出貨'
+      const answer = await confirmBox({
+        title: isReturn ? '「' + vendor.name + '」退貨？' : '出貨給「' + vendor.name + '」？',
+        message: verb + '日 ' + shipDay + '\n' + totals.qty + ' 件，合計 ' + money(totals.total),
+        check: { text: '已結清', hint: '沒勾就先記「未結清」，之後在紀錄頁勾。' },
+        okText: '確定' + verb
       });
-      if (!yes) return;
+      if (!answer) return;
       const sale = await ctx.store.createSale({
         cart: sold,
         time: Date.now(),
-        wholesale: { vendorId: vendor.id, vendorName: vendor.name, shipDay: shipDay },
+        wholesale: { vendorId: vendor.id, vendorName: vendor.name, shipDay: shipDay, isReturn: isReturn, settled: answer.checked },
         loc: ctx.currentLoc(),
         deviceName: ctx.sync.access().name
       });
       cart = emptyCart();
       setMode(modeOf(true));   // 還是批發；公司要重新選，免得下一張沿用這一家的價錢
       beep('ok');
-      toast('已出貨給「' + vendor.name + '」，' + money(sale.total) + ' 未收');
+      toast((isReturn ? '「' + vendor.name + '」已退貨，' : '已出貨給「' + vendor.name + '」，') + money(totals.total) + (answer.checked ? ' 已結清' : ' 未結清'));
       ctx.afterSale(sale);
     } catch (e) {
       beep('error');
-      toast('出貨失敗：' + e.message, 'error');
+      toast(verb + '失敗：' + e.message, 'error');
     } finally {
       shipping = false;
     }
   }
+
+  $('#btnShip').addEventListener('click', function () { ship(false); });
+  $('#btnReturn').addEventListener('click', function () { ship(true); });
 
   // ---------- 清單 ----------
 
@@ -236,10 +243,9 @@ export function initCheckout(ctx) {
       ]));
     });
     $('#cartEmpty').hidden = pricing.count > 0;
-    $('#cartQty').textContent = pricing.qty + ' 件';
-    $('#cartTotal').textContent = money(pricing.total);
-    $('#btnPay').disabled = pricing.count === 0;
-    $('#btnClear').disabled = pricing.count === 0;
+    $('#cartQty').textContent = $('#wsQty').textContent = pricing.qty + ' 件';
+    $('#cartTotal').textContent = $('#wsTotal').textContent = money(pricing.total);
+    ['#btnPay', '#btnShip', '#btnReturn', '#btnClear'].forEach(function (id) { $(id).disabled = pricing.count === 0; });
     renderPromo(pricing);
     saveCart(cart);
     markPicked();
@@ -327,7 +333,6 @@ export function initCheckout(ctx) {
 
   $('#btnPay').addEventListener('click', function () {
     if (cart.lines.length === 0) return;
-    if (mode.wholesale) { ship(); return; }
     ctx.pay.open(cart, function (sale) {
       cart = emptyCart();
       render();

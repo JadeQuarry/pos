@@ -37,8 +37,9 @@ export function clear(el) {
   while (el.firstChild) el.removeChild(el.firstChild);
 }
 
+// 負的（批發的退貨）把減號寫在最前面，用比較寬、和數字等高的那個減號。
 export function money(n) {
-  return '$' + formatMoney(n);
+  return (n < 0 ? '\u2212' : '') + '$' + formatMoney(Math.abs(n));
 }
 
 // 真正要「送出」的 Enter。用注音等輸入法選字時按的 Enter 不算。
@@ -110,17 +111,23 @@ export function toast(message, kind) {
 
 // ---------- 確認框 ----------
 
+// opts.check：多一個勾選框 { text, hint }，每次打開都是沒勾的；這時按確定回傳的是 { checked }，取消一樣是 false。
 export function confirmBox(opts) {
   return new Promise(function (resolve) {
     const dlg = $('#dlgConfirm');
+    const box = $('#confirmCheckBox');
     const ok = $('#btnConfirmOk');
     const cancel = $('#btnConfirmCancel');
     let result = false;
     $('#confirmTitle').textContent = opts.title;
     $('#confirmMessage').textContent = opts.message || '';
+    $('#confirmCheck').hidden = !opts.check;
+    $('#confirmCheckText').textContent = opts.check ? opts.check.text : '';
+    $('#confirmCheckHint').textContent = opts.check ? opts.check.hint : '';
+    box.checked = false;
     ok.textContent = opts.okText || '確定';
     ok.className = opts.danger ? 'btn danger' : 'btn primary';
-    function onOk() { result = true; closeDialog(dlg); }
+    function onOk() { result = opts.check ? { checked: box.checked } : true; closeDialog(dlg); }
     function onCancel() { closeDialog(dlg); }
     function onClose() {
       ok.removeEventListener('click', onOk);

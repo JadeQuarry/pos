@@ -1,4 +1,5 @@
-// 封存前後的一致性：用亂數產生一長串操作（三台裝置各自賣、批發出貨、收款退貨、作廢、改庫存、有時同步有時不同步），
+// 封存前後的一致性：用亂數產生一長串操作（三台裝置各自賣、批發出貨與退貨、結清、作廢、改庫存、有時同步有時不同步；
+// 另外還有一台沒更新的 1.8.0，在出貨單裡退貨、只收一部分），
 // 然後封存，檢查：每一台的庫存和封存前一樣；之後才加入的新裝置算出來的庫存也一樣；繼續操作之後各台仍然一致。
 // 亂數是固定種子的，所以每次跑的內容都一樣；哪一組失敗，訊息裡會寫種子。
 process.env.TZ = 'Asia/Taipei';
@@ -11,7 +12,8 @@ import { openStore } from '../js/store.js';
 import { emptyCart, addProduct, wholesaleBill, dayKey } from '../js/core.js';
 import { createSync } from '../js/sync.js';
 import { formatLinkCode } from '../js/sync-core.js';
-import { createCloud } from './mock-cloud.mjs';
+import { createCloud, gs } from './mock-cloud.mjs';
+import { doc180 } from './wholesale-180.mjs';
 
 const DEP = 'AKfycb' + 'x1B2c3D4e5F6g7H8i9J0'.repeat(3);
 const KEY = 'testkeyTESTKEY0123456789';
@@ -67,18 +69,21 @@ async function act(r, w, d) {
     let cart = emptyCart();
     const lines = r.int(1, 3);
     for (let n = 0; n < lines; n++) cart = addProduct(cart, r.pick(products), r.int(1, 3));
-    const wholesale = r.chance(0.5) ? { vendorId: 'v1', vendorName: '阿明商行', shipDay: dayKey(w.clock.now) } : null;
+    const wholesale = r.chance(0.5) ? { vendorId: 'v1', vendorName: '阿明商行', shipDay: dayKey(w.clock.now), isReturn: r.chance(0.3), settled: r.chance(0.2) } : null;
     await d.store.createSale({ cart, payMethod: '現金', paid: 1000000, time: w.clock.now, wholesale });
   } else if (roll < 0.7) {
     if (live.length > 0) await d.store.voidSale(r.pick(live).id, w.clock.now);
   } else if (roll < 0.88) {
-    // 批發的收款退貨：可能是改前面登記過的，也可能多退或少退；有時候只退貨、只收一部分。
+    // 批發的結清，或改回未結清。出貨單有一半是那台 1.8.0 登記的：在單裡退貨、只收一部分、差額不收，直接傳到雲端。
     const open = live.filter((s) => s.wholesale);
     if (open.length > 0) {
       const sale = r.pick(open);
-      const back = sale.items.map((it) => r.int(0, it.qty));
-      const due = sale.total - sale.items.reduce((sum, it, n) => sum + it.price * back[n], 0);
-      await d.store.settleSale(sale.id, { back, paid: r.pick([0, due, due, r.int(0, due)]), waive: r.chance(0.5) }, w.clock.now);
+      if (sale.qty > 0 && r.chance(0.5)) {
+        const back = sale.items.map((it) => r.int(0, it.qty));
+        const due = sale.total - sale.items.reduce((sum, it, n) => sum + it.price * back[n], 0);
+        const doc = doc180(sale, r.pick([0, due, due, r.int(0, due)]), back, r.chance(0.5), w.clock.now);
+        w.cloud.rows.push(gs.docToRow(w.cloud.rows.length + 1, 't', 'Z', doc).map(String));
+      } else await d.store.settleSale(sale.id, r.chance(0.7), w.clock.now);
     }
   } else if (roll < 0.96) {
     const tracked = products.filter((p) => p.stock !== null && p.stock !== undefined);

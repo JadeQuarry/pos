@@ -8,7 +8,7 @@ import { buildSale, settleNext, stockChanges, dayKey, uid, isWholesale } from '.
 import { priceCart, isPromo } from './promo.js';
 import { isProductRecord, isSaleRecord } from './csv.js';
 import {
-  productDoc, stockDoc, saleDoc, promoDoc, settingDoc, tombDoc, isDoc, stockAfter, voidedEntry, backEntries, leftItems, returnedItems, laterSettle, saleStamp, isVendorKey, isVendorValue
+  productDoc, stockDoc, saleDoc, promoDoc, settingDoc, tombDoc, isDoc, stockAfter, voidedEntry, backEntries, leftItems, laterSettle, saleStamp, isVendorKey, isVendorValue
 } from './sync-core.js';
 
 const STORE_NAMES = ['products', 'sales', 'meta'];
@@ -143,7 +143,7 @@ function makeStore(db) {
     return row ? row.value : undefined;
   }
 
-  // 這台結帳（sign −1）或作廢、批發退貨（sign ＋1）時改庫存；at 是發生的時間。
+  // 這台結帳（sign −1）或作廢（sign ＋1）時改庫存；at 是發生的時間。退貨單的數量是負的，剛好反過來。
   // 沒連結：直接加減。連結後：只有發生在「最後一次盤點」之後的才算——和套用別台資料時是同一條規則，
   // 這樣就算某一台的時鐘比較快，各台算出來的庫存還是一樣。
   async function applyStock(tx, items, sign, at) {
@@ -185,7 +185,7 @@ function makeStore(db) {
     return row;
   }
 
-  // 「sync:voided」：作廢過的交易與批發的退貨，重算庫存時用（見 sync-core.js 的 backEntries）。
+  // 「sync:voided」：作廢過的交易，以及 1.8.0 在出貨單裡退的貨，重算庫存時用（見 sync-core.js 的 backEntries）。
   async function rebuildVoided(tx) {
     const sales = await request(tx.objectStore('sales').getAll());
     const voided = [];
@@ -194,7 +194,7 @@ function makeStore(db) {
     return sales;
   }
 
-  // 這台剛作廢、或登記了退貨的那一筆：清單裡換成最新的。
+  // 這台剛作廢的那一筆：清單裡換成最新的。
   async function keepBack(tx, sale) {
     if (!syncDevice) return;
     const list = ((await metaValue(tx, 'sync:voided')) || []).filter(function (e) { return e.id !== sale.id; });
@@ -253,7 +253,7 @@ function makeStore(db) {
     },
 
     // 配發當日流水號、寫入交易、扣庫存，三件事同進同退。
-    // input.wholesale：批發才有，{ vendorId, vendorName, shipDay }；批發不套用優惠。
+    // input.wholesale：批發才有，內容見 core.js 的 buildSale；批發不套用優惠。退貨單的數量是負的，扣庫存就變成加回去。
     // input：{ cart, payMethod, paid, time, promo, markedIds, loc, deviceName }（deviceName：這台當下的名稱，記下是哪一台結帳的）
     // promo 是目前開著的優惠（沒有就省略），markedIds 是標記了它的商品編號；折扣在這裡重算，不信任畫面傳來的金額。
     createSale: function (input) {
@@ -273,7 +273,7 @@ function makeStore(db) {
         meta.put({ key: seqKey, value: seq });
         tx.objectStore('sales').put(sale);
         await applyStock(tx, sale.items, -1, sale.time);
-        mark(tx, 'sale', sale.id, sale.time);
+        mark(tx, 'sale', sale.id, saleStamp(sale));
         return sale;
       });
     },
@@ -294,23 +294,18 @@ function makeStore(db) {
       });
     },
 
-    // 批發的收款與退貨，input 見 core.js 的 settleNext。退回來的加回庫存。作廢的不能改。
-    // input.from：填的人看到的是哪一份（settle.at，可省略）；和現在的不同就不存，免得拿舊的數字蓋掉別台剛收的錢。
-    settleSale: function (id, input, time) {
+    // 批發的「已結清」；closed 是 false 就是改回未結清。作廢的不能改。
+    settleSale: function (id, closed, time) {
       return write(async function (tx) {
         const sales = tx.objectStore('sales');
         const sale = await request(sales.get(id));
         if (!sale || !isWholesale(sale)) throw new Error('找不到這筆批發紀錄');
         if (sale.voided) throw new Error('這筆已經作廢');
-        const was = sale.settle;
-        if (input.from !== undefined && input.from !== was.at) throw new Error('這張單剛剛在別台改過，請關掉重新打開再填');
-        const next = settleNext(sale, input, time);
-        if (next === was) return sale;
+        const next = settleNext(sale, closed, time);
+        if (next === sale.settle) return sale;
         sale.settle = next;
         sales.put(sale);
-        if (next.log.length > was.log.length) await applyStock(tx, returnedItems(sale, next.log[next.log.length - 1]), 1, next.at);
-        await keepBack(tx, sale);
-        mark(tx, 'sale', sale.id, next.at);
+        mark(tx, 'sale', sale.id, saleStamp(sale));
         return sale;
       });
     },

@@ -23,7 +23,7 @@ const same = (label, said) => label === said || label.split('（')[0] === said;
 // 使用說明的每一段（<details>）：標題 → 裡面的 HTML。
 function sections(source) {
   const out = {};
-  const re = /<details>\s*<summary>([^<]+)<\/summary>([\s\S]*?)<\/details>/g;
+  const re = /<details[^>]*>\s*<summary>([^<]+)<\/summary>([\s\S]*?)<\/details>/g;
   let m;
   while ((m = re.exec(source))) out[m[1]] = m[2];
   return out;
