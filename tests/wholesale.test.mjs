@@ -6,7 +6,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openStore } from '../js/store.js';
-import { emptyCart, addProduct, addCustomItem, setPrice, wholesalePrice, repriceCart, AREAS, vendorsByArea, findVendors, findWholesale, shipRange, saleNet, wholesaleBill, vendorStock, isReturn, isOwed, isDay } from '../js/core.js';
+import { emptyCart, addProduct, addCustomItem, setPrice, wholesalePrice, repriceCart, AREAS, vendorsByArea, findVendors, findWholesale, shipRange, saleNet, wholesaleBill, vendorStock, isReturn, isOwed, isDay, stageOf } from '../js/core.js';
 import { isSaleRecord, dailySummary, dailySummaryCsv, salesListCsv, salesDetailCsv, parseCsv } from '../js/csv.js';
 import { saleDoc, settingDoc, laterSettle } from '../js/sync-core.js';
 import { gs } from './mock-cloud.mjs';
@@ -119,26 +119,26 @@ test('已結清：出貨、退貨都能按，記下時間；再按一次不會�
   const sale = await shipTwo(store);
   const back = await giveBack(store, T + 1);
   for (const [one, total] of [[sale, 780], [back, -490]]) {
-    const done = await store.settleSale(one.id, true, T + 5000);
+    const done = await store.settleSale(one.id, 'paid', T + 5000);
     assert.deepEqual([done.settle.paidAt, wholesaleBill(done).paid, wholesaleBill(done).left, isOwed(done)], [T + 5000, total, 0, false]);
-    assert.deepEqual((await store.settleSale(one.id, true, T + 9000)).settle, done.settle, '已經是已結清，什麼都不改');
-    const undone = await store.settleSale(one.id, false, T + 9999);
+    assert.deepEqual((await store.settleSale(one.id, 'paid', T + 9000)).settle, done.settle, '已經是已結清，什麼都不改');
+    const undone = await store.settleSale(one.id, 'todo', T + 9999);
     assert.deepEqual([undone.settle.paidAt, wholesaleBill(undone).paid, wholesaleBill(undone).left, isOwed(undone)], [null, 0, total, true]);
     assert.deepEqual(undone.settle.log, [], '和剛出貨的時候一樣，反覆勾也不會愈記愈長');
     assert.ok(isSaleRecord(done) && isSaleRecord(undone));
-    assert.equal((await store.settleSale(one.id, true, T + 12000)).settle.paidAt, T + 12000);
+    assert.equal((await store.settleSale(one.id, 'paid', T + 12000)).settle.paidAt, T + 12000);
   }
   assert.deepEqual([await stockOf(store, 'a'), await stockOf(store, 'c')], [4, 9], '結清不會動到庫存');
   await store.voidSale(sale.id, T + 20000);
-  await assert.rejects(store.settleSale(sale.id, false, T + 30000), /作廢/);
+  await assert.rejects(store.settleSale(sale.id, 'todo', T + 30000), /作廢/);
   const retail = await store.createSale({ cart: addProduct(emptyCart(), CUP), payMethod: '轉帳', time: T });
   assert.equal(retail.wholesale, undefined);
-  await assert.rejects(store.settleSale(retail.id, true, T), /批發/);
+  await assert.rejects(store.settleSale(retail.id, 'paid', T), /批發/);
 });
 
 test('出貨、退貨的時候就勾「已結清」：那張單直接是已結清，時間就是當下；0 元的單也可以', async () => {
   const store = await device(1);
-  const now = Object.assign({ settled: true }, WS);
+  const now = Object.assign({ stage: 'paid' }, WS);
   const sale = await store.createSale({ cart: addProduct(emptyCart(), TOTE), time: T, wholesale: now });
   const back = await store.createSale({ cart: addProduct(emptyCart(), TOTE), time: T + 1, wholesale: Object.assign({ isReturn: true }, now) });
   const free = await store.createSale({ cart: addProduct(emptyCart(), Object.assign({}, TOTE, { price: 0 })), time: T + 2, wholesale: now });
@@ -149,14 +149,33 @@ test('出貨、退貨的時候就勾「已結清」：那張單直接是已結�
   assert.deepEqual((await other.getAllSales()).map((s) => s.settle.paidAt).sort(), [T, T + 1, T + 2]);
 });
 
+test('請款中：還是未結清、金額和經過都不變；可以和待請款、已結清互換；出貨時就能選；不認得的狀態不存', async () => {
+  const store = await fresh();
+  const sale = await shipTwo(store);
+  const asking = await store.settleSale(sale.id, 'asking', T + 10);
+  assert.deepEqual([asking.settle, stageOf(asking), isOwed(asking), wholesaleBill(asking).left, isSaleRecord(asking)],
+    [{ paidAt: null, at: T + 10, log: [], asking: true }, 'asking', true, sale.total, true]);
+  assert.match(saleDoc(asking).s, / 請款中 \$/);
+  const paid = await store.settleSale(sale.id, 'paid', T + 20, 'asking');
+  assert.deepEqual([stageOf(paid), paid.settle.paidAt, 'asking' in paid.settle], ['paid', T + 20, false]);
+  // 畫面上還是舊的狀態時，不會把別台的結清蓋掉；看得到已結清、自己要改回來的可以。
+  await assert.rejects(store.settleSale(sale.id, 'asking', T + 30, 'todo'), /結清/);
+  const again = await store.settleSale(sale.id, 'asking', T + 30, 'paid');
+  assert.deepEqual([stageOf(again), again.settle.paidAt, again.settle.log], ['asking', null, []]);
+  assert.deepEqual((await store.settleSale(sale.id, 'todo', T + 40)).settle, { paidAt: null, at: T + 40, log: [] }, '和以前的未結清一模一樣');
+  await assert.rejects(store.settleSale(sale.id, 'nope', T + 50));
+  const now = await store.createSale({ cart: addProduct(emptyCart(), TOTE, 1), time: T + 60, wholesale: Object.assign({ stage: 'asking' }, WS) });
+  assert.equal(stageOf(now), 'asking');
+});
+
 test('雲端紀錄的摘要：寫出貨還是退貨、哪一家公司、結清了沒有；負的金額把減號寫在最前面', async () => {
   const store = await fresh();
   const sale = await shipTwo(store);
   const back = await giveBack(store, T + 1);
   const text = (s) => saleDoc(s).s.replace(/^\S+ /, '');
-  assert.deepEqual([text(sale), text(back)], ['$780 出貨 阿明商行 未結清 $780', '-$490 退貨 阿明商行 未結清 -$490']);
-  assert.equal(text(await store.settleSale(back.id, true, T + 2)), '-$490 退貨 阿明商行 已結清');
-  assert.equal(doc180(sale, 300, [1, 0], false, T + 3).s.replace(/^\S+ /, ''), '$780 出貨 阿明商行 單裡退貨 $200 未結清 $280');
+  assert.deepEqual([text(sale), text(back)], ['$780 出貨 阿明商行 待請款 $780', '-$490 退貨 阿明商行 待請款 -$490']);
+  assert.equal(text(await store.settleSale(back.id, 'paid', T + 2)), '-$490 退貨 阿明商行 已結清');
+  assert.equal(doc180(sale, 300, [1, 0], false, T + 3).s.replace(/^\S+ /, ''), '$780 出貨 阿明商行 單裡退貨 $200 待請款 $280');
 });
 
 // ---------- 1.8.0 的收款視窗記下來的單 ----------
@@ -170,14 +189,14 @@ test('1.8.0 記的單（單裡退貨、只收一部分、差額不收）照樣�
   assert.equal(await stockOf(store, 'a'), 4, '單裡退的也加回庫存');
   const net = saleNet(some);
   assert.deepEqual([net.total, net.qty, findWholesale([some], '', 'owed').owed], [380, 3, 80]);
-  const done = await store.settleSale(sale.id, true, T + 2000);
+  const done = await store.settleSale(sale.id, 'paid', T + 2000);
   assert.deepEqual([done.settle.paidAt, wholesaleBill(done).paid, wholesaleBill(done).left], [T + 2000, 380, 0]);
-  const undone = await store.settleSale(sale.id, false, T + 3000);
+  const undone = await store.settleSale(sale.id, 'todo', T + 3000);
   assert.deepEqual([undone.settle.paidAt, wholesaleBill(undone).paid, wholesaleBill(undone).left], [null, 300, 80], '之前先收的還在');
   assert.deepEqual(undone.settle.log, some.settle.log);
   const waived = await old(300, [2, 0], true, T + 4000);
   assert.deepEqual([wholesaleBill(waived).waived, wholesaleBill(waived).left, saleNet(waived).total], [80, 0, 300], '不收的差額不算');
-  assert.equal(wholesaleBill(await store.settleSale(sale.id, false, T + 5000)).left, 80);
+  assert.equal(wholesaleBill(await store.settleSale(sale.id, 'todo', T + 5000)).left, 80);
   // 作廢：還沒退的那些才加回來，不會多加。
   await store.voidSale(sale.id, T + 6000);
   assert.deepEqual([await stockOf(store, 'a'), await stockOf(store, 'c')], [5, 10]);
@@ -189,7 +208,7 @@ test('1.8.0 結清之後又在單裡退貨的：改回未結清，收的錢不�
   for (const [paid, back, at] of [[300, null, 1000], [780, null, 2000], [90, [3, 1], 3000]]) {
     await store.applyRemote([doc180(await saleOf(store, sale.id), paid, back, false, T + at)]);
   }
-  const undone = await store.settleSale(sale.id, false, T + 4000);
+  const undone = await store.settleSale(sale.id, 'todo', T + 4000);
   assert.deepEqual([undone.settle.paidAt, wholesaleBill(undone).due, wholesaleBill(undone).paid, isSaleRecord(undone)], [null, 90, 90, true]);
 });
 
@@ -217,7 +236,7 @@ const table = (csv) => { const [head, ...rows] = parseCsv(csv); return rows.map(
 test('交易 CSV：批發多寫公司、單別、日期、結清時間；退貨的數量和金額是負的；每日彙總只算零售', async () => {
   const store = await fresh();
   const sale = await shipTwo(store);
-  await store.settleSale(sale.id, true, T + 60000);
+  await store.settleSale(sale.id, 'paid', T + 60000);
   const back = await giveBack(store, T + 1);
   await store.createSale({ cart: addProduct(emptyCart(), CUP), payMethod: '轉帳', time: T + 2 });
   const sales = await store.getAllSales();
@@ -270,9 +289,12 @@ test('搜尋公司、只看未結清；未結清的總額是出貨減掉退貨�
   assert.deepEqual(findWholesale(all, '阿明', 'owed').list.map((s) => s.id), ['1']);
   assert.deepEqual(findWholesale(all, 'abc', 'all').list.map((s) => s.id), ['6', '5', '2']);
   assert.deepEqual(findWholesale(all, '', 'paid').list.map((s) => s.id), ['6', '3']);
+  all[1].settle.asking = true;
+  const ids = (filter) => findWholesale(all, '', filter).list.map((s) => s.id);
+  assert.deepEqual([ids('owed'), ids('todo'), ids('asking')], [['5', '2', '1'], ['5', '1'], ['2']], '作廢的都不列');
   assert.equal(findWholesale(all.slice(4), '', 'owed').owed, -50, '只剩退貨就是負的');
-  const ids = (from, to, filter) => findWholesale(all, '', filter || 'all', { from, to }).list.map((s) => s.id);
-  assert.deepEqual([ids('2026-12-02', '2026-12-04'), ids('2026-12-05', ''), ids('', '2026-12-01'), ids('', ''), ids('2026-12-02', '2026-12-04', 'owed')],
+  const between = (from, to, filter) => findWholesale(all, '', filter || 'all', { from, to }).list.map((s) => s.id);
+  assert.deepEqual([between('2026-12-02', '2026-12-04'), between('2026-12-05', ''), between('', '2026-12-01'), between('', ''), between('2026-12-02', '2026-12-04', 'owed')],
     [['4', '2', '3'], ['6', '5'], ['1'], ['6', '5', '4', '2', '3', '1'], ['2']], '頭尾兩天都算');
   assert.equal(findWholesale(all, '', 'all', { from: '2026-12-02', to: '2026-12-31' }).owed, 150, '總額只算列出來的');
 });
@@ -300,7 +322,7 @@ test('兩台：公司名單、退貨單、已結清會同步；一台按已結�
   assert.deepEqual([await stockOf(b, 'a'), await stockOf(b, 'c')], [4, 9]);
 
   for (const one of [sale, back]) {
-    await a.settleSale(one.id, true, T + 5000);
+    await a.settleSale(one.id, 'paid', T + 5000);
     await b.voidSale(one.id, T + 3000);
   }
   const fromA = await pushed(a);
@@ -325,9 +347,9 @@ test('結清狀態以比較晚改的為準；這台時鐘比較慢也蓋得過�
   const b = await device(2);
   const sale = await ship(a);
   await b.applyRemote(await pushed(a));
-  await a.settleSale(sale.id, true, T + 90000);
+  await a.settleSale(sale.id, 'paid', T + 90000);
   await b.applyRemote(await pushed(a));
-  await b.settleSale(sale.id, false, T + 10);          // b 的時鐘慢
+  await b.settleSale(sale.id, 'todo', T + 10);          // b 的時鐘慢
   await a.applyRemote(await pushed(b));
   assert.equal((await saleOf(a, sale.id)).settle.paidAt, null);
   assert.ok(saleDoc(await saleOf(a, sale.id)).a > T + 90000);

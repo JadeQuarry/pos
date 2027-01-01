@@ -254,7 +254,7 @@ export function payMethodOf(name) {
 }
 
 // input：{ id, cart, payMethod, paid, time, seq, pricing, loc, wholesale }
-// wholesale：批發才有，{ vendorId, vendorName, shipDay, isReturn 是不是退貨, settled 是不是已經結清 }。
+// wholesale：批發才有，{ vendorId, vendorName, shipDay, isReturn 是不是退貨, stage 現在的狀態（見 STAGES，沒有寫就是待請款） }。
 // 這時不看付款方式與實收；清單上的數量一律是正的，退貨單存的時候才變成負的。
 // pricing 是 priceCart 的結果（沒開優惠可省略）；loc 是結帳當下的位置（沒有可省略）。
 export function buildSale(input) {
@@ -315,7 +315,7 @@ export function buildSale(input) {
   if (ws) {
     sale.wholesale = { vendorId: ws.vendorId, vendorName: cleanVendorName(ws.vendorName), shipDay: ws.shipDay };
     sale.settle = { paidAt: null, at: input.time, log: [] };   // 見下面「批發的結清」
-    if (ws.settled === true) sale.settle = settleNext(sale, true, input.time);
+    if (ws.stage) sale.settle = settleNext(sale, ws.stage, input.time);
   }
   // 是哪一台結帳的：那台當下的名稱。那台還沒有名稱（沒連結，或用以前的版本連結、當時沒取名）就不寫這一欄。
   const deviceName = cleanDeviceName(input.deviceName);
@@ -427,6 +427,18 @@ export function isSettled(sale) {
   return isWholesale(sale) && !!sale.settle && Number.isInteger(sale.settle.paidAt);
 }
 
+// 批發的狀態，照先後排：[代號, 名稱]。待請款和請款中都是「未結清」。
+export const STAGES = [['todo', '待請款'], ['asking', '請款中'], ['paid', '已結清']];
+
+export function stageOf(sale) {
+  if (isSettled(sale)) return 'paid';
+  return sale.settle.asking === true ? 'asking' : 'todo';
+}
+
+export function stageName(stage) {
+  return STAGES.filter(function (s) { return s[0] === stage; })[0][1];
+}
+
 // 還沒結清的批發（作廢的不算）。
 export function isOwed(sale) {
   return isWholesale(sale) && !sale.voided && !isSettled(sale);
@@ -434,7 +446,8 @@ export function isOwed(sale) {
 
 // ---------- 批發的結清 ----------
 //
-// sale.settle：{ paidAt 結清時間（null 是還沒結清）, at 這份紀錄什麼時候改的（各台以比較晚改的為準）, log 每一次的經過 }。
+// sale.settle：{ paidAt 結清時間（null 是還沒結清）, at 這份紀錄什麼時候改的（各台以比較晚改的為準）, log 每一次的經過, asking 是 true 就是請款中（1.14.0 起） }。
+// 沒有 asking 的未結清就是待請款：以前記的單、還沒更新的裝置改過的單都是這樣。
 // log 的每一筆：{ at 時間, paid 這次收了多少（退貨單是負的）, back [{ n 第幾個品項（從 0 起）, q 這次退幾個 }] }。
 // 1.8.0 可以在出貨單裡退貨、分次收款、差額不收；1.9.0 起退貨自己是一張單，只有已結清和未結清，back 一律是空的。
 // 那時候存下來的單照舊要算對，所以下面還是照經過算；庫存也要知道每一次是什麼時候退的：盤點之後才退的，才要加回庫存。
@@ -460,10 +473,20 @@ export function wholesaleBill(sale) {
   return { back: back, backQty: backQty, backTotal: backTotal, due: due, paid: paid, left: closed ? 0 : gap, waived: closed ? gap : 0 };
 }
 
-// 按了「已結清」（closed）或「改回未結清」：算出新的收款紀錄。本來就是那個狀態，回傳原本的那一份。
-export function settleNext(sale, closed, time) {
+// 改成 stage 這個狀態：算出新的收款紀錄。本來就是那個狀態，回傳原本的那一份。
+export function settleNext(sale, stage, time) {
   const was = sale.settle;
-  if (closed === (was.paidAt !== null)) return was;
+  stageName(stage);   // 不認得的狀態在這裡就會出錯，不會存進去
+  if (stage === stageOf(sale)) return was;
+  const closed = stage === 'paid';
+  // 一定比上一次改的晚：這台的時鐘比別台慢時，各台還是會採用這一次。
+  const at = Math.max(time, was.at + 1);
+  const made = function (log) {
+    const next = { paidAt: closed ? time : null, at: at, log: log };
+    if (stage === 'asking') next.asking = true;
+    return next;
+  };
+  if (!closed && was.paidAt === null) return made(was.log);   // 待請款和請款中之間換，帳不變
   // 改回來：結清時（和之後）收的都拿掉；1.8.0 在那之前先收的、在單裡退的留著。
   const log = closed ? was.log : was.log.map(function (one) {
     return one.at < was.paidAt ? one : Object.assign({}, one, { paid: 0 });
@@ -471,9 +494,7 @@ export function settleNext(sale, closed, time) {
   const bill = wholesaleBill(Object.assign({}, sale, { settle: { paidAt: null, log: log } }));
   // 結清：還差的一次收完。改回來時不用收；但 1.8.0 結清之後又在單裡退貨的，先收的可能比應收多，多的要扣掉。
   const moved = closed || Math.abs(bill.paid) > Math.abs(bill.due) ? bill.left : 0;
-  // 一定比上一次改的晚：這台的時鐘比別台慢時，各台還是會採用這一次。
-  const at = Math.max(time, was.at + 1);
-  return { paidAt: closed ? time : null, at: at, log: moved === 0 ? log : log.concat([{ at: at, paid: moved, back: [] }]) };
+  return made(moved === 0 ? log : log.concat([{ at: at, paid: moved, back: [] }]));
 }
 
 // 這筆算多少營業額、幾件：就是合計（退貨單是負的）；1.8.0 在出貨單裡退的、不收了的差額也扣掉。
@@ -498,7 +519,7 @@ export function shipRange(kind, today, from, to) {
   return a && b && a > b ? { from: b, to: a } : { from: a, to: b };
 }
 
-// 紀錄頁的公司清單：名稱找得到 query、狀態符合 filter（'all'、'owed'、'paid'）、出貨日或退貨日在 range 裡（沒給就不限），日期新的在前。
+// 紀錄頁的公司清單：名稱找得到 query、狀態符合 filter（'all'、'owed' 未結清，或 STAGES 的代號）、出貨日或退貨日在 range 裡（沒給就不限），日期新的在前。
 // 作廢的只出現在「全部」。回傳 { list, count, owed, back }：owed 是列出來的這些未結清的金額（出貨減掉退貨），
 // back 是其中退貨的部分（負的），count 是筆數。
 export function findWholesale(sales, query, filter, range) {
@@ -506,8 +527,7 @@ export function findWholesale(sales, query, filter, range) {
     if (!isWholesale(s) || !vendorNamed(s.wholesale.vendorName, query)) return false;
     if (range && ((range.from && s.wholesale.shipDay < range.from) || (range.to && s.wholesale.shipDay > range.to))) return false;
     if (filter === 'owed') return isOwed(s);
-    if (filter === 'paid') return !s.voided && isSettled(s);
-    return true;
+    return filter === 'all' || (!s.voided && stageOf(s) === filter);
   }).sort(function (a, b) {
     return a.wholesale.shipDay === b.wholesale.shipDay ? b.time - a.time : (a.wholesale.shipDay < b.wholesale.shipDay ? 1 : -1);
   });

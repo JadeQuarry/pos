@@ -197,7 +197,7 @@ export function salesListCsv(sales) {
   return toCsv(rows);
 }
 
-// 只算零售（1.14.0 起）：批發看的是出貨日，切到批發在紀錄頁看。
+// 只算零售（1.16.0 起）：批發看的是出貨日，切到批發在紀錄頁看。
 export function dailySummary(sales) {
   const byDay = {};
   sales.filter(function (s) { return !isWholesale(s); }).forEach(function (s) {
