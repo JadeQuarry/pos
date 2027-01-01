@@ -904,10 +904,10 @@ test('店面庫存：同一家的出貨、退貨照品項加總；作廢的、�
   await store.createSale({ cart: addCustomItem(emptyCart(), '少付的差額', 50), time: T, wholesale: Object.assign({ isReturn: true }, WS) });
   const sales = await store.getAllSales();
   assert.deepEqual(vendorStock(sales, 'v1', [TOTE, MUG]), {
-    rows: [{ id: 'a', name: '帆布提袋', out: 7, back: 2, left: 5 }, { id: 'c', name: '隨行杯', out: 2, back: 1, left: 1 }], out: 9, back: 3, left: 6, lastShip: '2026-12-30', perMonth: null
+    rows: [{ id: 'a', name: '帆布提袋', out: 7, back: 2, left: 5 }, { id: 'c', name: '隨行杯', out: 2, back: 1, left: 1 }], out: 9, back: 3, left: 6, outMoney: 1580, backMoney: 490, lastShip: '2026-12-30', perMonth: null
   });
   assert.deepEqual(vendorStock(sales, 'v2', [TOTE]).rows, [{ id: 'a', name: '帆布提袋', out: 7, back: 0, left: 7 }]);
-  assert.deepEqual(vendorStock(sales, 'v9', [TOTE]), { rows: [], out: 0, back: 0, left: 0, lastShip: '', perMonth: null });
+  assert.deepEqual(vendorStock(sales, 'v9', [TOTE]), { rows: [], out: 0, back: 0, left: 0, outMoney: 0, backMoney: 0, lastShip: '', perMonth: null });
 });
 
 test('店面庫存：1.8.0 在出貨單裡退的也算；商品改名用新的，刪掉了用單上的；退得比出貨多是負的', async () => {
@@ -924,7 +924,7 @@ test('估計每月賣出：最後一次出貨之前出的，扣掉到那天為�
   const store = await fresh();
   let n = 0;
   const move = (day, qty, isReturn) => store.createSale({ cart: addProduct(emptyCart(), TOTE, qty), time: T + ++n, wholesale: { vendorId: 'v1', vendorName: '阿明商行', shipDay: day, isReturn } });
-  const pace = async () => { const s = vendorStock(await store.getAllSales(), 'v1', [TOTE]); return [s.lastShip, s.perMonth]; };
+  const pace = async () => { const s = vendorStock(await store.getAllSales(), 'v1', [TOTE]); return [s.lastShip, s.perMonth && s.perMonth.qty]; };
   await move('2026-10-01', 20);
   await move('2026-10-21', 20);
   assert.deepEqual(await pace(), ['2026-10-21', null], '只出貨 2 天');
@@ -937,4 +937,22 @@ test('估計每月賣出：最後一次出貨之前出的，扣掉到那天為�
   assert.deepEqual(await pace(), ['2026-11-30', 24], '最後一次出貨之後才退的，是還沒估進去的那一批');
   await move('2026-11-01', 90, true);
   assert.deepEqual(await pace(), ['2026-11-30', 0], '退得比出貨多，不會是負的');
+});
+
+test('退貨率、每月賣出的金額照單上的單價：退一個貴的，金額的比例比件數高', async () => {
+  const store = await fresh();
+  let n = 0;
+  const move = (day, tote, mug, isReturn) => {
+    let cart = emptyCart();
+    if (tote) cart = addProduct(cart, TOTE, tote);
+    if (mug) cart = addProduct(cart, CUP, mug);
+    return store.createSale({ cart, time: T + ++n, wholesale: { vendorId: 'v1', vendorName: '阿明商行', shipDay: day, isReturn } });
+  };
+  await move('2026-10-01', 2, 8);             // $700 ＋ $720
+  await move('2026-10-16', 2, 0);             // $700
+  await move('2026-10-20', 2, 0, true);       // −$700
+  await move('2026-11-30', 0, 8);             // $720
+  const s = vendorStock(await store.getAllSales(), 'v1', [TOTE, CUP]);
+  assert.deepEqual([s.out, s.back, s.outMoney, s.backMoney], [20, 2, 2840, 700]);
+  assert.deepEqual(s.perMonth, { qty: 5, money: 710 });
 });
