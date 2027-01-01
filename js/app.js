@@ -67,6 +67,24 @@ const syncTickets = {
   }
 };
 
+// 今天做了幾次「有人在用」的快同步（js/sync.js 的 FAST_PER_DAY）。存起來，重開 App 才不會重新算。
+const PACE_STORAGE_KEY = 'pos-sync-pace';
+let paceMemory = null;
+
+const syncPace = {
+  get: function () {
+    try {
+      const value = JSON.parse(localStorage.getItem(PACE_STORAGE_KEY));
+      if (value && typeof value === 'object') return value;
+    } catch (e) { /* 讀不到就用記憶體裡的 */ }
+    return paceMemory;
+  },
+  set: function (value) {
+    paceMemory = value;
+    try { localStorage.setItem(PACE_STORAGE_KEY, JSON.stringify(value)); } catch (e) { /* 存不了：這次開著的期間照算 */ }
+  }
+};
+
 // 同一支手機開好幾個畫面時，讓它們一次只有一個在連雲端（瀏覽器的 Web Locks）。
 // 很舊的瀏覽器沒有這個功能：那就只在各自的畫面裡排隊。最多排 40 秒（一次連線最久 25 秒），
 // 還輪不到就不等了：佔著鎖的那個畫面可能被系統凍住了，同步不能因此停擺。
@@ -153,6 +171,8 @@ async function main() {
     tickets: syncTickets,
     lock: syncLock,
     isOnline: function () { return navigator.onLine !== false; },
+    isVisible: function () { return document.visibilityState === 'visible'; },
+    pace: syncPace,
     // 這台的預設名稱（已連結的舊裝置換到「要核准」的新方式時，寫進試算表給擁有人認）。
     deviceName: function () { return guessDeviceName(navigator.userAgent, navigator.maxTouchPoints); }
   });
@@ -475,6 +495,13 @@ async function main() {
     if (document.visibilityState !== 'visible') return;
     if (sync.linked()) sync.syncNow();
     else sync.checkNow();
+    sync.touch();
+  });
+
+  // 有人在用這台的時候同步得勤一點（約 15 秒一次）；剛打開 App 也算。掃描槍等同鍵盤。
+  sync.touch();
+  ['pointerdown', 'keydown'].forEach(function (type) {
+    document.addEventListener(type, function () { sync.touch(); }, { capture: true, passive: true });
   });
 
   // 點完按鈕或關掉視窗後，焦點常會跑掉；稍等畫面更新完再放回條碼框。

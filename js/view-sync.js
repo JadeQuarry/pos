@@ -189,7 +189,7 @@ function extraNotes(st) {
   return parts.join('');
 }
 
-// 「更多 → 多台共用」最下面那一行。正常時（含每分鐘一次的同步）不寫，上面的「上次同步」已經說了；有事要說才寫。
+// 「更多 → 多台共用」最下面那一行。正常時（含平常自動做的同步）不寫，上面的「上次同步」已經說了；有事要說才寫。
 export function statusLine(st, online) {
   const c = chipOf(st, online);
   const quiet = c.kind === 'ok' || (st.state === 'syncing' && progressText(st) === '');
