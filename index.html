@@ -34,7 +34,7 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.2 18.5a4.4 4.4 0 0 1-.6-8.76 5.6 5.6 0 0 1 10.7 1.3A3.75 3.75 0 0 1 16.9 18.5z"/></svg>
       <span id="syncChipText"></span>
     </button>
-    <button id="todayChip" type="button" aria-label="今日營業額，點一下看紀錄">
+    <button id="todayChip" type="button" aria-label="今日零售營業額，點一下看紀錄">
       <span class="chip-label">今日</span><b id="todayTotal" class="num">$0</b>
     </button>
   </header>
@@ -105,10 +105,6 @@
 
     <!-- 紀錄 -->
     <section id="view-sales" class="view sheet-view" aria-label="紀錄" hidden>
-      <div id="salesMode" class="segments on-leaf admin-only" role="group" aria-label="看哪一種紀錄">
-        <button type="button" data-mode="day" aria-pressed="true">每日交易</button>
-        <button type="button" data-mode="wholesale" aria-pressed="false">公司</button>
-      </div>
       <div id="salesWsPane" hidden>
         <div class="view-head">
           <input id="wsSearch" class="searchbox" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="搜尋公司" aria-label="搜尋公司">
@@ -117,6 +113,19 @@
           <button type="button" data-filter="all" aria-pressed="true">全部</button>
           <button type="button" data-filter="owed" aria-pressed="false">未結清</button>
           <button type="button" data-filter="paid" aria-pressed="false">已結清</button>
+        </div>
+        <div class="ws-bar">
+          <label>出貨、退貨日期<select id="wsDate">
+            <option value="all">全部日期</option>
+            <option value="today">今天</option>
+            <option value="month">本月</option>
+            <option value="last">上個月</option>
+            <option value="custom">自己選日期</option>
+          </select></label>
+        </div>
+        <div id="wsCustom" class="ws-bar" hidden>
+          <label>從<input id="wsFrom" type="date"></label>
+          <label>到<input id="wsTo" type="date"></label>
         </div>
         <div class="sheet">
           <div class="summary-main"><span>未結清 <span id="wsOwedCount">0 筆</span></span><b id="wsOwed" class="num">$0</b></div>
@@ -150,7 +159,7 @@
         <ul id="sumMethods" class="summary-methods"></ul>
       </div>
       <div class="sheet sheet-flush">
-        <p id="salesEmpty" class="sheet-empty" hidden>這一天沒有交易。</p>
+        <p id="salesEmpty" class="sheet-empty" hidden>這一天沒有零售交易。</p>
         <ul id="salesList" class="rows"></ul>
       </div>
       </div>
@@ -213,7 +222,7 @@
             <button type="button" class="btn" data-export="list">下載</button>
           </li>
           <li>
-            <div class="export-text"><b>每日彙總</b><span>每天一列，含各付款方式金額</span></div>
+            <div class="export-text"><b>每日彙總</b><span>只算零售，每天一列，含各付款方式金額</span></div>
             <button type="button" class="btn" data-share="daily" hidden>分享</button>
             <button type="button" class="btn" data-export="daily">下載</button>
           </li>
@@ -382,13 +391,13 @@
             <li>分辨專案價：批發選了公司之後，「商品」頁、「選商品」和收銀的清單會把牌價劃掉，旁邊藍色的就是這家公司的專案價。只有一個價錢、沒有劃掉的，就是照牌價。在清單上自己改過單價的，劃掉的是原本的價錢，改的那個不是藍色。</li>
             <li>出貨、退貨：切到「批發」，在收銀頁選公司和日期（沒選就是今天），刷條碼或點「選商品」，再按「出貨」或「退貨」。出貨會扣庫存，退貨會把庫存加回來。批發不套用優惠，切到批發時優惠會先收起來。</li>
             <li>退貨自己是一張單，金額是負的，不用先找當初那張出貨單。退貨的單價照這家公司的專案價，和當初出貨的不一樣時，點清單上的單價就能改。對方少付的差額，用「自訂品項」打金額再按「退貨」，就會從總額扣掉，不會動到庫存。</li>
-            <li>已結清：按「出貨」「退貨」的時候可以順便勾；沒勾的先記「未結清」，錢算清楚之後到「紀錄 → 公司」勾「已結清」，會記下時間。勾錯了再點一次就能改回來。</li>
+            <li>已結清：按「出貨」「退貨」的時候可以順便勾；沒勾的先記「未結清」，錢算清楚之後在批發的「紀錄」勾「已結清」，會記下時間。勾錯了再點一次就能改回來。</li>
             <li>新增公司：選公司的選單最下面都有「＋ 新增公司」，這一頁的「公司名單」按「管理」也能加，還可以搜尋；要改名稱、地區或刪除，按那家右邊的「修改」。連結多台共用的話，在電腦上打開試算表，用選單「POS 共用 → 商品表 → 新增公司」也可以。</li>
             <li>店面庫存：這一頁的「公司名單」按「管理」，點公司名稱，就看得到它每個品項出貨、退貨各幾個，店面還有幾個。店面庫存是出貨減退貨，店家賣掉的還沒有扣；作廢的單和「自訂品項」不算。</li>
             <li>同一頁最上面可以看出賣得好不好：退貨率越高、越久沒出貨，通常賣得越差。退貨率和每月賣出都以金額為主，高單價的影響比較大；下面的小字是照件數算的。金額照每張單上的單價。「估計每月賣出」是當作再次補貨時前面的貨大致賣完了，用出貨減退貨推估的；店裡還剩很多就先補貨，會估得偏高。出貨滿 3 天、前後滿 28 天才會估。</li>
             <li>公司的地區：新增、修改公司時選縣市，可以不選。名單和選公司的選單會照地區分組，由北到南；名單上方可以只看一個地區。</li>
-            <li>「紀錄 → 公司」可以搜尋公司，也可以只看未結清，最上面是列出來的這些還沒結清的總額（出貨減掉退貨）。</li>
-            <li>營業額算在按「出貨」「退貨」的那一天，付款方式寫「批發」：出貨是加，退貨是扣。錢哪一天結清不影響。</li>
+            <li>切到批發時，「紀錄」列的是各公司的出貨、退貨，可以搜尋公司，也可以只看未結清，或用日期選單只看今天、本月、上個月，或自己選從哪天到哪天；日期是出貨、退貨時選的那一天。最上面是列出來的這些還沒結清的總額（出貨減掉退貨）。</li>
+            <li>切到零售時，「紀錄」只有零售，看不到公司。最上面的「今日」和匯出的「每日彙總」也都只算零售。</li>
             <li>連結多台共用之後，試算表「商品」分頁的「牌價」右邊會多出每家公司一欄，可以整批填專案價；填完一樣要按「把修改送到各台」。</li>
           </ul>
         </details>

@@ -85,8 +85,9 @@ async function seedShipment(page, lines, settle) {
   await showCompanies(page);
 }
 async function showCompanies(page) {
+  await setMode(page, 'wholesale');
   await tab(page, 'sales');
-  await page.locator('#salesMode [data-mode="wholesale"]').click();
+  await waitVisible(page, '#salesWsPane');
 }
 const SHIP = '#btnShip';
 const BACK = '#btnReturn';
@@ -120,9 +121,16 @@ test('最上面一直看得到現在是零售還是批發；「更多」也能�
     assert.ok(await page.locator('#modeChip').isVisible(), name);
   }
   await waitVisible(page, '#wsBar');
+  // 紀錄跟著模式走：批發只有公司，零售只有每日交易，在那一頁切換也馬上換。
   await tab(page, 'sales');
-  await page.locator('#salesMode [data-mode="wholesale"]').click();
-  await waitText(page, '#wsEmpty', '還沒有批發的紀錄。點最上面的「零售」換成「批發」，出貨、退貨之後會列在這裡。');
+  await waitText(page, '#wsEmpty', '還沒有批發的紀錄。出貨、退貨之後會列在這裡。');
+  await waitHidden(page, '#salesDayPane');
+  for (const [mode, seen, gone] of [['retail', '#salesDayPane', '#salesWsPane'], ['wholesale', '#salesWsPane', '#salesDayPane']]) {
+    await page.locator('#modeChip').click();
+    await page.locator('#modeMenu [data-mode="' + mode + '"]').click();
+    await waitVisible(page, seen);
+    await waitHidden(page, gone);
+  }
 
   await page.reload();
   await ready(page);
@@ -569,10 +577,6 @@ test('批發整個流程：選公司換成專案價、留空照牌價；選商�
   assert.equal(await page.locator('#wsShipDay').inputValue(), sale.day);
 
   await tab(page, 'sales');
-  await waitText(page, '#salesList .row-owed', '未結清');
-  await waitText(page, '#salesList .row-cat', '出貨');
-  await waitText(page, '#salesMode [data-mode="wholesale"]', '公司');
-  await page.locator('#salesMode [data-mode="wholesale"]').click();
   await waitText(page, '#wsOwed', '$400');
   await page.locator('#wsSearch').fill('大同');
   await waitCount(page, '#wsList .row', 0);
@@ -633,7 +637,7 @@ test('退貨：選商品按「退貨」自己記一張單，庫存加回來、�
   assert.deepEqual([back.total, back.qty, back.items[0].qty, back.wholesale.shipDay], [-400, -2, -2, today]);
   const stock = async () => (await dbProducts(page)).find((p) => p.id === 'a').stock;
   assert.equal(await stock(), 4, '出貨 3 個、退回 2 個');
-  await waitText(page, '#todayTotal', '$380');
+  await waitText(page, '#todayTotal', '$0');             // 「今日」只算零售
 
   await showCompanies(page);
   await waitText(page, '#wsOwed', '$380');
@@ -641,6 +645,25 @@ test('退貨：選商品按「退貨」自己記一張單，庫存加回來、�
   await waitText(page, '#wsOwedParts', '出貨 $780，退貨 −$400');
   assert.deepEqual([await rowsOf(page, '.row-price'), await rowsOf(page, '.row-ship')], [['−$400', '$780'], ['退貨 ' + today, '出貨 2026-12-25']]);
   await shot(page, '紀錄');
+  // 照出貨、退貨時選的日期篩選，未結清的總額跟著變。
+  const only = async (kind, rows, owed) => {
+    await page.locator('#wsDate').selectOption(kind);
+    await waitText(page, '#wsOwed', owed);
+    assert.deepEqual(await rowsOf(page, '.row-ship'), rows);
+  };
+  await waitHidden(page, '#wsCustom');
+  await only('today', ['退貨 ' + today], '−$400');
+  await page.locator('#wsDate').selectOption('custom');
+  await waitVisible(page, '#wsCustom');
+  await page.locator('#wsFrom').fill('2026-12-20');
+  await page.locator('#wsTo').fill('2026-12-25');
+  await waitText(page, '#wsOwed', '$780');
+  assert.deepEqual(await rowsOf(page, '.row-ship'), ['出貨 2026-12-25']);
+  await shot(page, '篩選日期');
+  await page.locator('#wsTo').fill('2026-12-24');
+  await waitText(page, '#wsEmpty', '沒有符合的紀錄。');
+  await only('all', ['退貨 ' + today, '出貨 2026-12-25'], '$380');
+  await waitHidden(page, '#wsCustom');
   const ticks = page.locator('#wsList .ws-paid');
   await ticks.first().click();
   await lastToast(page, '「阿明商行」退貨 $400 已結清');
@@ -657,24 +680,26 @@ test('退貨：選商品按「退貨」自己記一張單，庫存加回來、�
   await waitText(page, '#wsOwed', '$380');
   assert.equal(await ticks.first().isChecked(), false);
 
-  await page.locator('#salesMode [data-mode="day"]').click();
-  await waitText(page, '#sumTotal', '$380');
-  await waitText(page, '#sumMethods', '批發 $380');
-  await waitText(page, '#salesList .row:first-child .row-cat', '退貨');
+  await setMode(page, 'retail');                         // 零售的紀錄沒有批發的單，也沒有公司
+  await tab(page, 'sales');
+  await waitText(page, '#salesEmpty', '這一天沒有零售交易。');
+  await waitText(page, '#sumTotal', '$0');
+  await waitCount(page, '#salesList .row', 0);
+  await waitHidden(page, '#salesWsPane');
   await shot(page, '每日交易');
-  await page.locator('#salesList .row:first-child .row-main').click();
+  await showCompanies(page);
+  await page.locator('#wsList .row-main').first().click();
   await waitText(page, '#saleTitleText', '退貨明細');
   await waitText(page, '#saleShip', '退貨日 ' + today);
   await waitText(page, '#saleItems li', '帆布提袋$200 × −2−$400');
   await waitText(page, '#saleTotal', '−$400');
   await shot(page, '退貨明細');
   await page.locator('#btnSaleVoid').click();
-  await waitText(page, '#confirmMessage', '營業額會加回這筆 $400，有管庫存的商品會把數量扣掉。 作廢之後不能復原。');
+  await waitText(page, '#confirmMessage', '這家公司的帳會拿掉這筆退貨 $400，有管庫存的商品會把數量扣掉。 作廢之後不能復原。');
   await page.locator('#btnConfirmOk').click();
   await waitHidden(page, '#dlgSale');
-  await waitText(page, '#sumTotal', '$780');
+  await waitText(page, '#wsOwed', '$780');
   assert.equal(await stock(), 2);
-  await page.locator('#salesMode [data-mode="wholesale"]').click();
   await waitCount(page, '#wsList .ws-paid', 1);          // 作廢的不能勾
   await page.locator('#wsList .row-main').first().click();       // 作廢的只能看
   await waitVisible(page, '#dlgSale');
@@ -682,7 +707,7 @@ test('退貨：選商品按「退貨」自己記一張單，庫存加回來、�
   noErrors(page);
 });
 
-test('按「出貨」「退貨」的時候就勾「已結清」：記下來就是已結清；下一張不會跟著勾；只有退貨的那一天營業額是負的', async () => {
+test('按「出貨」「退貨」的時候就勾「已結清」：記下來就是已結清；下一張不會跟著勾', async () => {
   const page = await h.open(PHONE, [TOTE]);
   await addCompany(page, '阿明商行');
   await setMode(page, 'wholesale');
@@ -695,9 +720,6 @@ test('按「出貨」「退貨」的時候就勾「已結清」：記下來就�
   assert.deepEqual((await dbSales(page)).map((s) => s.settle.paidAt !== null), [true, false]);
   await page.locator('#btnPick').click();
   await page.locator('#btnPickerDone').click();
-  await tab(page, 'sales');
-  await waitText(page, '#sumTotal', '−$700');
-  await waitText(page, '#sumMethods', '批發 −$700');
   await scan(page, TOTE.barcode);
   await page.locator('#btnClear').click();               // 別的確認視窗沒有那個勾選框
   await waitVisible(page, '#dlgConfirm');

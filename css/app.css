@@ -1197,7 +1197,7 @@ html:not([data-ready]) #app { visibility: hidden; }
   #btnPick + .btn { margin-left: 0; }
 
   .sheet-view { padding: 2px 20px 24px; }
-  .sheet-view > .sheet, .sheet-view > .view-head, .sheet-view > .chips, .sheet-view > .view-foot, .sheet-view > .day-nav { max-width: 760px; }
+  .sheet-view > .sheet, .sheet-view > .view-head, .sheet-view > .chips, .sheet-view > .view-foot, .sheet-view > .day-nav, #salesWsPane > .ws-bar { max-width: 760px; }
   #toasts { bottom: 24px; left: 116px; }
 }
 
