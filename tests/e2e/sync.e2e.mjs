@@ -503,6 +503,20 @@ test('一台新增的公司，另一台同步後就有；正在打它的專案�
   noErrors(b);
 });
 
+test('「上次同步」寫出時間和多久前，停在那一頁時會自己往上數', async () => {
+  const cloud = newCloud();
+  const a = await h.open(PHONE, [TOTE], { cloud });
+  await linkByPaste(a);
+  await goOffline(a, cloud);   // 不再同步，數字才不會歸零
+  const ago = () => textOf(a, '#syncLastAgo');
+  assert.match(await textOf(a, '#syncLast'), /^\d\d:\d\d$/);
+  assert.match(await ago(), /^(剛剛|\d+ 秒前)$/);
+  const secs = (t) => parseInt(t, 10) || 0;
+  const first = secs(await ago());
+  await a.waitForFunction((n) => (parseInt(document.querySelector('#syncLastAgo').textContent, 10) || 0) >= n + 2, first, { timeout: 8000 });
+  noErrors(a);
+});
+
 test('斷線時照常結帳，標示「待上傳 1」；恢復連線後自動補傳，變回「已同步」（審查重點 3）', async () => {
   const { cloud, a, b } = await pair();
   await goOffline(a, cloud);

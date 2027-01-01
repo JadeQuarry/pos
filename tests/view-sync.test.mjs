@@ -2,7 +2,7 @@ process.env.TZ = 'Asia/Taipei';
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chipOf, describeSync, rowsText, describeCloudFull, describeFloor, describeSkipped } from '../js/view-sync.js';
+import { chipOf, agoText, describeSync, rowsText, describeCloudFull, describeFloor, describeSkipped } from '../js/view-sync.js';
 
 const base = { state: 'idle', pending: 0, lastSyncAt: null, error: '', errorCode: '', clockOff: false, device: { no: 1, code: 'A' }, skipped: [], progress: null };
 const st = (over) => Object.assign({}, base, over);
@@ -35,6 +35,20 @@ test('頁首標示：需要使用者處理的才顯示「同步失敗」；雲�
   assert.deepEqual(chipOf(st({ state: 'error', errorCode: 'busy', pending: 2 }), true), { text: '待上傳 2', kind: '' });
   // 連結失效時就算這台沒網路，也要讓使用者知道要重新連結
   assert.deepEqual(chipOf(st({ state: 'error', errorCode: 'key' }), false), { text: '同步失敗', kind: 'bad' });
+});
+
+test('上次同步是多久前：幾秒、幾分鐘、幾小時、幾天，不到一個單位的捨去', () => {
+  const S = 1000, M = 60 * S, H = 60 * M, D = 24 * H;
+  const ago = (ms) => agoText(1e12, 1e12 + ms);
+  assert.equal(ago(0), '剛剛');
+  assert.equal(ago(S), '1 秒前');
+  assert.equal(ago(M - 1), '59 秒前');
+  assert.equal(ago(M), '1 分鐘前');
+  assert.equal(ago(H - 1), '59 分鐘前');
+  assert.equal(ago(H), '1 小時前');
+  assert.equal(ago(D - 1), '23 小時前');
+  assert.equal(ago(D), '1 天前');
+  assert.equal(ago(-5 * M), '剛剛');   // 裝置的時間被往回調
 });
 
 test('說明文字：已同步、待上傳、同步中的進度', () => {

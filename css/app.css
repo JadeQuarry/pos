@@ -1208,6 +1208,7 @@ html:not([data-ready]) #app { visibility: hidden; }
 .sync-facts span { display: block; font-size: 13px; color: var(--ink-soft); }
 .sync-facts b { display: block; font-weight: 500; }
 .sync-facts b.num { font-size: 25px; line-height: 1.1; font-weight: 600; }
+.sync-facts small { display: block; font-size: 13px; color: var(--ink-soft); }
 /* 已連結：這台的名稱（連結後固定，這裡只顯示）。名稱太長就換行。 */
 .sync-name-row { padding: 10px 0; border-bottom: 1px dashed var(--rule); }
 .sync-name-row span { display: block; font-size: 13px; color: var(--ink-soft); }
