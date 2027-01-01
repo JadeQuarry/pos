@@ -436,6 +436,20 @@ test('一台結帳，另一台同步後紀錄頁有這筆、庫存一致；單�
   noErrors(b);
 });
 
+test('有人在用的那台：不用按「立即同步」，約 15 秒就看到別台剛結的帳', async () => {
+  const { a, b } = await pair();
+  await openTab(b, 'sales');      // 點了畫面＝有人在用
+  await sell(a, TOTE);
+  const began = Date.now();
+  while ((await dbSales(b)).length === 0) {
+    assert.ok(Date.now() - began < 25000, '25 秒內沒有自動看到');
+    await b.waitForTimeout(500);
+  }
+  assert.ok(await b.evaluate(() => JSON.parse(localStorage.getItem('pos-sync-pace')).n) >= 1);
+  noErrors(a);
+  noErrors(b);
+});
+
 test('一台開啟優惠，另一台同步後收銀頁套用同一個優惠', async () => {
   const cloud = newCloud();
   const a = await h.open(PHONE, [marked(TOTE, 'p1'), POUCH], { cloud });

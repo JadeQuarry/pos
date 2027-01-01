@@ -21,7 +21,13 @@ import { uid, dayKey } from './core.js';
 import { parseLinkCode, formatLinkCode, endpointOf, PUSH_LIMIT, PULL_LIMIT, MAX_DOC_CHARS, newSecret, cleanName, waitDelay, isTicket } from './sync-core.js';
 
 const RETRY_MS = [5000, 15000, 60000, 300000];   // 連續失敗時的重試間隔
-const IDLE_MS = 60000;                            // 平常每隔多久同步一次
+const IDLE_MS = 60000;                            // 沒人在用時每隔多久同步一次
+const FAST_MS = 15000;                            // 有人在用時每隔多久同步一次
+const ACTIVE_MS = 120000;                         // 最後一次碰畫面、刷條碼之後多久內算「有人在用」
+// 每台一天最多做幾次快的（大約 2 小時），用完就回到每分鐘，隔天重新算。這是為了不撞到 Google 的每日上限：
+// 小程式同步一次要讀 4 次指令碼屬性，一般帳號一天只有 5 萬次，用完的話所有裝置當天都不能同步。
+// 十台每天開 12 小時、每台都用滿，大約用掉九成。
+export const FAST_PER_DAY = 480;
 const LOCAL_MS = 2000;                            // 這台有變動後多久同步
 const CLOCK_LIMIT_MS = 5 * 60 * 1000;             // 和雲端的時間差超過這麼多就提醒
 const TIMEOUT_MS = 25000;
@@ -79,6 +85,7 @@ const PULL_SCHEMA = 4;
 // deps：{ store, config: { get, set, clear }, post(dep, body), now(), setTimer(fn, ms), clearTimer(id), isOnline(), random(bytes),
 //         deviceName()（這台的預設名稱，例如「Android 手機」；舊裝置換到新方式時用），
 //         tickets: { get, set, clear }（號碼牌的儲存格，內容是 { 裝置識別碼: { t: 號碼牌, n: 次序 } }；沒給就不帶號碼牌，和 1.6.4 以前一樣），
+//         isVisible()（畫面是不是亮著）、pace: { get, set }（今天做了幾次快的同步：{ day, n }；沒給就只記在記憶體），
 //         lock(fn)（同一支手機開好幾個畫面時，讓它們一次只有一個在連雲端；沒給就只在這個畫面裡排隊） }
 // config 存的東西（只在這台裝置的 localStorage，不進資料庫、備份檔、CSV）：
 //   舊版小程式：{ dep, key, deviceId, no, code, fresh, name }（name：連結時取的名稱；1.4.1 以前連結的沒有）
@@ -97,6 +104,9 @@ export function createSync(deps) {
   const setTimer = deps.setTimer || function (fn, ms) { return setTimeout(fn, ms); };
   const clearTimer = deps.clearTimer || function (id) { clearTimeout(id); };
   const isOnline = deps.isOnline || function () { return true; };
+  const isVisible = deps.isVisible || function () { return true; };
+  let paceMemory = null;
+  const pace = deps.pace || { get: function () { return paceMemory; }, set: function (v) { paceMemory = v; } };
   const tickets = deps.tickets || null;
   const lock = deps.lock || function (fn) { return fn(); };
 
@@ -112,6 +122,8 @@ export function createSync(deps) {
   let held = 0;            // 收銀裝置上，雲端不收、先留在這台的有幾筆
   let progress = null;
   let timer = null;
+  let timerDue = 0;        // 排定的那一次是什麼時候
+  let touchedAt = null;    // 最後一次有人碰這台
   let failures = 0;
   let running = null;
   let gateFailures = 0;   // 問「核准了沒」連續失敗幾次
@@ -284,12 +296,31 @@ export function createSync(deps) {
     }
   }
 
-  function schedule(ms) {
+  // fast：這一次是因為有人在用才提早的，真的做了才算進今天的次數。
+  function schedule(ms, fast) {
     cancel();
+    timerDue = now() + ms;
     timer = setTimer(function () {
       timer = null;
+      if (fast) pace.set({ day: dayKey(now()), n: fastUsed() + 1 });
       return run();
     }, ms);
+  }
+
+  // 今天已經做了幾次快的。
+  function fastUsed() {
+    const saved = pace.get();
+    return saved && saved.day === dayKey(now()) && saved.n > 0 ? saved.n : 0;
+  }
+
+  function canHurry() {
+    return touchedAt !== null && now() - touchedAt < ACTIVE_MS && isVisible() && fastUsed() < FAST_PER_DAY;
+  }
+
+  // 同步成功之後排下一次。
+  function scheduleNext() {
+    const fast = canHurry();
+    schedule(fast ? FAST_MS : IDLE_MS, fast);
   }
 
   function adopt(device) {
@@ -704,7 +735,7 @@ export function createSync(deps) {
         lastSyncAt = now();
         progress = null;
         state = 'idle';
-        schedule(IDLE_MS);
+        scheduleNext();
       } catch (e) {
         progress = null;
         const code = e && e.code ? e.code : 'other';
@@ -1069,6 +1100,16 @@ export function createSync(deps) {
     },
 
     // 立刻同步一次；做完（不論成功失敗）回傳狀態。
+    // 有人碰了這台（點畫面、打字、刷條碼、回到 App）：接下來同步得勤一點；離上次同步已經有一陣子就馬上做。
+    // 只會把排定的那一次提前，不會往後延；失敗後等著重試時不提前。
+    touch: function () {
+      touchedAt = now();
+      if (timer === null || running || failures > 0 || lastSyncAt === null) return;
+      if (!linked() || accessState() !== 'none' || !canHurry()) return;
+      const wait = Math.max(0, lastSyncAt + FAST_MS - now());
+      if (now() + wait < timerDue) schedule(wait, true);
+    },
+
     syncNow: function () {
       if (!linked()) return Promise.resolve(status());
       cancel();
