@@ -1364,9 +1364,9 @@ html:not([data-ready]) #app { visibility: hidden; }
 .tile.picked .price-old { color: var(--ink); }
 #pfVendorPrice { color: var(--deal); font-weight: 700; }
 /* 清單上的單價：劃掉的疊在上面，不佔加減鍵的寬度。 */
-.line-price { text-align: left; }
+.line-price { line-height: 16px; text-align: left; }
 .line-price .price-old { display: inline-block; margin: 0; font-size: 16px; line-height: 16px; vertical-align: top; }
-.line-price .price-old + span { display: block; line-height: 26px; }
+.line-price span { display: block; line-height: 26px; }
 /* 1.8.0 在單裡退貨、只收一部分的單，明細多列四個金額。 */
 #saleSums { flex-wrap: wrap; }
 #saleSums div { flex: 1 0 auto; margin-right: 10px; }
