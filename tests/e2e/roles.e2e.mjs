@@ -97,7 +97,7 @@ test('收銀的手機：只有收銀、紀錄、更多；零售照常結帳、�
   assert.equal(await shown(page, '#syncOn'), true);
   assert.equal(await textOf(page, '#syncRole'), '收銀');
   assert.match(await textOf(page, '#syncRoleNote'), /只能零售結帳/);
-  for (const gone of ['#saleMode', '#promoSheet', '#vendorSheet', '#exportRange', '#btnWipe', '#btnSyncShare', '#btnSyncUnlink', '#modeChip', '#tabs [data-tab="products"]', '#syncRows']) {
+  for (const gone of ['#saleMode', '#promoSheet', '#vendorSheet', '#exportRange', '#btnWipe', '#btnSyncShare', '#btnSyncUnlink', '#modeChip', '#modeMenu', '#tabs [data-tab="products"]', '#syncRows']) {
     assert.equal(await shown(page, gone), false, gone);
   }
 
@@ -168,10 +168,12 @@ test('擁有人改權限：正停在商品頁、批發模式的手機，下一�
   await boss.evaluate(() => document.querySelector('#saleMode [data-mode="wholesale"]').click());
   cloud.setRole(cloud.devices[0].id, '收銀');
   await boss.evaluate(() => document.querySelector('#tabs [data-tab="products"]').click());
+  await boss.evaluate(() => document.querySelector('#modeChip').click());   // 零售／批發的選單也開著
   await boss.evaluate(() => window.dispatchEvent(new Event('online')));
   await boss.waitForFunction(() => document.body.classList.contains('cashier'));
   await waitVisible(boss, '#view-checkout');
   await waitHidden(boss, '#dlgCustom');
+  await waitHidden(boss, '#modeMenu');
   await waitVisible(boss, '#btnPay');
   await waitCount(boss, '#cartLines .line', 1);
   assert.ok((await toastTexts(boss)).some((t) => t.includes('權限是「收銀」')));

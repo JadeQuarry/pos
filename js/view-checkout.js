@@ -96,8 +96,8 @@ export function initCheckout(ctx) {
     const chip = $('#modeChip');
     chip.textContent = name;
     chip.classList.toggle('wholesale', mode.wholesale);
-    chip.setAttribute('aria-label', '收銀模式：' + name + '，點一下到「更多」切換');
-    $all('#saleMode button').forEach(function (b) {
+    chip.setAttribute('aria-label', '收銀模式：' + name + '，點一下切換');
+    $all('#saleMode button, #modeMenu button').forEach(function (b) {
       b.setAttribute('aria-pressed', (b.getAttribute('data-mode') === 'wholesale') === mode.wholesale ? 'true' : 'false');
     });
     document.body.classList.toggle('wholesale', mode.wholesale);   // 各頁的優惠跟著藏起來（見 app.css）
@@ -120,17 +120,41 @@ export function initCheckout(ctx) {
     ctx.emit('mode');
   }
 
-  $('#saleMode').addEventListener('click', function (e) {
+  function pickMode(e) {
     const btn = e.target.closest('[data-mode]');
     if (!btn) return;
+    showModeMenu(false);
     const wholesale = btn.getAttribute('data-mode') === 'wholesale';
     if (wholesale !== mode.wholesale) setMode(modeOf(wholesale));
-  });
+  }
 
-  $('#modeChip').addEventListener('click', function () {
-    ctx.switchTab('more');
-    $('#view-more').scrollTop = 0;
+  // 點最上面的「零售／批發」，就在它下面列出兩種，直接選，不換頁。
+  const modeChip = $('#modeChip');
+  const modeMenu = $('#modeMenu');
+
+  function showModeMenu(on) {
+    modeMenu.hidden = !on;
+    modeChip.setAttribute('aria-expanded', on ? 'true' : 'false');
+    if (!on) return;
+    // 裝置名稱有長有短，標示的位置不固定：選單對齊它，靠右邊放不下就往左移。
+    const at = modeChip.getBoundingClientRect();
+    modeMenu.style.top = (at.bottom + 6) + 'px';
+    modeMenu.style.left = Math.max(8, Math.min(at.left, window.innerWidth - modeMenu.offsetWidth - 8)) + 'px';
+  }
+
+  $('#saleMode').addEventListener('click', pickMode);
+  modeMenu.addEventListener('click', pickMode);
+  modeChip.addEventListener('click', function () { showModeMenu(modeMenu.hidden); });
+  document.addEventListener('pointerdown', function (e) {
+    if (!modeMenu.hidden && !modeMenu.contains(e.target) && !modeChip.contains(e.target)) showModeMenu(false);
   });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || modeMenu.hidden) return;
+    showModeMenu(false);
+    modeChip.focus();
+  });
+  window.addEventListener('resize', function () { showModeMenu(false); });
+  ctx.on('tab', function () { showModeMenu(false); });
 
   wsShipDay.addEventListener('change', function () {
     setMode(Object.assign({}, mode, { shipDay: wsShipDay.value }));
@@ -138,6 +162,7 @@ export function initCheckout(ctx) {
 
   // 權限變成「收銀」：只剩零售，清單上自己打的金額（自訂品項、改過的單價）不留。
   ctx.on('role', function () {
+    showModeMenu(false);
     if (ctx.isCashier()) {
       setArranging(false);
       closeDialog(dlgCustom);

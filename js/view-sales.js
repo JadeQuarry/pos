@@ -157,7 +157,7 @@ export function initSales(ctx) {
     }
     const empty = $('#wsEmpty');
     empty.hidden = found.list.length > 0;
-    empty.textContent = wsSales.length === 0 ? '還沒有批發的紀錄。到「更多」把收銀模式切到「批發」，出貨、退貨之後會列在這裡。' : '沒有符合的紀錄。';
+    empty.textContent = wsSales.length === 0 ? '還沒有批發的紀錄。點最上面的「零售」換成「批發」，出貨、退貨之後會列在這裡。' : '沒有符合的紀錄。';
   }
 
   async function renderWholesale() {
