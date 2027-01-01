@@ -157,19 +157,24 @@ html:not([data-ready]) #app { visibility: hidden; }
 .mode-menu b { display: block; font-size: 17px; }
 .mode-menu span { color: var(--ink-soft); font-size: 14px; }
 
+/* 右邊三個標示（定位、同步、今日）的寬度都固定，字變長變短時位置才不會動：
+   寬度放得下最長的字（「裝置已停用」「待上傳 128」「$1,234,567」）。改那些字時，這裡也要看一下。 */
 #todayChip {
   flex: none;
-  margin-left: 12px;
+  margin-left: 8px;
   display: flex;
   align-items: baseline;
+  justify-content: space-between;
+  width: 150px;
   padding: 3px 12px 4px;
   border: 1px solid var(--leaf-line);
   border-radius: 999px;
   background: none;
   color: var(--stem);
   font-size: 14px;
+  white-space: nowrap;
 }
-#todayChip b { margin-left: 8px; color: #fff; font-size: 21px; }
+#todayChip b { color: #fff; font-size: 21px; }
 
 /* 定位標示：記錄位置開著時才出現。同步標示：連結多台共用後才出現。兩個長得一樣。 */
 .gps-chip, .sync-chip {
@@ -177,8 +182,9 @@ html:not([data-ready]) #app { visibility: hidden; }
   margin-left: 8px;
   display: flex;
   align-items: center;
+  justify-content: center;
   min-height: 32px;
-  padding: 0 10px 0 7px;
+  padding: 0;
   border: 1px solid var(--leaf-line);
   border-radius: 999px;
   background: none;
@@ -186,7 +192,10 @@ html:not([data-ready]) #app { visibility: hidden; }
   font-size: 13px;
   white-space: nowrap;
 }
+.gps-chip { width: 80px; }
+.sync-chip { width: 106px; }
 .gps-chip svg, .sync-chip svg {
+  flex: none;
   width: 16px; height: 16px;
   margin-right: 3px;
   fill: none;
@@ -196,17 +205,38 @@ html:not([data-ready]) #app { visibility: hidden; }
 }
 .gps-chip.ok, .sync-chip.ok { color: #fff; }
 .gps-chip.bad, .sync-chip.bad { border-color: var(--sticker); color: var(--sticker); }
-.sync-chip + #todayChip { margin-left: 8px; }
-/* 手機上兩個標示都在時位子不夠：一切正常的那個只留圖示，有狀況的才顯示文字。 */
-@media (max-width: 430px) {
-  #top.chips-2 .gps-chip.ok span, #top.chips-2 .sync-chip.ok span { display: none; }
-  #top.chips-2 .gps-chip.ok, #top.chips-2 .sync-chip.ok { padding: 0 7px; }
-  #top.chips-2 .gps-chip.ok svg, #top.chips-2 .sync-chip.ok svg { margin-right: 0; }
+
+/* 手機位子不夠：圖示在上、小字在下，不畫外框；今日的金額也放到「今日」下面。寬度一樣固定。 */
+@media (max-width: 599px) {
+  #top { padding-top: 7px; padding-bottom: 5px; }
+  .gps-chip, .sync-chip {
+    flex-direction: column;
+    min-height: 40px;
+    border: 0;
+    font-size: 11px;
+    line-height: 15px;
+  }
+  .gps-chip { width: 36px; }
+  .sync-chip { width: 54px; margin-left: 4px; }
+  .gps-chip svg, .sync-chip svg { width: 18px; height: 18px; margin-right: 0; }
+  #todayChip {
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 78px;
+    min-height: 40px;
+    margin-left: 4px;
+    padding: 0;
+    border-radius: 10px;
+    font-size: 11px;
+    line-height: 14px;
+  }
+  #todayChip b { font-size: 19px; line-height: 20px; }
+  #todayChip.long b { font-size: 15px; }
 }
-/* 更窄的手機再省掉「今日」兩個字，名稱才看得到。 */
+/* 更窄的手機：名稱的字小一點，四個字才放得下。 */
 @media (max-width: 380px) {
-  #top.chips-2 .chip-label { display: none; }
-  #top.chips-2 #todayChip b { margin-left: 0; }
+  #appTitle { font-size: 17px; }
 }
 
 #main { flex: 1 1 auto; min-height: 0; }

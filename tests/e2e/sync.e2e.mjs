@@ -1661,6 +1661,50 @@ test('裝置名稱 20 個字、寬 360 的手機、定位與同步兩個標示�
   noErrors(a);
 });
 
+test('頁首的標示換字時位置不動：手機、平板、電腦寬度都一樣（1.13.8）', async () => {
+  const cloud = manualCloud();
+  const a = await linkedAs(cloud, '櫃台平板', { width: 360, height: 640 });
+  await waitVisible(a, '#gpsChip');
+  await waitVisible(a, '#syncChip');
+  for (const width of [360, 412, 599, 600, 768, 1280]) {
+    await a.setViewportSize({ width: width, height: 800 });
+    // 只換字和顏色（平常由定位、同步、今日的營業額來換），量每一個標示的左邊、右邊和上下。
+    const seen = await a.evaluate(() => {
+      const el = (id) => document.getElementById(id);
+      const box = () => ['appTitle', 'modeChip', 'gpsChip', 'syncChip', 'todayChip', 'main'].map((id) => {
+        const r = el(id).getBoundingClientRect();
+        return id + ' ' + [r.left, r.right, r.top, r.bottom].map((n) => Math.round(n * 10) / 10).join(',');
+      }).join(' | ');
+      const inside = (id, textId) => {
+        const t = el(textId).getBoundingClientRect();
+        return t.width > 0 && t.left >= 0 && t.right <= window.innerWidth;
+      };
+      const overlap = () => {
+        const g = el('gpsChipText').getBoundingClientRect(), s = el('syncChipText').getBoundingClientRect(), d = el('todayChip').getBoundingClientRect();
+        return g.right > s.left || s.right > d.left || el('todayTotal').getBoundingClientRect().right > d.right;
+      };
+      const out = [];
+      const gps = [['定位中', ''], ['已定位', 'ok'], ['未允許', 'bad'], ['無定位', 'bad']];
+      const syncs = [['同步中', ''], ['已同步', 'ok'], ['離線', ''], ['待上傳 1', ''], ['待上傳 128', ''], ['同步失敗', 'bad'], ['裝置已停用', 'bad']];
+      for (const g of gps) for (const s of syncs) for (const total of ['$0', '$12,345', '$128,000', '$1,234,567']) {
+        el('gpsChip').className = 'gps-chip ' + g[1];
+        el('gpsChipText').textContent = g[0];
+        el('syncChip').className = 'sync-chip ' + s[1];
+        el('syncChipText').textContent = s[0];
+        el('todayTotal').textContent = total;
+        el('todayChip').classList.toggle('long', total.length > 8);   // 和 app.js 的 refreshToday 一樣
+        out.push({ say: g[0] + '／' + s[0] + '／' + total, box: box(), ok: inside('gpsChip', 'gpsChipText') && inside('syncChip', 'syncChipText') && !overlap() });
+      }
+      return out;
+    });
+    for (const one of seen) {
+      assert.equal(one.box, seen[0].box, '寬 ' + width + '，' + one.say + '：位置和「' + seen[0].say + '」不同');
+      assert.ok(one.ok, '寬 ' + width + '，' + one.say + '：字超出畫面或疊到旁邊');
+    }
+  }
+  noErrors(a);
+});
+
 // ---------- 紀錄頁的清單直接顯示結帳裝置（1.4.4）----------
 
 // 紀錄頁清單上，單號是 no 的那一列寫的結帳裝置；沒有寫回 null。
