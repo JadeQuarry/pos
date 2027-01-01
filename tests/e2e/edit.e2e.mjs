@@ -33,7 +33,7 @@ async function seedShip(page, settled) {
     await store.saveVendor({ id: 'v1', name: '阿明商行' }, 1);
     const tote = (await store.getAllProducts()).find((p) => p.barcode === '4710000000001');
     const cart = core.addProduct(core.emptyCart(), Object.assign({}, tote, { price: 200 }), 3);
-    await store.createSale({ cart, time: Date.now(), wholesale: { vendorId: 'v1', vendorName: '阿明商行', shipDay: '2026-12-25', settled: paid } });
+    await store.createSale({ cart, time: Date.now(), wholesale: { vendorId: 'v1', vendorName: '阿明商行', shipDay: '2026-12-25', stage: paid ? 'paid' : 'asking' } });
   }, settled);
   await page.reload();
   await ready(page);
@@ -114,7 +114,7 @@ test('不改了：改到一半先問，原單完全沒動；修改中不能再�
   noErrors(page);
 });
 
-test('修改已結清的出貨單：先提醒，改了金額就不先勾已結清；存好公司和日期不變', async () => {
+test('修改已結清的出貨單：先提醒，改了金額就不先選已結清；存好公司和日期不變', async () => {
   const page = await h.open(PHONE, [TOTE], scale);
   await seedShip(page, true);
   await openFirst(page, '#wsList');
@@ -133,7 +133,7 @@ test('修改已結清的出貨單：先提醒，改了金額就不先勾已結�
   await page.locator('#btnShip').click();
   await waitVisible(page, '#dlgConfirm');
   assert.match(await page.locator('#confirmMessage').textContent(), /從 \$600 改成 \$450[\s\S]*這次差 \$150/);
-  assert.equal(await page.locator('#confirmCheckBox').isChecked(), false);
+  assert.equal(await page.locator('#confirmChoices input:checked').inputValue(), 'todo');
   await shot(page, '5-批發儲存');
   await page.locator('#btnConfirmOk').click();
   await waitVisible(page, '#view-sales');

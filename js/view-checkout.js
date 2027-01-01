@@ -3,7 +3,7 @@
 import {
   cashierCart, emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, setLineLoc,
   searchProducts, orderProducts, mergeOrder, starFirst, isStarred, categoriesOf, CART_STORAGE_KEY,
-  MODE_STORAGE_KEY, EDIT_STORAGE_KEY, cartOfSale, isWholesale, isReturn, isSettled, dayKey, isDay, vendorPrice, wholesalePrice, repriceCart
+  MODE_STORAGE_KEY, EDIT_STORAGE_KEY, cartOfSale, isWholesale, isReturn, stageOf, dayKey, isDay, vendorPrice, wholesalePrice, repriceCart, STAGES, stageName
 } from './core.js';
 import { initArrange, canArrange } from './arrange.js';
 import { lineTag, markedIdsFor, priceCart } from './promo.js';
@@ -45,7 +45,7 @@ function loadMode() {
   return modeOf(false);
 }
 
-// 正在修改的那一筆：{ id, no, ws, back 是不是退貨, vendorName, shipDay, total, settled, payMethod, paid, promoId 原本套用的優惠,
+// 正在修改的那一筆：{ id, no, ws, back 是不是退貨, vendorName, shipDay, total, stage 批發的狀態, payMethod, paid, promoId 原本套用的優惠,
 //   was 原本的清單（用來看有沒有改）, keep { cart, mode } 修改之前的清單與模式，改完放回去 }。沒有在修改是 null。
 // 和清單一樣存著：改到一半重新開啟，還是在修改，不會變成另外結一筆。
 function loadEdit() {
@@ -223,7 +223,7 @@ export function initCheckout(ctx) {
     if (document.visibilityState === 'visible') renderMode();
   });
 
-  // 批發的「出貨」「退貨」：清單記成一張單，不收錢。確認時可以順便勾「已結清」，沒勾就先記未結清。
+  // 批發的「出貨」「退貨」：清單記成一張單，不收錢。確認時順便選狀態，沒選就是待請款。
   async function ship(isReturn) {
     const vendor = vendorNow();
     if (!vendor) { toast('請先選公司', 'warn'); wsVendor.focus(); return; }
@@ -237,21 +237,21 @@ export function initCheckout(ctx) {
       const answer = await confirmBox({
         title: isReturn ? '「' + vendor.name + '」退貨？' : '出貨給「' + vendor.name + '」？',
         message: verb + '日 ' + shipDay + '\n' + totals.qty + ' 件，合計 ' + money(totals.total),
-        check: { text: '已結清', hint: '沒勾就先記「未結清」，之後在紀錄頁勾。' },
+        choice: { label: '狀態', options: STAGES, hint: '之後在紀錄頁可以改。' },
         okText: '確定' + verb
       });
       if (!answer) return;
       const sale = await ctx.store.createSale({
         cart: sold,
         time: Date.now(),
-        wholesale: { vendorId: vendor.id, vendorName: vendor.name, shipDay: shipDay, isReturn: isReturn, settled: answer.checked },
+        wholesale: { vendorId: vendor.id, vendorName: vendor.name, shipDay: shipDay, isReturn: isReturn, stage: answer.choice },
         loc: ctx.currentLoc(),
         deviceName: ctx.sync.access().name
       });
       cart = emptyCart();
       setMode(modeOf(true));   // 還是批發；公司要重新選，免得下一張沿用這一家的價錢
       beep('ok');
-      toast((isReturn ? '「' + vendor.name + '」已退貨，' : '已出貨給「' + vendor.name + '」，') + money(totals.total) + (answer.checked ? ' 已結清' : ' 未結清'));
+      toast((isReturn ? '「' + vendor.name + '」已退貨，' : '已出貨給「' + vendor.name + '」，') + money(totals.total) + ' ' + stageName(answer.choice));
       ctx.afterSale(sale);
     } catch (e) {
       beep('error');
@@ -286,7 +286,7 @@ export function initCheckout(ctx) {
     const ws = isWholesale(sale);
     const was = cartOfSale(sale);
     edit = {
-      id: sale.id, no: sale.no, ws: ws, back: isReturn(sale), total: sale.total, settled: isSettled(sale),
+      id: sale.id, no: sale.no, ws: ws, back: isReturn(sale), total: sale.total, stage: ws ? stageOf(sale) : '',
       vendorName: ws ? sale.wholesale.vendorName : '', shipDay: ws ? sale.wholesale.shipDay : '',
       payMethod: sale.payMethod, paid: sale.paid, promoId: sale.promo ? sale.promo.id : '',
       was: linesText(was), keep: { cart: cart, mode: mode }
@@ -327,20 +327,21 @@ export function initCheckout(ctx) {
     try {
       const total = priceNow().total * (edit.back ? -1 : 1);
       const gap = Math.abs(total) - Math.abs(edit.total);
+      const wasPaid = edit.stage === 'paid';
       const answer = await confirmBox({
         title: '儲存修改？',
         message: '「' + edit.vendorName + '」' + (edit.back ? '退貨' : '出貨') + '，' + (gap === 0 ? '合計 ' + money(total) + '，金額沒變。'
           : '合計從 ' + money(edit.total) + ' 改成 ' + money(total) + '。') +
-          (edit.settled && gap !== 0 ? '\n原單已經結清，這次差 ' + money(Math.abs(gap)) + '，記得跟公司算清楚。' : '') + '\n原單會作廢，留在紀錄裡。',
-        check: {
-          text: '已結清', on: edit.settled && gap === 0,
-          hint: edit.settled && gap !== 0 ? '差額也算清楚了再勾。沒勾就記「未結清」。' : '沒勾就記「未結清」，之後在紀錄頁勾。'
+          (wasPaid && gap !== 0 ? '\n原單已經結清，這次差 ' + money(Math.abs(gap)) + '，記得跟公司算清楚。' : '') + '\n原單會作廢，留在紀錄裡。',
+        choice: {
+          label: '狀態', options: STAGES, on: wasPaid && gap !== 0 ? 'todo' : edit.stage,
+          hint: wasPaid && gap !== 0 ? '差額也算清楚了，再選「已結清」。' : '之後可以在紀錄頁改。'
         },
         okText: '儲存修改'
       });
       if (!answer) return;
-      if (linesText(cart) === edit.was && answer.checked === edit.settled) { toast('內容沒有改，不用儲存。', 'warn'); return; }
-      const sale = await saveNew({ settled: answer.checked });
+      if (linesText(cart) === edit.was && answer.choice === edit.stage) { toast('內容沒有改，不用儲存。', 'warn'); return; }
+      const sale = await saveNew({ stage: answer.choice });
       beep('ok');
       await saved(sale);
     } catch (e) {

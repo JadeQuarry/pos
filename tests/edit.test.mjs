@@ -6,7 +6,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openStore } from '../js/store.js';
-import { emptyCart, addProduct, addCustomItem, setQty, setPrice, cartOfSale, soldAt, editedNo, madeBy, editsOf, editBlock, isSettled, shipDayLog } from '../js/core.js';
+import { emptyCart, addProduct, addCustomItem, setQty, setPrice, cartOfSale, soldAt, editedNo, madeBy, editsOf, editBlock, isSettled, stageOf, shipDayLog } from '../js/core.js';
 import { isSaleRecord, dailySummary, salesListCsv, parseCsv } from '../js/csv.js';
 import { saleDoc, saleStamp } from '../js/sync-core.js';
 import { doc180 } from './wholesale-180.mjs';
@@ -92,13 +92,15 @@ test('修改失敗（實收不足、已經作廢、找不到、清單空的）�
 
 test('修改批發：公司、日期、出貨或退貨照原單；金額一樣時結清時間留著，金額變了是新的時間', async () => {
   const store = await device();
-  const old = await sell(store, { wholesale: Object.assign({ isReturn: true, settled: true }, WS) });
-  const open = await change(store, old, 2, { settled: false });
+  const old = await sell(store, { wholesale: Object.assign({ isReturn: true, stage: 'paid' }, WS) });
+  const open = await change(store, old, 2, { stage: 'asking' });
   assert.deepEqual(open.wholesale, WS);
-  assert.deepEqual([open.total, open.qty, isSettled(open)], [-700, -2, false]);
-  const paid = await change(store, open, 1, { settled: true, time: T + 2 * DAY });
+  assert.deepEqual([open.total, open.qty, stageOf(open)], [-700, -2, 'asking']);
+  const kept = await change(store, open, 3, { time: T + DAY + 1 });
+  assert.equal(stageOf(kept), 'asking', '沒有另外選就照原單');
+  const paid = await change(store, kept, 1, { stage: 'paid', time: T + 2 * DAY });
   assert.equal(paid.settle.paidAt, T + 2 * DAY);
-  const same = await store.replaceSale(paid.id, { cart: setPrice(setQty(cartOfSale(paid), 'p:a', 2), 'p:a', 175), time: T + 3 * DAY, settled: true });
+  const same = await store.replaceSale(paid.id, { cart: setPrice(setQty(cartOfSale(paid), 'p:a', 2), 'p:a', 175), time: T + 3 * DAY, stage: 'paid' });
   assert.deepEqual([same.total, same.settle.paidAt], [-350, T + 2 * DAY]);
   assert.ok(isSaleRecord(same));
   assert.equal(await stockOf(store), 12);
@@ -112,7 +114,7 @@ test('1.8.0 在單裡退過貨、只收一部分的單不能改內容', async ()
   await store.applyRemote([inside[0]]);
   await assert.rejects(change(store, sale, 1), /作廢/);
   assert.equal(editBlock(await sell(store)), '');
-  assert.equal(editBlock(await sell(store, { wholesale: Object.assign({ settled: true }, WS) })), '');
+  assert.equal(editBlock(await sell(store, { wholesale: Object.assign({ stage: 'paid' }, WS) })), '');
 });
 
 test('收銀不能修改交易，也不能改日期', async () => {
@@ -125,7 +127,7 @@ test('收銀不能修改交易，也不能改日期', async () => {
 
 test('改出貨日：直接改，留下時間、裝置和原本的日期；金額、庫存、結清不變；同一天、作廢、零售、日期不對都不改', async () => {
   const store = await device(1);
-  const old = await sell(store, { wholesale: Object.assign({ settled: true }, WS) });
+  const old = await sell(store, { wholesale: Object.assign({ stage: 'paid' }, WS) });
   const next = await store.setShipDay(old.id, '2026-12-28', T + 1000, '辦公室');
   assert.equal(next.wholesale.shipDay, '2026-12-28');
   assert.deepEqual(shipDayLog(next), [{ at: T + 1000, by: '辦公室', from: '2026-12-30', to: '2026-12-28' }]);
@@ -150,7 +152,7 @@ test('兩台：修改會同步，庫存一樣；一台改日期、另一台結�
   for (const s of [b, c, d]) await s.applyRemote(first);
   await a.setShipDay(old.id, '2026-12-27', T + 5000, '甲');
   const day = await pushed(a);
-  await b.settleSale(old.id, true, T + 1000);
+  await b.settleSale(old.id, 'paid', T + 1000);
   const paid = (await pushed(b)).filter((x) => x.k === 'sale');
   await a.applyRemote(paid);
   await b.applyRemote(day);
@@ -160,7 +162,7 @@ test('兩台：修改會同步，庫存一樣；一台改日期、另一台結�
     const now = await s.getSale(old.id);
     assert.deepEqual([now.wholesale.shipDay, now.settle.paidAt], ['2026-12-27', T + 1000]);
   }
-  const next = await change(a, await a.getSale(old.id), 1, { settled: true });
+  const next = await change(a, await a.getSale(old.id), 1, { stage: 'paid' });
   const docs = await pushed(a);
   await b.applyRemote(docs);
   await b.applyRemote(docs);

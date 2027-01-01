@@ -4,7 +4,7 @@
 // 多台共用：連結之後（setSync），每次寫入順便在 meta 記下「這份資料還沒上傳」（dirty:種類:編號），
 // 別台傳來的資料由 applyRemote 套用。沒連結時這些都不會發生，行為和以前相同。
 
-import { buildSale, settleNext, stockChanges, dayKey, madeBy, uid, isWholesale, isReturn, isSettled, isDay, soldAt, editedNo, editBlock, shipDayLog, cleanDeviceName, cleanArea } from './core.js';
+import { buildSale, settleNext, stageOf, stockChanges, dayKey, madeBy, uid, isWholesale, isReturn, isSettled, isDay, soldAt, editedNo, editBlock, shipDayLog, cleanDeviceName, cleanArea } from './core.js';
 import { priceCart, isPromo } from './promo.js';
 import { isProductRecord, isSaleRecord } from './csv.js';
 import {
@@ -323,7 +323,7 @@ function makeStore(db) {
     },
 
     // 修改一筆交易的內容：原單作廢、存成新的一筆，同一筆交易內完成，失敗就都不動。回傳新的那一筆。
-    // input：{ cart, payMethod, paid, time, promo, markedIds, settled 批發是不是已結清, by 是哪一台改的 }。
+    // input：{ cart, payMethod, paid, time, promo, markedIds, stage 批發的狀態（沒有寫就照原單）, by 是哪一台改的 }。
     // 公司、出貨或退貨、日期、結帳裝置、位置都照原單；營業額留在原本那一天（見 core.js 的「修改交易」）。
     replaceSale: function (id, input) {
       return write(async function (tx) {
@@ -345,7 +345,8 @@ function makeStore(db) {
         if (ws) {
           sale.wholesale = old.wholesale;
           // 金額沒變、本來就結清的，結清時間留著原本的。
-          if (input.settled) sale.settle = settleNext(sale, true, isSettled(old) && old.total === sale.total ? old.settle.paidAt : time);
+          const stage = input.stage || stageOf(old);
+          sale.settle = settleNext(sale, stage, stage === 'paid' && isSettled(old) && old.total === sale.total ? old.settle.paidAt : time);
         }
         await voidIn(tx, old, time);
         sales.put(sale);
@@ -375,14 +376,16 @@ function makeStore(db) {
       });
     },
 
-    // 批發的「已結清」；closed 是 false 就是改回未結清。作廢的不能改。
-    settleSale: function (id, closed, time) {
+    // 批發改狀態（stage 見 core.js 的 STAGES）。作廢的不能改。
+    // from：畫面上看到的狀態。畫面還沒換新、別台其實已經結清的，不讓它不知不覺被改回來。
+    settleSale: function (id, stage, time, from) {
       return write(async function (tx) {
         const sales = tx.objectStore('sales');
         const sale = await request(sales.get(id));
         if (!sale || !isWholesale(sale)) throw new Error('找不到這筆批發紀錄');
         if (sale.voided) throw new Error('這筆已經作廢');
-        const next = settleNext(sale, closed, time);
+        if (from && from !== 'paid' && stage !== 'paid' && stageOf(sale) === 'paid') throw new Error('這筆已經在別的地方結清了');
+        const next = settleNext(sale, stage, time);
         if (next === sale.settle) return sale;
         sale.settle = next;
         sales.put(sale);

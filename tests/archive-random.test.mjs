@@ -69,12 +69,12 @@ async function act(r, w, d) {
     let cart = emptyCart();
     const lines = r.int(1, 3);
     for (let n = 0; n < lines; n++) cart = addProduct(cart, r.pick(products), r.int(1, 3));
-    const wholesale = r.chance(0.5) ? { vendorId: 'v1', vendorName: '阿明商行', shipDay: dayKey(w.clock.now), isReturn: r.chance(0.3), settled: r.chance(0.2) } : null;
+    const wholesale = r.chance(0.5) ? { vendorId: 'v1', vendorName: '阿明商行', shipDay: dayKey(w.clock.now), isReturn: r.chance(0.3), stage: r.pick(['todo', 'asking', 'paid']) } : null;
     await d.store.createSale({ cart, payMethod: '現金', paid: 1000000, time: w.clock.now, wholesale });
   } else if (roll < 0.7) {
     if (live.length > 0) await d.store.voidSale(r.pick(live).id, w.clock.now);
   } else if (roll < 0.88) {
-    // 批發的結清，或改回未結清。出貨單有一半是那台 1.8.0 登記的：在單裡退貨、只收一部分、差額不收，直接傳到雲端。
+    // 批發改狀態。出貨單有一半是那台 1.8.0 登記的：在單裡退貨、只收一部分、差額不收，直接傳到雲端。
     const open = live.filter((s) => s.wholesale);
     if (open.length > 0) {
       const sale = r.pick(open);
@@ -83,7 +83,7 @@ async function act(r, w, d) {
         const due = sale.total - sale.items.reduce((sum, it, n) => sum + it.price * back[n], 0);
         const doc = doc180(sale, r.pick([0, due, due, r.int(0, due)]), back, r.chance(0.5), w.clock.now);
         w.cloud.rows.push(gs.docToRow(w.cloud.rows.length + 1, 't', 'Z', doc).map(String));
-      } else await d.store.settleSale(sale.id, r.chance(0.7), w.clock.now);
+      } else await d.store.settleSale(sale.id, r.pick(['todo', 'asking', 'paid', 'paid']), w.clock.now);
     }
   } else if (roll < 0.96) {
     const tracked = products.filter((p) => p.stock !== null && p.stock !== undefined);

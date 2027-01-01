@@ -1,6 +1,6 @@
-// 紀錄頁：選日期、看當日營業額與每筆交易、作廢；批發的出貨與退貨，以及結清了沒有。
+// 紀錄頁：選日期、看當日營業額與每筆交易、作廢；批發的出貨與退貨，以及待請款、請款中還是已結清。
 
-import { ALL_PAY_METHODS, isWholesale, isReturn, isSettled, findWholesale, wholesaleBill, saleNet, soldAt, editBlock, editsOf, isDay, shipDayLog, dayKey, shiftDay, timeText, dateTimeText, cleanLoc, distanceMeters, cleanDeviceName } from './core.js';
+import { ALL_PAY_METHODS, isWholesale, isReturn, isSettled, STAGES, stageOf, stageName, findWholesale, wholesaleBill, saleNet, soldAt, editBlock, editsOf, isDay, shipDayLog, dayKey, shiftDay, timeText, dateTimeText, cleanLoc, distanceMeters, cleanDeviceName } from './core.js';
 import { dailySummary } from './csv.js';
 import { lineTag } from './promo.js';
 import { $, $all, h, clear, money, toast, openDialog, closeDialog, confirmBox } from './ui.js';
@@ -36,10 +36,11 @@ function listNos(list) {
   return list.map(function (s) { return s.no; }).join('、');
 }
 
-// 批發是未結清還是已結清。作廢的、零售的不標。
+// 批發現在的狀態。作廢的、零售的不標。
 function settleMark(sale) {
   if (!isWholesale(sale) || sale.voided) return null;
-  return isSettled(sale) ? h('span', { class: 'row-settled', text: '已結清' }) : h('span', { class: 'row-owed', text: '未結清' });
+  const stage = stageOf(sale);
+  return h('span', { class: 'row-stage stage-' + stage, text: stageName(stage) });
 }
 
 function kindOf(sale) {
@@ -145,13 +146,14 @@ export function initSales(ctx) {
     clear(box);
     found.list.slice(0, MAX_ROWS).forEach(function (sale) {
       const kind = kindOf(sale);
-      const meta = [h('span', { class: 'row-ship' }, [h('span', { class: isReturn(sale) ? 'row-back' : '', text: kind }), ' ' + sale.wholesale.shipDay]), settleMark(sale)];
+      const meta = [h('span', { class: 'row-ship' }, [h('span', { class: isReturn(sale) ? 'row-back' : '', text: kind }), ' ' + sale.wholesale.shipDay])];
       addEditMarks(sale, meta);
       if (!sale.voided && isSettled(sale)) meta.push(h('span', { class: 'row-device', text: dateTimeText(sale.settle.paidAt).slice(0, 16) }));
       const bill = wholesaleBill(sale);
       const small = function (label, n, bad) { return n > 0 ? h('span', { class: 'row-stock' + (bad ? ' out' : ''), text: label + ' ' + money(n) }) : null; };
-      const tick = h('input', { type: 'checkbox', class: 'ws-paid', 'aria-label': '已結清：' + sale.wholesale.vendorName + ' ' + kind + ' ' + sale.no });
-      tick.checked = isSettled(sale);
+      const pick = h('select', { class: 'ws-stage', 'aria-label': '狀態：' + sale.wholesale.vendorName + ' ' + kind + ' ' + sale.no },
+        STAGES.map(function (s) { return h('option', { value: s[0], text: s[1] }); }));
+      pick.value = stageOf(sale);
       box.appendChild(h('li', { class: 'row' + (sale.voided ? ' voided' : ''), dataset: { id: sale.id } }, [
         h('button', { type: 'button', class: 'row-main' }, [
           h('span', { class: 'row-text' }, [
@@ -166,7 +168,7 @@ export function initSales(ctx) {
             small('少收', bill.waived)
           ])
         ]),
-        sale.voided ? null : h('label', { class: 'row-paid' }, [tick, h('span', { text: '已結清' })])
+        sale.voided ? null : h('span', { class: 'row-pick stage-' + pick.value }, [pick])
       ]));
     });
     if (found.list.length > MAX_ROWS) {
@@ -218,29 +220,35 @@ export function initSales(ctx) {
     $all('button', $('#wsFilter')).forEach(function (b) { b.setAttribute('aria-pressed', b === btn ? 'true' : 'false'); });
     drawWholesale();
   });
+  function wsSaleAt(el) {
+    const id = el.closest('.row').getAttribute('data-id');
+    return wsSales.filter(function (s) { return s.id === id; })[0];
+  }
   $('#wsList').addEventListener('click', function (e) {
-    const rowEl = e.target.closest('.row');
-    const sale = rowEl && wsSales.filter(function (s) { return s.id === rowEl.getAttribute('data-id'); })[0];
-    if (!sale) return;
-    if (e.target.closest('.row-main')) { showDetail(sale); return; }
-    // 勾選框等存好、清單重畫時才真的換。點在字上時瀏覽器會再點一次勾選框，只算那一次。
-    if (!e.target.classList.contains('ws-paid')) return;
-    e.preventDefault();
-    settle(sale, !isSettled(sale));
+    const sale = e.target.closest('.row-main') && wsSaleAt(e.target);
+    if (sale) showDetail(sale);
   });
-  $('#btnSaleSettle').addEventListener('click', async function () {
-    const next = await settle(viewing, !isSettled(viewing));
+  $('#wsList').addEventListener('change', async function (e) {
+    const sale = e.target.classList.contains('ws-stage') && wsSaleAt(e.target);
+    if (!sale) return;
+    if (!(await settle(sale, e.target.value))) drawWholesale();   // 沒有改成：選單回到原本的狀態
+  });
+  $('#saleStage').addEventListener('click', async function (e) {
+    const btn = e.target.closest('[data-stage]');
+    if (!btn || !viewing || btn.getAttribute('data-stage') === stageOf(viewing)) return;
+    const next = await settle(viewing, btn.getAttribute('data-stage'));
     if (next && viewing && viewing.id === next.id) showDetail(next);
   });
 
-  // 勾「已結清」就記下來；改回未結清會把結清時間拿掉，先問一次。回傳存好的那一筆，沒有改成的是 null。
-  async function settle(sale, closed) {
+  // 選了就記下來；已結清的改回來會把結清時間拿掉，先問一次。回傳存好的那一筆，沒有改成的是 null。
+  async function settle(sale, stage) {
+    const name = stageName(stage);
     const what = '「' + sale.wholesale.vendorName + '」' + kindOf(sale) + ' ' + money(Math.abs(saleNet(sale).total));
-    if (!closed && !(await confirmBox({ title: '改回未結清？', message: what + '\n結清的時間會拿掉，之後可以再勾一次「已結清」。', okText: '改回未結清' }))) return null;
+    if (isSettled(sale) && stage !== 'paid' && !(await confirmBox({ title: '改回「' + name + '」？', message: what + '\n結清的時間會拿掉，之後可以再改成「已結清」。', okText: '改回' + name }))) return null;
     let next = null;
     try {
-      next = await ctx.store.settleSale(sale.id, closed, Date.now());
-      toast(what + (closed ? ' 已結清' : ' 改回未結清'));
+      next = await ctx.store.settleSale(sale.id, stage, Date.now(), stageOf(sale));
+      toast(what + (stage === 'paid' ? ' 已結清' : ' 改成' + name));
     } catch (e) {
       toast('沒有存成：' + e.message, 'error');
     }
@@ -248,7 +256,7 @@ export function initSales(ctx) {
     return next;
   }
 
-  // 明細最上面：批發的公司、日期、結清了沒有。1.8.0 可以在出貨單裡退貨、只收一部分、差額不收：
+  // 明細最上面：批發的公司、日期、狀態。1.8.0 可以在出貨單裡退貨、只收一部分、差額不收：
   // 那種單多列出貨、退貨、應收、實收，最下面還有每一次的經過。
   function showWholesale(sale, bill) {
     const settled = isSettled(sale);
@@ -267,11 +275,9 @@ export function initSales(ctx) {
     state.hidden = sale.voided;
     state.classList.toggle('owed', !settled);
     state.textContent = settled ? '已結清 ' + dateTimeText(sale.settle.paidAt).slice(0, 16) + (bill.waived > 0 ? '，少收 ' + money(bill.waived) : '')
-      : '未結清' + (parts ? '，還差 ' + money(bill.left) : '');
-    const btn = $('#btnSaleSettle');
-    btn.hidden = sale.voided;
-    btn.textContent = settled ? '改回未結清' : '改成已結清';
-    btn.classList.toggle('primary', !settled);
+      : stageName(stageOf(sale)) + (parts ? '，還差 ' + money(bill.left) : '');
+    $('#saleStage').hidden = sale.voided;
+    $all('button', $('#saleStage')).forEach(function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-stage') === stageOf(sale) ? 'true' : 'false'); });
     const days = $('#saleDays');
     clear(days);
     days.hidden = shipDayLog(sale).length === 0;
