@@ -69,7 +69,8 @@ async function act(r, w, d) {
     let cart = emptyCart();
     const lines = r.int(1, 3);
     for (let n = 0; n < lines; n++) cart = addProduct(cart, r.pick(products), r.int(1, 3));
-    const wholesale = r.chance(0.5) ? { vendorId: 'v1', vendorName: '阿明商行', shipDay: dayKey(w.clock.now), isReturn: r.chance(0.3), stage: r.pick(['todo', 'asking', 'paid']) } : null;
+    const isReturn = r.chance(0.3);
+    const wholesale = r.chance(0.5) ? { vendorId: 'v1', vendorName: '阿明商行', shipDay: dayKey(w.clock.now), isReturn, stage: r.pick(isReturn ? ['todo', 'paid'] : ['todo', 'asking', 'paid']) } : null;
     await d.store.createSale({ cart, payMethod: '現金', paid: 1000000, time: w.clock.now, wholesale });
   } else if (roll < 0.7) {
     if (live.length > 0) await d.store.voidSale(r.pick(live).id, w.clock.now);
@@ -83,7 +84,7 @@ async function act(r, w, d) {
         const due = sale.total - sale.items.reduce((sum, it, n) => sum + it.price * back[n], 0);
         const doc = doc180(sale, r.pick([0, due, due, r.int(0, due)]), back, r.chance(0.5), w.clock.now);
         w.cloud.rows.push(gs.docToRow(w.cloud.rows.length + 1, 't', 'Z', doc).map(String));
-      } else await d.store.settleSale(sale.id, r.pick(['todo', 'asking', 'paid', 'paid']), w.clock.now);
+      } else await d.store.settleSale(sale.id, r.pick(sale.qty < 0 ? ['todo', 'paid'] : ['todo', 'asking', 'paid', 'paid']), w.clock.now);
     }
   } else if (roll < 0.96) {
     const tracked = products.filter((p) => p.stock !== null && p.stock !== undefined);

@@ -3,7 +3,7 @@
 import {
   cashierCart, emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, setLineLoc,
   searchProducts, orderProducts, mergeOrder, starFirst, isStarred, categoriesOf, CART_STORAGE_KEY,
-  MODE_STORAGE_KEY, dayKey, isDay, vendorPrice, wholesalePrice, repriceCart, STAGES, stageName
+  MODE_STORAGE_KEY, dayKey, isDay, vendorPrice, wholesalePrice, repriceCart, stagesOf, stageName
 } from './core.js';
 import { initArrange, canArrange } from './arrange.js';
 import { lineTag, priceCart } from './promo.js';
@@ -202,7 +202,7 @@ export function initCheckout(ctx) {
       const answer = await confirmBox({
         title: isReturn ? '「' + vendor.name + '」退貨？' : '出貨給「' + vendor.name + '」？',
         message: verb + '日 ' + shipDay + '\n' + totals.qty + ' 件，合計 ' + money(totals.total),
-        choice: { label: '狀態', options: STAGES, hint: '之後在紀錄頁可以改。' },
+        choice: { label: '狀態', options: stagesOf(isReturn), hint: '之後在紀錄頁可以改。' },
         okText: '確定' + verb
       });
       if (!answer) return;
@@ -216,7 +216,7 @@ export function initCheckout(ctx) {
       cart = emptyCart();
       setMode(modeOf(true));   // 還是批發；公司要重新選，免得下一張沿用這一家的價錢
       beep('ok');
-      toast((isReturn ? '「' + vendor.name + '」已退貨，' : '已出貨給「' + vendor.name + '」，') + money(totals.total) + ' ' + stageName(answer.choice));
+      toast((isReturn ? '「' + vendor.name + '」已退貨，' : '已出貨給「' + vendor.name + '」，') + money(totals.total) + ' ' + stageName(answer.choice, isReturn));
       ctx.afterSale(sale);
     } catch (e) {
       beep('error');

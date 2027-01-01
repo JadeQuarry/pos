@@ -1,6 +1,6 @@
 // 紀錄頁：選日期、看當日營業額與每筆交易、作廢；批發的出貨與退貨，以及待請款、請款中還是已結清。
 
-import { ALL_PAY_METHODS, isWholesale, isReturn, isSettled, STAGES, stageOf, stageName, findWholesale, wholesaleBill, saleNet, dayKey, shiftDay, timeText, dateTimeText, cleanLoc, distanceMeters, cleanDeviceName } from './core.js';
+import { ALL_PAY_METHODS, isWholesale, isReturn, isSettled, stagesOf, stageOf, stageName, findWholesale, wholesaleBill, saleNet, dayKey, shiftDay, timeText, dateTimeText, cleanLoc, distanceMeters, cleanDeviceName } from './core.js';
 import { dailySummary } from './csv.js';
 import { lineTag } from './promo.js';
 import { $, $all, h, clear, money, toast, openDialog, closeDialog, confirmBox } from './ui.js';
@@ -36,7 +36,7 @@ function promoNameOf(sale) {
 function settleMark(sale) {
   if (!isWholesale(sale) || sale.voided) return null;
   const stage = stageOf(sale);
-  return h('span', { class: 'row-stage stage-' + stage, text: stageName(stage) });
+  return h('span', { class: 'row-stage stage-' + stage, text: stageName(stage, isReturn(sale)) });
 }
 
 function kindOf(sale) {
@@ -138,7 +138,7 @@ export function initSales(ctx) {
       const bill = wholesaleBill(sale);
       const small = function (label, n, bad) { return n > 0 ? h('span', { class: 'row-stock' + (bad ? ' out' : ''), text: label + ' ' + money(n) }) : null; };
       const pick = h('select', { class: 'ws-stage', 'aria-label': '狀態：' + sale.wholesale.vendorName + ' ' + kind + ' ' + sale.no },
-        STAGES.map(function (s) { return h('option', { value: s[0], text: s[1] }); }));
+        stagesOf(isReturn(sale)).map(function (s) { return h('option', { value: s[0], text: s[1] }); }));
       pick.value = stageOf(sale);
       box.appendChild(h('li', { class: 'row' + (sale.voided ? ' voided' : ''), dataset: { id: sale.id } }, [
         h('button', { type: 'button', class: 'row-main' }, [
@@ -228,13 +228,14 @@ export function initSales(ctx) {
 
   // 選了就記下來；已結清的改回來會把結清時間拿掉，先問一次。回傳存好的那一筆，沒有改成的是 null。
   async function settle(sale, stage) {
-    const name = stageName(stage);
+    const name = stageName(stage, isReturn(sale));
+    const done = stageName('paid', isReturn(sale));
     const what = '「' + sale.wholesale.vendorName + '」' + kindOf(sale) + ' ' + money(Math.abs(saleNet(sale).total));
-    if (isSettled(sale) && stage !== 'paid' && !(await confirmBox({ title: '改回「' + name + '」？', message: what + '\n結清的時間會拿掉，之後可以再改成「已結清」。', okText: '改回' + name }))) return null;
+    if (isSettled(sale) && stage !== 'paid' && !(await confirmBox({ title: '改回「' + name + '」？', message: what + '\n' + done.slice(1) + '的時間會拿掉，之後可以再改成「' + done + '」。', okText: '改回' + name }))) return null;
     let next = null;
     try {
       next = await ctx.store.settleSale(sale.id, stage, Date.now(), stageOf(sale));
-      toast(what + (stage === 'paid' ? ' 已結清' : ' 改成' + name));
+      toast(what + (stage === 'paid' ? ' ' : ' 改成') + name);
     } catch (e) {
       toast('沒有存成：' + e.message, 'error');
     }
@@ -260,10 +261,14 @@ export function initSales(ctx) {
     const state = $('#saleState');
     state.hidden = sale.voided;
     state.classList.toggle('owed', !settled);
-    state.textContent = settled ? '已結清 ' + dateTimeText(sale.settle.paidAt).slice(0, 16) + (bill.waived > 0 ? '，少收 ' + money(bill.waived) : '')
-      : stageName(stageOf(sale)) + (parts ? '，還差 ' + money(bill.left) : '');
+    state.textContent = settled ? stageName('paid', isReturn(sale)) + ' ' + dateTimeText(sale.settle.paidAt).slice(0, 16) + (bill.waived > 0 ? '，少收 ' + money(bill.waived) : '')
+      : stageName(stageOf(sale), isReturn(sale)) + (parts ? '，還差 ' + money(bill.left) : '');
     $('#saleStage').hidden = sale.voided;
-    $all('button', $('#saleStage')).forEach(function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-stage') === stageOf(sale) ? 'true' : 'false'); });
+    const stages = $('#saleStage');
+    clear(stages);
+    stagesOf(isReturn(sale)).forEach(function (s) {
+      stages.appendChild(h('button', { type: 'button', dataset: { stage: s[0] }, 'aria-pressed': s[0] === stageOf(sale) ? 'true' : 'false', text: s[1] }));
+    });
     if (!parts) return;
     $('#saleShipped').textContent = money(sale.total);
     $('#saleBack').textContent = money(-bill.backTotal);

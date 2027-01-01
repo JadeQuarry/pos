@@ -90,7 +90,7 @@ async function showCompanies(page) {
 }
 const SHIP = '#btnShip';
 const BACK = '#btnReturn';
-// 按「出貨」或「退貨」，再按確定；stage 是順便選的狀態（不給就是預設的待請款）。
+// 按「出貨」或「退貨」，再按確定；stage 是順便選的狀態（不給就是預設的第一個）。
 async function submit(page, key, stage) {
   await page.locator(key).click();
   await waitVisible(page, '#dlgConfirm');
@@ -283,7 +283,7 @@ test('公司名單點公司名稱：看各品項的出貨、退貨、店面庫�
     await page.locator('#wsVendor').selectOption({ label: '阿明商行' });
     for (const code of codes) await scan(page, code);
     await submit(page, key);
-    await lastToast(page, (key === SHIP ? '已出貨給「阿明商行」，$1,050' : '「阿明商行」已退貨，$350') + ' 待請款');
+    await lastToast(page, (key === SHIP ? '已出貨給「阿明商行」，$1,050' : '「阿明商行」已退貨，$350') + (key === SHIP ? ' 待請款' : ' 待扣款'));
   };
   await send(SHIP, [TOTE.barcode, TOTE.barcode, TOTE.barcode]);
   await send(BACK, [TOTE.barcode]);
@@ -644,7 +644,7 @@ test('退貨：選商品按「退貨」自己記一張單，庫存加回來、�
   await waitText(page, '#btnConfirmOk', '確定退貨');
   await shot(page, '退貨');
   await page.locator('#btnConfirmOk').click();
-  await lastToast(page, '「阿明商行」已退貨，$400 待請款');
+  await lastToast(page, '「阿明商行」已退貨，$400 待扣款');
   const back = (await dbSales(page)).find((s) => s.total < 0);
   assert.deepEqual([back.total, back.qty, back.items[0].qty, back.wholesale.shipDay], [-400, -2, -2, today]);
   const stock = async () => (await dbProducts(page)).find((p) => p.id === 'a').stock;
@@ -658,19 +658,20 @@ test('退貨：選商品按「退貨」自己記一張單，庫存加回來、�
   assert.deepEqual([await rowsOf(page, '.row-price'), await rowsOf(page, '.row-ship')], [['−$400', '$780'], ['退貨 ' + today, '出貨 2026-12-25']]);
   await shot(page, '紀錄');
   await stageAt(page).selectOption('paid');
-  await lastToast(page, '「阿明商行」退貨 $400 已結清');
+  await lastToast(page, '「阿明商行」退貨 $400 已扣款');
   await waitText(page, '#wsOwed', '$780');
   await waitHidden(page, '#wsOwedParts');
-  assert.deepEqual([await stageNow(page, 0), await stageNow(page, 1)], ['已結清', '待請款']);
+  assert.deepEqual([await stageNow(page, 0), await stageNow(page, 1)], ['已扣款', '待請款']);
+  assert.deepEqual(await stageAt(page).locator('option').allTextContents(), ['待扣款', '已扣款'], '退貨沒有請款中');
   await stageAt(page).selectOption('todo');              // 改回來先問一次
-  await waitText(page, '#confirmTitle', '改回「待請款」？');
+  await waitText(page, '#confirmTitle', '改回「待扣款」？');
   await page.locator('#btnConfirmCancel').click();
   await waitHidden(page, '#dlgConfirm');
   await waitCount(page, PAID_ROW, 1);                    // 取消的話選單回到原本的
   await stageAt(page).selectOption('todo');
   await page.locator('#btnConfirmOk').click();
   await waitText(page, '#wsOwed', '$380');
-  assert.equal(await stageNow(page), '待請款');
+  assert.equal(await stageNow(page), '待扣款');
 
   await page.locator('#salesMode [data-mode="day"]').click();
   await waitText(page, '#sumTotal', '$380');
@@ -680,6 +681,7 @@ test('退貨：選商品按「退貨」自己記一張單，庫存加回來、�
   await page.locator('#salesList .row:first-child .row-main').click();
   await waitText(page, '#saleTitleText', '退貨明細');
   await waitText(page, '#saleShip', '退貨日 ' + today);
+  assert.deepEqual(await page.locator('#saleStage button').allTextContents(), ['待扣款', '已扣款']);
   await waitText(page, '#saleItems li', '帆布提袋$200 × −2−$400');
   await waitText(page, '#saleTotal', '−$400');
   await shot(page, '退貨明細');
@@ -697,17 +699,17 @@ test('退貨：選商品按「退貨」自己記一張單，庫存加回來、�
   noErrors(page);
 });
 
-test('按「出貨」「退貨」的時候就選狀態：記下來就是那個狀態；下一張又從待請款開始；只有退貨的那一天營業額是負的', async () => {
+test('按「出貨」「退貨」的時候就選狀態：記下來就是那個狀態；下一張又從待扣款開始；只有退貨的那一天營業額是負的', async () => {
   const page = await h.open(PHONE, [TOTE]);
   await addCompany(page, '阿明商行');
   await setMode(page, 'wholesale');
-  for (const stage of ['已結清', '請款中', '']) {
+  for (const stage of ['已扣款', '待扣款', '']) {
     await page.locator('#wsVendor').selectOption({ label: '阿明商行' });
     await scan(page, TOTE.barcode);
     await submit(page, BACK, stage);
-    await lastToast(page, '「阿明商行」已退貨，$350 ' + (stage || '待請款'));
+    await lastToast(page, '「阿明商行」已退貨，$350 ' + (stage || '待扣款'));
   }
-  assert.deepEqual((await dbSales(page)).map((s) => [s.settle.paidAt !== null, s.settle.asking === true]), [[true, false], [false, true], [false, false]]);
+  assert.deepEqual((await dbSales(page)).map((s) => s.settle.paidAt !== null), [true, false, false]);
   await page.locator('#btnPick').click();
   await page.locator('#btnPickerDone').click();
   await tab(page, 'sales');

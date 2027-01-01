@@ -167,6 +167,14 @@ test('請款中：還是未結清、金額和經過都不變；可以和待請�
   await assert.rejects(store.settleSale(sale.id, 'nope', T + 50));
   const now = await store.createSale({ cart: addProduct(emptyCart(), TOTE, 1), time: T + 60, wholesale: Object.assign({ stage: 'asking' }, WS) });
   assert.equal(stageOf(now), 'asking');
+  // 退貨沒有請款中；1.14.0 已經存成請款中的當成待扣款，照樣可以改成已扣款。
+  const back = await giveBack(store, T + 70);
+  await assert.rejects(store.settleSale(back.id, 'asking', T + 80));
+  const old = JSON.parse(JSON.stringify(saleDoc(Object.assign({}, back, { settle: { paidAt: null, at: T + 90, log: [], asking: true } }))));
+  await store.applyRemote([old]);
+  const got = await saleOf(store, back.id);
+  assert.deepEqual([got.settle.asking, stageOf(got), isOwed(got)], [true, 'todo', true]);
+  assert.equal(stageOf(await store.settleSale(back.id, 'paid', T + 100, 'todo')), 'paid');
 });
 
 test('雲端紀錄的摘要：寫出貨還是退貨、哪一家公司、結清了沒有；負的金額把減號寫在最前面', async () => {
@@ -174,8 +182,8 @@ test('雲端紀錄的摘要：寫出貨還是退貨、哪一家公司、結清�
   const sale = await shipTwo(store);
   const back = await giveBack(store, T + 1);
   const text = (s) => saleDoc(s).s.replace(/^\S+ /, '');
-  assert.deepEqual([text(sale), text(back)], ['$780 出貨 阿明商行 待請款 $780', '-$490 退貨 阿明商行 待請款 -$490']);
-  assert.equal(text(await store.settleSale(back.id, 'paid', T + 2)), '-$490 退貨 阿明商行 已結清');
+  assert.deepEqual([text(sale), text(back)], ['$780 出貨 阿明商行 待請款 $780', '-$490 退貨 阿明商行 待扣款 -$490']);
+  assert.equal(text(await store.settleSale(back.id, 'paid', T + 2)), '-$490 退貨 阿明商行 已扣款');
   assert.equal(doc180(sale, 300, [1, 0], false, T + 3).s.replace(/^\S+ /, ''), '$780 出貨 阿明商行 單裡退貨 $200 待請款 $280');
 });
 
@@ -293,7 +301,7 @@ test('搜尋公司、只看未結清；未結清的總額是出貨減掉退貨�
   assert.deepEqual(findWholesale(all, '', 'paid').list.map((s) => s.id), ['6', '3']);
   all[1].settle.asking = true;
   const ids = (filter) => findWholesale(all, '', filter).list.map((s) => s.id);
-  assert.deepEqual([ids('owed'), ids('todo'), ids('asking')], [['5', '2', '1'], ['5', '1'], ['2']], '作廢的都不列');
+  assert.deepEqual([ids('owed'), ids('todo'), ids('asking')], [['5', '2', '1'], ['1'], ['2']], '作廢的都不列；待請款、請款中只有出貨');
   assert.equal(findWholesale(all.slice(4), '', 'owed').owed, -50, '只剩退貨就是負的');
 });
 
