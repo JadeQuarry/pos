@@ -409,7 +409,7 @@ test('出錯之後表其實已經是最新的（例如擁有人自己改好了�
   g.failAt('setValues:' + SHEET, 1);
   push(g, [productDoc(later(TOTE, { price: 400 }))]);
   assert.equal(g.sheets[SHEET].tabColor, RED);
-  // 擁有人自己把那一格改成新的單價，「原本的內容」也對上了。
+  // 擁有人自己把那一格改成新的牌價，「原本的內容」也對上了。
   const row = rowOf(g, 'a');
   row[COL.price] = 400;
   row[8] = JSON.stringify(Object.assign(JSON.parse(row[8]), { p: 400 }));

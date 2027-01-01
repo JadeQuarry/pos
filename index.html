@@ -21,6 +21,7 @@
 <div id="app">
   <header id="top">
     <h1 id="appTitle">POS 收銀</h1>
+    <button id="modeChip" type="button" class="mode-chip">零售</button>
     <button id="gpsChip" type="button" class="gps-chip" aria-label="定位狀態，點一下看說明" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.4"/></svg>
       <span id="gpsChipText"></span>
@@ -40,6 +41,10 @@
     <section id="view-checkout" class="view checkout" aria-label="收銀">
       <div id="pickerPane" class="picker-pane"></div>
       <div class="cart-pane">
+        <div id="wsBar" class="ws-bar" hidden>
+          <label class="ws-vendor">公司<select id="wsVendor"></select></label>
+          <label class="ws-day">出貨日<input id="wsShipDay" type="date" required></label>
+        </div>
         <input id="scanBox" class="scanbox" type="text" data-scan="accept" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" placeholder="刷條碼，或輸入條碼、品名" aria-label="條碼或品名">
         <div class="ticket">
           <div class="ticket-paper">
@@ -60,7 +65,7 @@
           <button id="btnClear" type="button" class="btn on-leaf quiet">清空</button>
         </div>
         <button id="btnPay" type="button" class="pay" disabled>
-          <span class="pay-label">結帳</span>
+          <span id="payLabel" class="pay-label">結帳</span>
           <span id="cartQty" class="pay-qty">0 件</span>
           <span id="cartTotal" class="pay-total num">$0</span>
         </button>
@@ -72,6 +77,9 @@
       <div class="view-head">
         <input id="prodSearch" class="searchbox" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="搜尋品名、條碼、分類" aria-label="搜尋商品">
         <button id="btnProdAdd" type="button" class="btn primary">新增商品</button>
+      </div>
+      <div id="prodWs" class="ws-bar" hidden>
+        <label>看哪一家公司的專案價<select id="prodVendor"></select></label>
       </div>
       <div id="prodCats" class="chips on-leaf" role="group" aria-label="分類"></div>
       <p id="prodDupNote" class="note leaf-note" hidden></p>
@@ -88,6 +96,28 @@
 
     <!-- 紀錄 -->
     <section id="view-sales" class="view sheet-view" aria-label="紀錄" hidden>
+      <div id="salesMode" class="segments on-leaf" role="group" aria-label="看哪一種紀錄">
+        <button type="button" data-mode="day" aria-pressed="true">每日交易</button>
+        <button type="button" data-mode="wholesale" aria-pressed="false">公司</button>
+      </div>
+      <div id="salesWsPane" hidden>
+        <div class="view-head">
+          <input id="wsSearch" class="searchbox" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="搜尋公司" aria-label="搜尋公司">
+        </div>
+        <div id="wsFilter" class="chips on-leaf" role="group" aria-label="結帳狀態">
+          <button type="button" data-filter="all" aria-pressed="true">全部</button>
+          <button type="button" data-filter="owed" aria-pressed="false">未收</button>
+          <button type="button" data-filter="paid" aria-pressed="false">已結帳</button>
+        </div>
+        <div class="sheet">
+          <div class="summary-main"><span>未收 <span id="wsOwedCount">0 筆</span></span><b id="wsOwed" class="num">$0</b></div>
+        </div>
+        <div class="sheet sheet-flush">
+          <p id="wsEmpty" class="sheet-empty" hidden></p>
+          <ul id="wsList" class="rows"></ul>
+        </div>
+      </div>
+      <div id="salesDayPane">
       <div class="day-nav">
         <button id="btnDayPrev" type="button" class="btn on-leaf">前一天</button>
         <input id="salesDay" class="daybox" type="date" aria-label="日期" required>
@@ -108,12 +138,22 @@
         <p id="salesEmpty" class="sheet-empty" hidden>這一天沒有交易。</p>
         <ul id="salesList" class="rows"></ul>
       </div>
+      </div>
     </section>
 
     <!-- 更多 -->
     <section id="view-more" class="view sheet-view" aria-label="更多" hidden>
 
       <p id="cloudFullNote" class="note leaf-note" role="status" hidden></p>
+
+      <div class="sheet">
+        <h2 class="sheet-title">收銀模式</h2>
+        <div id="saleMode" class="segments" role="group" aria-label="收銀模式">
+          <button type="button" data-mode="retail" aria-pressed="true">零售</button>
+          <button type="button" data-mode="wholesale" aria-pressed="false">批發</button>
+        </div>
+        <p class="hint">零售照牌價結帳收款；批發照公司的專案價出貨，先記成未收。最上面會一直顯示現在是哪一種。每台裝置各自切換，不會影響別台。</p>
+      </div>
 
       <div class="sheet">
         <div class="sheet-head">
@@ -123,6 +163,15 @@
         <p id="promoEmpty" class="hint">還沒有優惠。按「新增優惠」設定買二送一、第二件半價這類活動，開著的時候結帳會自動計算。</p>
         <p id="promoHint" class="hint" hidden>一次只能開一個。開著的優惠在結帳時自動計算，送的、打折的都挑最便宜的。</p>
         <ul id="promoList" class="promo-list"></ul>
+      </div>
+
+      <div class="sheet">
+        <div class="sheet-head">
+          <h2 class="sheet-title">公司名單</h2>
+          <button id="btnVendorAdd" type="button" class="btn primary">新增公司</button>
+        </div>
+        <p id="vendorEmpty" class="hint">還沒有公司。新增之後，批發時就能選；每個商品可以替各家公司設定專案價，沒設定的照牌價。</p>
+        <ul id="vendorList" class="vendor-list"></ul>
       </div>
 
       <div class="sheet">
@@ -253,7 +302,7 @@
             <li>藍牙或 USB 掃描槍接上後，在收銀頁直接刷就會加入清單，不必先點輸入框。</li>
             <li>掃描槍要設成「刷完自動送出 Enter」，多數出廠就是這樣。</li>
             <li>接上藍牙掃描槍後螢幕鍵盤不見了：到 Android「設定」搜尋「實體鍵盤」，打開「使用螢幕小鍵盤」（有些廠牌寫「顯示螢幕鍵盤」）。金額與數量不受影響，本來就用畫面上的數字鍵輸入。</li>
-            <li>刷到沒建檔的條碼會直接跳出新增表單，填好品名與售價就能賣。</li>
+            <li>刷到沒建檔的條碼會直接跳出新增表單，填好品名與牌價就能賣。</li>
           </ul>
         </details>
         <details>
@@ -294,6 +343,21 @@
           </ul>
         </details>
         <details>
+          <summary>批發</summary>
+          <ul>
+            <li>在這一頁最上面的「收銀模式」切換零售或批發。每一頁的最上面都會顯示現在是哪一種，點它就會回到這裡。</li>
+            <li>專案價：到「商品」點商品，在「各公司的專案價」選公司，旁邊填它的價錢，留空就照牌價。批發時「商品」頁最上面也可以選公司，直接看每樣商品的牌價和專案價。</li>
+            <li>出貨：切到「批發」，在收銀頁選公司和出貨日（沒選就是今天），刷商品後按「出貨」。這時不用收錢，紀錄會標「未收」。批發不套用優惠。</li>
+            <li>新增公司：選公司的選單最下面都有「＋ 新增公司」，這一頁的「公司名單」也能加。連結多台共用的話，在電腦上打開試算表，用選單「POS 共用 → 商品表 → 新增公司」也可以。</li>
+            <li>收款、退貨：到「紀錄 → 公司」找到那一筆，勾「已收款」，把退貨和實收一起填好再按確定。刷一下條碼就是退 1 個，也可以搜尋、按加減、點數字直接打；幾乎整批退回來的話，按「全部退」再把賣掉的改少。退回來的會加回庫存。</li>
+            <li>實收會先帶好應收的金額（出貨扣掉退貨），可以改。沒收齊就留在「未收」，只算還差多少，下次打開接著收；不打算收的勾「差額不收了」，直接結清。這次只登記退貨、錢還沒收，就按「還沒收」。</li>
+            <li>結清之後會變成「已結帳」並記下結帳時間。記錯了，再點一次「已收款」，按「改回未收」。</li>
+            <li>「紀錄 → 公司」可以搜尋公司，也可以只看未收，最上面是列出來的這些還沒收的總額。</li>
+            <li>營業額算在出貨那一天（付款方式寫「批發」），金額是出貨扣掉退貨和不收的差額；錢哪一天收到不影響。</li>
+            <li>連結多台共用之後，試算表「商品」分頁的「牌價」右邊會多出每家公司一欄，可以整批填專案價；填完一樣要按「把修改送到各台」。</li>
+          </ul>
+        </details>
+        <details>
           <summary>記錄位置（GPS）</summary>
           <ul>
             <li>「記錄刷條碼當下的位置」預設是開的。第一次開啟 POS 時，瀏覽器會問要不要允許定位，請按允許。不想記錄的話，到「設定」把它關掉；關掉之後會一直維持關閉。</li>
@@ -312,7 +376,7 @@
             <li>每一台都要擁有人核准：申請之後，這台會顯示四位數的核對碼。擁有人打開那份 Google 試算表的「裝置-POS」分頁，找到同一個核對碼，在那一列的「核准」打勾，這台才連得上。手機的 Google 試算表 App 也可以勾。核准一次就好，之後不用再確認。</li>
             <li>等待核准的時候照常結帳，資料先留在這台。這時它讀不到雲端的資料。</li>
             <li>每一台有自己的名稱：申請連結時一定要先取名（例如「櫃台平板」），沒取不能申請。連結後就固定，顯示在畫面左上角，「更多 → 多台共用」也看得到，App 裡不能改。真的要改，由擁有人在試算表「裝置-POS」分頁改「裝置名稱」那一格，那一台下一次同步會跟著變。名稱最多 20 個字，不影響連線。</li>
-            <li>每一筆交易會記下是哪一台結帳的（結帳當下那台的名稱）：「紀錄」的清單每一筆都直接寫出是哪一台，點進去的明細也有「結帳裝置」，匯出的銷售明細、交易清單最後一欄是「裝置名稱」，試算表 log 分頁那一列的摘要也會寫。那台還沒有名稱時（沒連結，或是用 1.4.0 以前的版本連結、還沒換到要核准的新方式）結的帳不會記；之後擁有人改了名稱，舊交易維持當時的名稱。</li>
+            <li>每一筆交易會記下是哪一台結帳的（結帳當下那台的名稱）：「紀錄」的清單每一筆都直接寫出是哪一台，點進去的明細也有「結帳裝置」，匯出的銷售明細、交易清單也有「裝置名稱」這一欄，試算表 log 分頁那一列的摘要也會寫。那台還沒有名稱時（沒連結，或是用 1.4.0 以前的版本連結、還沒換到要核准的新方式）結的帳不會記；之後擁有人改了名稱，舊交易維持當時的名稱。</li>
             <li>其他裝置：在已連結的那台按「更多 → 多台共用 → 連結新裝置」，用新裝置的相機掃 QR 碼；或把連結碼貼到新裝置的「更多 → 多台共用」。一樣要申請、等核准。</li>
             <li>iPhone、iPad：請在「主畫面開啟的 POS」裡貼上連結碼。用相機掃 QR 碼會開在 Safari，那是另一份資料。</li>
             <li>沒有網路照常結帳。頁首的標示會顯示「待上傳」幾筆，連上後自動補傳，不用自己處理。</li>
@@ -322,7 +386,7 @@
             <li>裝置被停用的時候：要留下來的那支，在「更多 → 多台共用」按「換新的身分重新申請」，貼上連結碼，等擁有人核准新的那一列。這台的資料都留著，會拿到新的代號。核准之後，請擁有人把舊的那一列刪掉。確定另一支已經不用了，也可以請擁有人直接把勾打回去。試算表那一列「核准」的格子上有提示，「問題紀錄」分頁也會記一筆。</li>
             <li>換手機：新手機重新申請連結；舊手機不用了，請擁有人把它那一列的勾拿掉或刪掉。手機還原過備份，也會被當成第二支而停用，請擁有人把勾打回去就好。</li>
             <li>同步出問題（頁首顯示「同步失敗」而且說是雲端出錯）、或「商品」分頁沒有跟上的時候，小程式會把時間和原因寫在那份試算表的「問題紀錄」分頁。平常沒有這個分頁，出問題才會出現；同樣的問題連續發生只記一列，最多留最近 200 列。看完可以把舊的列刪掉。</li>
-            <li>想在電腦上用試算表整批改商品（品名、單價、分類、常用款、優惠）：看下面的「在試算表改商品（商品表）」。</li>
+            <li>想在電腦上用試算表整批改商品（品名、牌價、分類、常用款、優惠）：看下面的「在試算表改商品（商品表）」。</li>
             <li>連結後，單號會多一個裝置代號（例如 20261229-A0001），每台各自編號。</li>
             <li>庫存以最後一次填的數量為準，再扣掉之後各台賣出的。兩台改到同一個商品時，以比較晚存檔的為準。</li>
             <li>提示音、條碼框自動對焦、記錄位置這三個設定，各台自己管，不會同步。</li>
@@ -338,12 +402,12 @@
         <details>
           <summary>在試算表改商品（商品表）</summary>
           <ul>
-            <li>連結多台共用之後，可以在電腦上打開存資料的那份 Google 試算表，用「商品」分頁整批管理商品：品名、條碼、分類、單價、常用款、參加哪個優惠。要用電腦，手機的 Google 試算表 App 沒有「POS 共用」這個選單。</li>
+            <li>連結多台共用之後，可以在電腦上打開存資料的那份 Google 試算表，用「商品」分頁整批管理商品：品名、條碼、分類、牌價、常用款、參加哪個優惠。要用電腦，手機的 Google 試算表 App 沒有「POS 共用」這個選單。</li>
             <li>第一次先點選單「POS 共用 → 商品表 → 重新整理（各台改的帶回來）」，它會建立「商品」分頁，一列一個商品。之後照下面的步驟改。</li>
           </ul>
           <ol>
             <li>改現有的商品：直接改那一列的格子。「常用」打勾就是常用款；「優惠」從下拉選單選它參加哪一個，空白是不參加。</li>
-            <li>新增商品：打在商品清單下面空白的列，至少要有品名和單價。</li>
+            <li>新增商品：打在商品清單下面空白的列，至少要有品名和牌價。</li>
             <li>刪除商品：在那一列最右邊「刪除」的小方格打勾。</li>
             <li>改完，點選單「POS 共用 → 商品表 → 把修改送到各台」。它會先列出這一次改了什麼，按「是」才送出，各台大約一分鐘內更新。要刪的商品，送出後那一列就從表上消失。</li>
           </ol>
@@ -354,7 +418,7 @@
             <li>「商品」分頁下面的標籤變成紅色，表示各台改的沒有帶上來，這一頁可能不是最新的：請按「POS 共用 → 商品表 → 重新整理」，標籤就會變回來；原因記在「問題紀錄」分頁。滑鼠移到「品名」那一格，提示的最後一行會寫上次自動跟上的時間與結果。</li>
             <li>庫存不在表上管，照舊在 App 的商品編輯畫面填；表上新增的商品是不管庫存的。優惠的內容（買幾送幾、折數）也照舊在 App 的「優惠」建，表上只選參加哪一個。</li>
             <li>要換順序：用選單「資料 → 排序工作表」，或拖曳最左邊的列號整列搬。不要只選幾欄去排序：右邊有隱藏的欄，沒有跟著動的話，內容會對到別的商品。送出時會檢查，看起來被這樣搬過就整批擋下來。</li>
-            <li>有地方填錯（品名空白、單價不是 0 到 9,999,999 的整數、條碼和別的商品重複）時，會一列一列寫出來，整批都不送，改好再按一次。</li>
+            <li>有地方填錯（品名空白、牌價不是 0 到 9,999,999 的整數、條碼和別的商品重複）時，會一列一列寫出來，整批都不送，改好再按一次。</li>
             <li>選單裡沒有「商品表」，或各台改了之後表沒有自己跟上：要把 Google 上的小程式更新到新版，做法見 <a href="https://github.com/JadeQuarry/pos/blob/main/docs/Google%E8%A8%AD%E5%AE%9A%E6%AD%A5%E9%A9%9F.md" target="_blank" rel="noopener">Google 設定步驟</a>（要有網路）。</li>
           </ul>
         </details>
@@ -527,7 +591,7 @@
   </div>
   <div class="field-row">
     <div class="field">
-      <label for="pfPrice">售價</label>
+      <label for="pfPrice">牌價</label>
       <input id="pfPrice" type="text" inputmode="numeric" autocomplete="off" maxlength="9">
       <p id="pfPriceError" class="field-error" hidden></p>
     </div>
@@ -536,6 +600,15 @@
       <input id="pfStock" type="text" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="不管庫存可留空">
       <p id="pfStockError" class="field-error" hidden></p>
     </div>
+  </div>
+  <div class="field">
+    <label for="pfVendor">各公司的專案價（留空就照牌價）</label>
+    <div class="vendor-price">
+      <select id="pfVendor"></select>
+      <input id="pfVendorPrice" type="text" inputmode="numeric" autocomplete="off" maxlength="9" aria-label="這家公司的專案價">
+    </div>
+    <p id="pfVendorsError" class="field-error" hidden></p>
+    <p id="pfVendorsSet" class="hint" hidden></p>
   </div>
   <div class="field">
     <label for="pfCategory">分類</label>
@@ -651,6 +724,22 @@
   </div>
 </dialog>
 
+<!-- 公司表單 -->
+<dialog id="dlgVendor" class="dlg dlg-narrow" tabindex="-1" aria-labelledby="vdTitle">
+  <h2 id="vdTitle" class="dlg-title">新增公司</h2>
+  <div class="field">
+    <label for="vdName">公司名稱</label>
+    <input id="vdName" type="text" maxlength="20" autocomplete="off">
+    <p id="vdNameError" class="field-error" hidden></p>
+  </div>
+  <div class="dlg-actions">
+    <button id="vdDelete" type="button" class="btn danger" hidden>刪除</button>
+    <span class="spacer"></span>
+    <button id="vdCancel" type="button" class="btn">取消</button>
+    <button id="vdSave" type="button" class="btn primary">儲存</button>
+  </div>
+</dialog>
+
 <!-- 收銀頁切換優惠 -->
 <dialog id="dlgPromoPick" class="dlg dlg-narrow" tabindex="-1" aria-labelledby="promoPickTitle">
   <h2 id="promoPickTitle" class="dlg-title">優惠</h2>
@@ -743,12 +832,24 @@
 <dialog id="dlgSale" class="dlg" tabindex="-1" aria-labelledby="saleTitle">
   <h2 id="saleTitle" class="dlg-title">交易明細<span id="saleVoided" class="void-mark" hidden>作廢</span></h2>
   <p class="sale-head"><span id="saleNo" class="num"></span><span id="saleTime" class="num"></span></p>
+  <div id="saleWs" hidden>
+    <p class="sale-pay"><span id="saleWho"></span> <span id="saleShip"></span></p>
+    <div class="summary-facts">
+      <div><span>出貨</span><b id="saleShipped" class="num">$0</b></div>
+      <div><span>退貨</span><b id="saleBack" class="num">$0</b></div>
+      <div><span>應收</span><b id="saleDue" class="num">$0</b></div>
+      <div><span>實收</span><b id="saleGot" class="num">$0</b></div>
+    </div>
+    <p id="saleState" class="sale-state"></p>
+    <button id="btnSaleSettle" type="button" class="btn primary wide">收款、退貨</button>
+  </div>
   <ul id="saleItems" class="sale-items"></ul>
+  <ul id="saleLog" class="sale-log" aria-label="收款、退貨的經過" hidden></ul>
   <div id="saleBreakdown" hidden>
     <div class="amount-row amount-small"><span>原價</span><b id="saleSubtotal" class="num">$0</b></div>
     <div class="amount-row amount-small"><span id="salePromoName">優惠</span><b id="saleDiscount" class="num">$0</b></div>
   </div>
-  <div class="amount-row"><span>合計</span><b id="saleTotal" class="num">$0</b></div>
+  <div id="saleTotalRow" class="amount-row"><span>合計</span><b id="saleTotal" class="num">$0</b></div>
   <p id="salePay" class="sale-pay"></p>
   <p id="saleDevice" class="sale-device" hidden></p>
   <p id="saleLoc" class="sale-loc" hidden></p>
@@ -757,6 +858,38 @@
     <button id="btnSaleVoid" type="button" class="btn danger">作廢這筆交易</button>
     <span class="spacer"></span>
     <button id="btnSaleClose" type="button" class="btn">關閉</button>
+  </div>
+</dialog>
+
+<!-- 批發：收款、退貨 -->
+<dialog id="dlgSettle" class="dlg dlg-settle" tabindex="-1" aria-labelledby="settleTitle">
+  <h2 id="settleTitle" class="dlg-title">收款、退貨</h2>
+  <p id="settleWho" class="settle-who"><b id="settleCompany"></b> <span id="settleShip"></span></p>
+  <input id="settleSearch" class="searchbox" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="搜尋品名、條碼" aria-label="搜尋這張出貨單的品項">
+  <div class="settle-tools">
+    <p class="hint">刷一下條碼退 1 個，<br>也可以點數字直接打。</p>
+    <button id="btnSettleAll" type="button" class="btn">全部退</button>
+  </div>
+  <ul id="settleItems" class="settle-items"></ul>
+  <p id="settleEmpty" class="hint" hidden>這張出貨單沒有符合的品項。</p>
+  <div class="settle-foot">
+    <div class="summary-facts">
+      <div><span>出貨</span><b id="settleShipped" class="num">$0</b></div>
+      <div><span>退貨 <span id="settleBackQty"></span></span><b id="settleBack" class="num">$0</b></div>
+      <div><span>應收</span><b id="settleDue" class="num">$0</b></div>
+    </div>
+    <p id="settleBefore" class="settle-before"><span id="settleBeforeText"></span><button id="btnSettleReset" type="button" class="btn">改回未收</button></p>
+    <div class="settle-pay">
+      <span id="settleNowLabel">實收</span>
+      <button id="btnSettleFull" type="button" class="btn">還沒收</button>
+      <button id="settleNow" type="button" class="settle-now num">$0</button>
+    </div>
+    <label id="settleWaiveRow" class="settle-waive"><input id="settleWaive" type="checkbox"><span id="settleWaiveText"></span></label>
+    <p id="settleOutcome" class="settle-outcome" role="status"></p>
+  </div>
+  <div class="dlg-actions">
+    <button id="btnSettleCancel" type="button" class="btn">取消</button>
+    <button id="btnSettleOk" type="button" class="btn primary">確定</button>
   </div>
 </dialog>
 

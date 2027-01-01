@@ -65,7 +65,7 @@ test('檢查：分頁是照 log 畫的——每一列都對得上，樣子也對
   const r = reportOf(g);
   assert.deepEqual(r.log, { rows: 9, kinds: { product: 6, promo: 2, stock: 1 }, unreadable: 0, products: 3, promos: 2 });
   assert.deepEqual(r.sheet, { products: 3, blankRowsBelow: 50, sameId: 0, deleteTicked: 0, notInLog: 0, missingFromSheet: 0, differ: 0, differAt: [], baseDiffers: 0,
-    sortedByCategoryThenName: true, starred: 1, withPromo: 1, withBarcode: 2, priceTypes: { number: 3 } });
+    sortedByCategoryThenName: true, starred: 1, withPromo: 1, withBarcode: 2, priceTypes: { number: 3 }, companies: 0, companiesOff: 0 });
   assert.deepEqual(r.look, { columns: 12, frozen: 1, promoNamesInRow1: 2, hidden: [false, true, true, true, true], formats: ['@', '#,##0', '@'],
     rules: { star: 'CHECKBOX', promo: 'VALUE_IN_RANGE K1:L1', del: 'CHECKBOX', name: null, lastSpare: 'VALUE_IN_RANGE K1:L1', belowSpare: null }, note: true });
   // 結果裡只有數量與列號，沒有商品的內容。
@@ -77,7 +77,7 @@ test('檢查：分頁和 log 對不上的時候說得出哪裡不一樣（被改
   const g = ready();
   const cells = g.sheets['商品'].cells;
   const rowOf = (id) => cells.findIndex((r, n) => n > 0 && r && r[7] === id);
-  cells[rowOf('b')][3] = 900;                                    // 表上的單價被改了
+  cells[rowOf('b')][3] = 900;                                    // 表上的牌價被改了
   cells[rowOf('c')][0] = '隨行杯（大）';
   cells[rowOf('c')][4] = true;
   pushStale(g, [product('d', '明信片'), { k: 'product', i: 'a', a: 500, d: 1, s: '已刪除' }]);   // 畫好之後，裝置又加了一個、刪了一個（表沒跟上）
@@ -87,8 +87,29 @@ test('檢查：分頁和 log 對不上的時候說得出哪裡不一樣（被改
   const r = reportOf(g);
   assert.equal(r.log.products, 3);
   assert.deepEqual([r.sheet.products, r.sheet.notInLog, r.sheet.missingFromSheet, r.sheet.differ], [3, 1, 1, 2]);
-  assert.deepEqual(r.sheet.differAt.slice().sort(), ['第 ' + (rowOf('b') + 1) + ' 列：單價', '第 ' + (rowOf('c') + 1) + ' 列：品名、常用'].sort());
+  assert.deepEqual(r.sheet.differAt.slice().sort(), ['第 ' + (rowOf('b') + 1) + ' 列：牌價', '第 ' + (rowOf('c') + 1) + ' 列：品名、常用'].sort());
   assert.equal(r.sheet.baseDiffers, 0, '「原本的內容」那一格沒被動過');
+});
+
+test('檢查：有公司欄的時候欄位往右移，一樣對得上；專案價和 log 不一樣的說得出來；結果裡沒有公司的名稱', () => {
+  const g = ready();
+  const vendor = (id, name, gone) => ({ k: 'setting', i: 'vendor:' + id, a: gone ? 300 : 100, s: name, v: { value: gone ? { name: name, gone: true } : { name: name } } });
+  push(g, [vendor('v1', '阿明商行'), vendor('v2', '大同行'), vendor('v3', '刪掉的公司'), vendor('v3', '刪掉的公司', true),
+    product('a', '帆布提袋', { barcode: '0012345678905', category: '提袋', price: 360, vendorPrices: { v1: 200, v3: 1 }, updatedAt: 300 })]);
+  g.api.checkProductsTmp();
+  let r = reportOf(g);
+  assert.deepEqual([r.sheet.products, r.sheet.companies, r.sheet.companiesOff, r.sheet.differ, r.sheet.baseDiffers, r.sheet.starred, r.sheet.withPromo], [3, 2, 0, 0, 0, 1, 1]);
+  assert.deepEqual(r.look, { columns: 14, frozen: 1, promoNamesInRow1: 2, hidden: [false, true, true, true, true], formats: ['@', '#,##0', '@'],
+    rules: { star: 'CHECKBOX', promo: 'VALUE_IN_RANGE M1:N1', del: 'CHECKBOX', name: null, lastSpare: 'VALUE_IN_RANGE M1:N1', belowSpare: null }, note: true });
+  const cells = g.sheets['商品'].cells;
+  const row = cells.findIndex((line, n) => n > 0 && line && line[9] === 'a');
+  cells[row][cells[0].indexOf('阿明商行')] = 180;            // 表上的專案價被改了，還沒送
+  pushStale(g, [vendor('v2', '大同行', true)]);                // 公司刪掉了，表沒跟上
+  g.api.checkProductsTmp();
+  r = reportOf(g);
+  assert.deepEqual([r.sheet.differ, r.sheet.differAt, r.sheet.companiesOff], [1, ['第 ' + (row + 1) + ' 列：專案價'], 1]);
+  const line = g.ui.logs.filter((one) => one.indexOf('檢查結果：') === 0).pop();
+  ['阿明商行', '大同行', '刪掉的公司'].forEach((word) => assert.equal(line.indexOf(word), -1, word));
 });
 
 test('檢查的算法不靠商品表自己的函式：把商品表讀 log 的函式換成壞掉的（少讀最後兩列），檢查看得出分頁不對', () => {
@@ -100,7 +121,7 @@ test('檢查的算法不靠商品表自己的函式：把商品表讀 log 的函
   const r = reportOf(g);
   assert.equal(r.log.products, 4);
   assert.deepEqual([r.sheet.products, r.sheet.missingFromSheet, r.sheet.differ], [3, 1, 1]);
-  assert.match(r.sheet.differAt[0], /：單價$/);
+  assert.match(r.sheet.differAt[0], /：牌價$/);
 });
 
 test('檢查：還沒有「商品」分頁時只回報 log 的數量，一樣什麼都不改', () => {

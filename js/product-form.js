@@ -1,8 +1,9 @@
 // 商品表單：新增與修改共用。收銀頁刷到沒建檔的條碼、商品頁新增與編輯都用它。
 
-import { validateProduct, findDuplicateBarcode, categoriesOf, makeInternalBarcode, isStarred, uid } from './core.js';
+import { validateProduct, parseAmount, findDuplicateBarcode, categoriesOf, makeInternalBarcode, isStarred, uid } from './core.js';
 import { describePromo } from './promo.js';
-import { $, h, clear, toast, openDialog, closeDialog, confirmBox, isSubmitEnter } from './ui.js';
+import { vendorMenu } from './view-vendors.js';
+import { $, h, clear, money, toast, openDialog, closeDialog, confirmBox, isSubmitEnter } from './ui.js';
 
 export function initProductForm(ctx) {
   const dlg = $('#dlgProduct');
@@ -13,6 +14,7 @@ export function initProductForm(ctx) {
   const fCategory = $('#pfCategory');
   const fStar = $('#pfStar');
   const fPromo = $('#pfPromo');
+  const fVendorPrice = $('#pfVendorPrice');
   const order = [fBarcode, fName, fPrice, fStock, fCategory];
 
   // 按了表單裡的「新增優惠」之後，記下當時已有的優惠；建好就自動選上新的那一個。
@@ -21,6 +23,8 @@ export function initProductForm(ctx) {
   let onSaved = null;
   let saving = false;
   let stockAtOpen = '';   // 表單打開時庫存欄的內容，用來判斷使用者有沒有動過
+  let ownPrices = {};     // 各公司的專案價，{ 公司編號: 格子裡打的內容 }；畫面上一次只有一家，其他家的先記在這裡
+  let vendorId = '';      // 現在顯示哪一家
 
   function setError(input, box, message) {
     box.textContent = message || '';
@@ -34,6 +38,57 @@ export function initProductForm(ctx) {
     setError(fName, $('#pfNameError'), '');
     setError(fPrice, $('#pfPriceError'), '');
     setError(fStock, $('#pfStockError'), '');
+    setError(fVendorPrice, $('#pfVendorsError'), '');
+  }
+
+  // ---------- 各公司的專案價 ----------
+
+  const showVendorMenu = vendorMenu(ctx, $('#pfVendor'), function (id) {
+    showVendor(id);
+    if (id) { fVendorPrice.focus(); fVendorPrice.select(); }   // 選好就直接打，蓋掉原本的價錢
+  });
+
+  function typedPrice(id) {
+    return Object.prototype.hasOwnProperty.call(ownPrices, id) ? String(ownPrices[id]).trim() : '';
+  }
+
+  // 選單和它下面的「已設定」：填了專案價的公司都看得到價錢，不用一家一家點開。
+  function renderVendors() {
+    const priceOf = function (v) { return parseAmount(typedPrice(v.id)); };
+    const priced = ctx.state.vendors.filter(function (v) { return priceOf(v) !== null; });
+    showVendorMenu(vendorId, ctx.state.vendors.length > 0 ? '選公司' : '還沒有公司', function (v) {
+      return priceOf(v) === null ? v.name : v.name + '（' + money(priceOf(v)) + '）';
+    });
+    $('#pfVendorsSet').textContent = '已設定：' + priced.map(function (v) { return v.name + ' ' + money(priceOf(v)); }).join('、');
+    $('#pfVendorsSet').hidden = priced.length === 0;
+  }
+
+  // 換成這一家的價錢。名單上沒有這一家（剛被別台刪掉）就當作還沒選。
+  function showVendor(id) {
+    vendorId = ctx.state.vendors.some(function (v) { return v.id === id; }) ? id : '';
+    setError(fVendorPrice, $('#pfVendorsError'), '');
+    fVendorPrice.value = typedPrice(vendorId);
+    fVendorPrice.disabled = vendorId === '';
+    fVendorPrice.placeholder = vendorId === '' ? '先選公司' : '照牌價';
+    renderVendors();
+  }
+
+  // 讀出各公司的專案價，寫進 record；有填錯的就換到那一家給他看，回 false。名單上沒有的公司（已刪除的）維持原樣。
+  function readVendorPrices(record) {
+    const prices = Object.assign({}, record.vendorPrices);
+    const wrong = ctx.state.vendors.filter(function (v) {
+      const typed = typedPrice(v.id);
+      if (typed === '') delete prices[v.id];
+      else prices[v.id] = parseAmount(typed);
+      return prices[v.id] === null;
+    })[0];
+    if (wrong) {
+      showVendor(wrong.id);
+      setError(fVendorPrice, $('#pfVendorsError'), '「' + wrong.name + '」的專案價請輸入 0 以上的整數，或留空');
+    }
+    if (Object.keys(prices).length > 0) record.vendorPrices = prices;
+    else delete record.vendorPrices;
+    return !wrong;
   }
 
   function renderCategoryChips() {
@@ -70,7 +125,7 @@ export function initProductForm(ctx) {
     renderPromoNote();
   }
 
-  // options：{ product }（修改）或 { barcode, note, onSaved }（新增）
+  // options：{ product }（修改）或 { barcode, note, onSaved }（新增）；vendorId 是先幫他選好哪一家公司的專案價。
   function open(options) {
     const opts = options || {};
     promosBeforeAdd = null;
@@ -86,13 +141,16 @@ export function initProductForm(ctx) {
     fPrice.value = editing ? String(editing.price) : '';
     fStock.value = editing && editing.stock !== null && editing.stock !== undefined ? String(editing.stock) : '';
     stockAtOpen = fStock.value;
+    ownPrices = Object.assign({}, editing && editing.vendorPrices);
+    showVendor(opts.vendorId || '');
     fCategory.value = editing ? editing.category : '';
     fStar.checked = isStarred(editing);
     $('#pfDelete').hidden = !editing;
     $('#pfSave').disabled = false;
     renderCategoryChips();
     renderPromoOptions(editing ? editing.promoId : null);
-    openDialog(dlg, editing ? null : fName);
+    openDialog(dlg, editing ? (vendorId ? fVendorPrice : null) : fName);
+    if (editing && vendorId) fVendorPrice.select();
   }
 
   // 掃描槍在表單開著時刷到的條碼一律進條碼欄。
@@ -113,7 +171,9 @@ export function initProductForm(ctx) {
     setError(fStock, $('#pfStockError'), checked.errors.stock);
     const dup = findDuplicateBarcode(ctx.state.products, checked.value.barcode, editing ? editing.id : null);
     if (dup) setError(fBarcode, $('#pfBarcodeError'), '這個條碼已經用在「' + dup.name + '」');
-    if (!checked.ok || dup) return;
+    const own = editing ? { vendorPrices: editing.vendorPrices } : {};
+    const ownOk = readVendorPrices(own);
+    if (!checked.ok || dup || !ownOk) return;
 
     saving = true;
     $('#pfSave').disabled = true;
@@ -123,6 +183,8 @@ export function initProductForm(ctx) {
     const record = editing
       ? Object.assign({}, editing, checked.value, mark, { updatedAt: now })
       : Object.assign({ id: uid(), createdAt: now, updatedAt: now }, checked.value, mark);
+    delete record.vendorPrices;
+    Object.assign(record, own);
     // 常用款：打勾就記 star: true；沒勾就不留這一項（別台同步後也會跟著拿掉）。
     if (fStar.checked) record.star = true;
     else delete record.star;
@@ -189,6 +251,18 @@ export function initProductForm(ctx) {
   $('#pfPromoAdd').addEventListener('click', function () {
     promosBeforeAdd = ctx.state.promos.map(function (p) { return p.id; });
     ctx.promos.openNew();
+  });
+
+  fVendorPrice.addEventListener('input', function () {
+    ownPrices[vendorId] = fVendorPrice.value;
+    renderVendors();
+  });
+
+  // 公司名單有變（別台也可能改）而表單還開著：只重畫選單，打到一半的價錢和游標都不動。
+  ctx.on('vendors', function () {
+    if (!dlg.open) return;
+    if (ctx.state.vendors.some(function (v) { return v.id === vendorId; })) renderVendors();
+    else showVendor('');
   });
 
   // 優惠有變（新增、修改、開關、刪除）而表單還開著：重畫選單；剛從這裡新增的那一個自動選上。

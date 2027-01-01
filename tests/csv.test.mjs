@@ -140,7 +140,7 @@ test('productsCsv 輸出表頭與每個商品一列，長條碼受保護、不�
   assert.equal(
     productsCsv(PRODUCTS),
     BOM +
-    '條碼,品名,售價,分類,庫存,建立時間,更新時間,優惠\r\n' +
+    '條碼,品名,牌價,分類,庫存,建立時間,更新時間,優惠\r\n' +
     '"=""4710000000001""",帆布提袋,350,提袋,5,2026-12-01 09:00:00,2026-12-29 14:05:06,\r\n' +
     ',木質杯墊,150,餐桌,,2026-12-02 10:30:00,2026-12-02 10:30:00,\r\n'
   );
@@ -228,12 +228,12 @@ test('dailySummary 依日期彙總，作廢不計入營業額但另外計數', (
   assert.deepEqual(dailySummary([SALE_3_VOID, SALE_2, SALE_1]), [
     {
       day: '2026-12-28', count: 1, qty: 3, total: 1900,
-      byMethod: { '現金': 1900, '轉帳': 0, 'LINE Pay': 0, '台灣Pay': 0, '行動支付': 0, '信用卡': 0, '其他': 0 },
+      byMethod: { '現金': 1900, '轉帳': 0, 'LINE Pay': 0, '台灣Pay': 0, '批發': 0, '行動支付': 0, '信用卡': 0, '其他': 0 },
       voidCount: 0, voidTotal: 0, discount: 0
     },
     {
       day: '2026-12-29', count: 1, qty: 4, total: 600,
-      byMethod: { '現金': 0, '轉帳': 600, 'LINE Pay': 0, '台灣Pay': 0, '行動支付': 0, '信用卡': 0, '其他': 0 },
+      byMethod: { '現金': 0, '轉帳': 600, 'LINE Pay': 0, '台灣Pay': 0, '批發': 0, '行動支付': 0, '信用卡': 0, '其他': 0 },
       voidCount: 1, voidTotal: 350, discount: 0
     }
   ]);
@@ -276,7 +276,7 @@ test('dailySummary：LINE Pay、台灣Pay 各自統計；以前的付款方式�
     paidBy('e', '2026-12-29', 'LINE Pay', 50)
   ]);
   assert.equal(days.length, 1);
-  assert.deepEqual(days[0].byMethod, { '現金': 0, '轉帳': 0, 'LINE Pay': 150, '台灣Pay': 200, '行動支付': 0, '信用卡': 300, '其他': 400 });
+  assert.deepEqual(days[0].byMethod, { '現金': 0, '轉帳': 0, 'LINE Pay': 150, '台灣Pay': 200, '批發': 0, '行動支付': 0, '信用卡': 300, '其他': 400 });
   assert.equal(days[0].total, 1050);
 });
 
@@ -307,7 +307,7 @@ test('dailySummaryCsv 最後一欄是當天的折扣合計', () => {
 
 test('productTemplateCsv 的表頭可被匯入程式辨識，範例列不會被匯入', () => {
   const rows = parseCsv(productTemplateCsv());
-  assert.deepEqual(rows[0], ['條碼', '品名', '售價', '分類', '庫存', '優惠']);
+  assert.deepEqual(rows[0], ['條碼', '品名', '牌價', '分類', '庫存', '優惠']);
   assert.ok(rows.length >= 2);
   const r = mapImportRows(rows, [], PROMOS);
   assert.deepEqual(r.errors, []);
@@ -337,7 +337,7 @@ test('mapImportRows 新條碼為新增，既有條碼為更新並保留原編號
 });
 
 test('mapImportRows 沒有條碼的列依品名比對既有的無條碼商品', () => {
-  const rows = [['品名', '售價'], ['木質杯墊', '180'], ['書籤', '250']];
+  const rows = [['品名', '牌價'], ['木質杯墊', '180'], ['書籤', '250']];
   const r = mapImportRows(rows, EXISTING);
   assert.deepEqual(r.toUpdate.map(p => [p.id, p.price]), [['c', 180]]);
   assert.deepEqual(r.toAdd.map(p => p.name), ['書籤']);
@@ -435,7 +435,7 @@ test('mapImportRows 缺少必要欄位時整份拒絕並說明缺哪一欄', () 
   const r = mapImportRows([['條碼', '品名'], ['111', '甲']], []);
   assert.equal(r.fatal, true);
   assert.deepEqual(r.toAdd, []);
-  assert.match(r.errors[0].reason, /售價/);
+  assert.match(r.errors[0].reason, /牌價/);
 });
 
 test('mapImportRows 空檔案整份拒絕', () => {

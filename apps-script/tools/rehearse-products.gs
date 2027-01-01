@@ -62,7 +62,7 @@ function tryProductsTmp() {
   };
 
   try {
-    // 1. 暫時的 log：三個商品（條碼開頭是 0 的、品名像公式又掛著優惠的、單價 0 的）、兩個優惠（一個名稱裡有逗號）、一筆庫存、一筆交易。
+    // 1. 暫時的 log：三個商品（條碼開頭是 0 的、品名像公式又掛著優惠的、牌價 0 的）、兩個優惠（一個名稱裡有逗號）、一筆庫存、一筆交易。
     var now = Date.now();
     var product = function (id, name, barcode, category, price, more) {
       var v = { id: id, barcode: barcode, name: name, category: category, price: price, promoId: null, createdAt: 1000, updatedAt: 1000 };
@@ -91,7 +91,7 @@ function tryProductsTmp() {
     var sheet = first.sheet;
     report.draw1 = look(sheet, first.count);
 
-    // 3. 像擁有人一樣改格子：改單價、打勾常用、選優惠、勾刪除、在空白列打一個新商品（條碼開頭是 0）。
+    // 3. 像擁有人一樣改格子：改牌價、打勾常用、選優惠、勾刪除、在空白列打一個新商品（條碼開頭是 0）。
     var r1 = rowOfId(sheet, 'p1');
     sheet.getRange(r1, PCOL.price).setValue(400);
     sheet.getRange(r1, PCOL.star).setValue(true);

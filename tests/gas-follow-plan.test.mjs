@@ -54,14 +54,32 @@ test('試算：分頁和各台一樣的時候，沒有東西要改；本身什�
   assert.equal(snapshot(g), before, '只讀不寫');
   assert.equal(g.propOps.length, ops, '沒有讀寫指令碼屬性');
   assert.deepEqual(reportOf(g), { sheet: true, logRows: 4, products: 3, promos: 1, sheetProducts: 3, pending: 0, sets: 0, setsAt: [], adds: 0, after: 4, drops: [],
-    listChanges: false, rule: 'K1', ruleWanted: 'K1', boxes: 53, lastRow: 54, maxRows: 1000 });
+    companies: [0, 0], listChanges: false, rule: 'K1', ruleWanted: 'K1', boxes: 53, lastRow: 54, maxRows: 1000 });
+});
+
+test('試算：有公司欄的時候欄位往右移，一樣算得對；說得出專案價要改幾列、公司欄會變成幾欄；結果裡沒有公司的名稱', () => {
+  const g = ready();
+  const vendor = (id, name, at) => ({ k: 'setting', i: 'vendor:' + id, a: at, s: name, v: { value: { name: name } } });
+  push(g, [vendor('v1', '阿明商行', 100), vendor('v2', '大同行', 100)]);
+  g.api.planFollowTmp();
+  let r = reportOf(g);
+  assert.deepEqual([r.companies, r.pending, r.sets, r.rule, r.ruleWanted, r.boxes], [[2, 2], 0, 0, 'M1', 'M1', 53]);
+  pushStale(g, [vendor('v3', '乙商店', 200), product('a', '帆布提袋', { price: 350, vendorPrices: { v1: 200, v3: 150 }, updatedAt: 200 })]);
+  const before = snapshot(g);
+  g.api.planFollowTmp();
+  assert.equal(snapshot(g), before, '只讀不寫');
+  r = reportOf(g);
+  assert.deepEqual([r.companies, r.pending, r.sets, r.rule, r.ruleWanted], [[2, 3], 0, 1, 'M1', 'N1']);
+  assert.match(r.setsAt[0], /^第 \d+ 列：專案價、專案價、base$/);
+  const line = g.ui.logs.filter((one) => one.indexOf('試算結果：') === 0).pop();
+  ['阿明商行', '大同行', '乙商店', '200'].forEach((word) => assert.equal(line.indexOf(word), -1, word));
 });
 
 test('試算：分頁是舊的（各台改過、表還沒跟上）時，說得出要改哪幾列的哪幾欄、加幾列、拿掉哪幾列；結果裡沒有商品的內容', () => {
   const g = ready();
-  g.sheets['商品'].cells[2][3] = 999;                       // 擁有人在第 3 列改了單價，還沒送
+  g.sheets['商品'].cells[2][3] = 999;                       // 擁有人在第 3 列改了牌價，還沒送
   pushStale(g, [
-    product('a', '大提袋', { price: 400, updatedAt: 200 }),      // 改品名與單價
+    product('a', '大提袋', { price: 400, updatedAt: 200 }),      // 改品名與牌價
     product('d', '明信片', { updatedAt: 200 }),                   // 新增
     { k: 'product', i: 'c', a: 300, d: 1, s: '已刪除' },          // 刪除
     promo('p1', '買兩件送一件', 200),                              // 優惠改名

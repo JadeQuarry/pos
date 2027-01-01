@@ -2,10 +2,12 @@
 
 import {
   emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, setLineLoc,
-  searchProducts, orderProducts, mergeOrder, starFirst, isStarred, categoriesOf, CART_STORAGE_KEY
+  searchProducts, orderProducts, mergeOrder, starFirst, isStarred, categoriesOf, CART_STORAGE_KEY,
+  MODE_STORAGE_KEY, dayKey, isDay, wholesalePrice, repriceCart
 } from './core.js';
 import { initArrange, canArrange } from './arrange.js';
-import { lineTag } from './promo.js';
+import { lineTag, priceCart } from './promo.js';
+import { vendorMenu } from './view-vendors.js';
 import { $, $all, h, clear, money, toast, beep, openDialog, closeDialog, confirmBox, numberPad, createPad, isSubmitEnter } from './ui.js';
 
 const MAX_TILES = 240;
@@ -28,6 +30,21 @@ function saveCart(cart) {
   try { localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart)); } catch (e) { /* 存不了就只留在記憶體 */ }
 }
 
+// 收銀模式：{ wholesale 是不是批發, vendorId 公司（空白是還沒選）, shipDay 自己選的出貨日（空白是今天） }
+function modeOf(wholesale) {
+  return { wholesale: wholesale, vendorId: '', shipDay: '' };
+}
+
+function loadMode() {
+  try {
+    const m = JSON.parse(localStorage.getItem(MODE_STORAGE_KEY));
+    if (m && m.wholesale === true) {
+      return { wholesale: true, vendorId: typeof m.vendorId === 'string' ? m.vendorId : '', shipDay: isDay(m.shipDay) ? m.shipDay : '' };
+    }
+  } catch (e) { /* 讀不到就當零售 */ }
+  return modeOf(false);
+}
+
 function tracksStock(p) {
   return p.stock !== null && p.stock !== undefined;
 }
@@ -47,6 +64,121 @@ export function initCheckout(ctx) {
 
   let cart = loadCart();
   let pickerCat = '';
+  let mode = loadMode();
+  let shipping = false;
+
+  // ---------- 零售與批發 ----------
+
+  const wsVendor = $('#wsVendor');
+  const wsShipDay = $('#wsShipDay');
+  const showVendorMenu = vendorMenu(ctx, wsVendor, function (id) {
+    setMode(Object.assign({}, mode, { vendorId: id }));
+  });
+
+  function vendorNow() {
+    return ctx.state.vendors.filter(function (v) { return v.id === mode.vendorId; })[0] || null;
+  }
+
+  // 沒有自己選出貨日就是今天：一直停在批發、放著過了一夜，也會跟著換成新的一天。
+  function shipDayNow() {
+    return mode.shipDay || dayKey(Date.now());
+  }
+
+  // 這個商品現在該賣多少：零售照牌價；批發照公司的專案價，沒有設定的照牌價。
+  function priceOf(product) {
+    return mode.wholesale ? wholesalePrice(product, mode.vendorId) : product.price;
+  }
+
+  // 最上面的「零售／批發」、「更多」裡的切換鍵，以及收銀頁選公司和出貨日的那一列。
+  function renderMode() {
+    const name = mode.wholesale ? '批發' : '零售';
+    const chip = $('#modeChip');
+    chip.textContent = name;
+    chip.classList.toggle('wholesale', mode.wholesale);
+    chip.setAttribute('aria-label', '收銀模式：' + name + '，點一下到「更多」切換');
+    $all('#saleMode button').forEach(function (b) {
+      b.setAttribute('aria-pressed', (b.getAttribute('data-mode') === 'wholesale') === mode.wholesale ? 'true' : 'false');
+    });
+    $('#wsBar').hidden = !mode.wholesale;
+    $('#payLabel').textContent = mode.wholesale ? '出貨' : '結帳';
+    showVendorMenu(mode.vendorId, '請選擇');
+    wsShipDay.value = shipDayNow();
+  }
+
+  // 換成零售、批發或另一家公司：清單與商品牌都照新的價格，商品頁也跟著換。
+  function setMode(next) {
+    mode = next;
+    ctx.state.mode = mode;
+    try { localStorage.setItem(MODE_STORAGE_KEY, JSON.stringify(mode)); } catch (e) { /* 存不了就只留在記憶體 */ }
+    cart = repriceCart(cart, ctx.state.products, priceOf);
+    renderMode();
+    renderPicker();
+    render();
+    ctx.emit('mode');
+  }
+
+  $('#saleMode').addEventListener('click', function (e) {
+    const btn = e.target.closest('[data-mode]');
+    if (!btn) return;
+    const wholesale = btn.getAttribute('data-mode') === 'wholesale';
+    if (wholesale !== mode.wholesale) setMode(modeOf(wholesale));
+  });
+
+  $('#modeChip').addEventListener('click', function () {
+    ctx.switchTab('more');
+    $('#view-more').scrollTop = 0;
+  });
+
+  wsShipDay.addEventListener('change', function () {
+    setMode(Object.assign({}, mode, { shipDay: wsShipDay.value }));
+  });
+
+  // 名單有變（別台也可能改）：選著的公司被刪掉了就回到「請選擇」。
+  ctx.on('vendors', function () {
+    if (mode.vendorId && !vendorNow()) setMode(Object.assign({}, mode, { vendorId: '' }));
+    else renderMode();
+  });
+
+  // 放著過了一夜再回來：畫面上的出貨日換成新的一天。
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') renderMode();
+  });
+
+  // 批發出貨：不收錢，記成未收。
+  async function ship() {
+    const vendor = vendorNow();
+    if (!vendor) { toast('請先選公司', 'warn'); wsVendor.focus(); return; }
+    if (shipping) return;
+    shipping = true;
+    const shipDay = shipDayNow();
+    try {
+      const sold = cart;
+      const totals = priceCart(sold, null, {});
+      const yes = await confirmBox({
+        title: '出貨給「' + vendor.name + '」？',
+        message: '出貨日 ' + shipDay + '\n合計 ' + money(totals.total) + '，先記成未收。',
+        okText: '確定出貨'
+      });
+      if (!yes) return;
+      const sale = await ctx.store.createSale({
+        cart: sold,
+        time: Date.now(),
+        wholesale: { vendorId: vendor.id, vendorName: vendor.name, shipDay: shipDay },
+        loc: ctx.currentLoc(),
+        deviceName: ctx.sync.access().name
+      });
+      cart = emptyCart();
+      setMode(modeOf(true));   // 還是批發；公司要重新選，免得下一張沿用這一家的價錢
+      beep('ok');
+      toast('已出貨給「' + vendor.name + '」，' + money(sale.total) + ' 未收');
+      ctx.afterSale(sale);
+    } catch (e) {
+      beep('error');
+      toast('出貨失敗：' + e.message, 'error');
+    } finally {
+      shipping = false;
+    }
+  }
 
   // ---------- 清單 ----------
 
@@ -62,9 +194,9 @@ export function initCheckout(ctx) {
 
   // 優惠貼紙行與「優惠」鍵：有建立優惠才有鍵；有開優惠才有貼紙行。
   function renderPromo(pricing) {
-    const promo = ctx.activePromo();
+    const promo = mode.wholesale ? null : ctx.activePromo();   // 批發不套用優惠
     const btn = $('#btnPromo');
-    btn.hidden = ctx.state.promos.length === 0;
+    btn.hidden = mode.wholesale || ctx.state.promos.length === 0;
     btn.setAttribute('aria-pressed', promo ? 'true' : 'false');
     $('#cartPromo').hidden = !promo;
     if (!promo) return;
@@ -81,7 +213,7 @@ export function initCheckout(ctx) {
 
   function render(flashKey) {
     // 用目前開著的優惠算一次：每一行送幾件或折多少、整張單折多少。
-    const pricing = ctx.price(cart);
+    const pricing = mode.wholesale ? priceCart(cart, null, {}) : ctx.price(cart);
     const promoType = pricing.promo ? pricing.promo.type : '';
     clear(linesBox);
     cart.lines.forEach(function (l, i) {
@@ -124,7 +256,7 @@ export function initCheckout(ctx) {
   function add(product) {
     const key = 'p:' + product.id;
     const isNew = !lineOf(key);
-    cart = addProduct(cart, product);
+    cart = addProduct(cart, Object.assign({}, product, { price: priceOf(product) }));
     // 記下加入當下的位置（沒開記錄位置或還沒定到位時不會記，也不會等）。
     cart = setLineLoc(cart, key, ctx.currentLoc());
     render(key);
@@ -195,6 +327,7 @@ export function initCheckout(ctx) {
 
   $('#btnPay').addEventListener('click', function () {
     if (cart.lines.length === 0) return;
+    if (mode.wholesale) { ship(); return; }
     ctx.pay.open(cart, function (sale) {
       cart = emptyCart();
       render();
@@ -211,7 +344,8 @@ export function initCheckout(ctx) {
     beep('error');
     ctx.productForm.open({
       barcode: code,
-      note: '找不到條碼 ' + code + '。填好品名與售價，儲存後會直接加入清單。',
+      note: '找不到條碼 ' + code + '。填好品名與牌價，儲存後會直接加入清單。',
+      vendorId: mode.vendorId,
       onSaved: add
     });
   }
@@ -328,7 +462,7 @@ export function initCheckout(ctx) {
       list.appendChild(h('button', { type: 'button', class: 'tile' + (starred ? ' starred' : ''), dataset: { id: p.id } }, [
         starred ? h('span', { class: 'tile-star', role: 'img', 'aria-label': '常用款' }) : null,
         h('span', { class: 'tile-name', text: p.name }),
-        h('span', { class: 'tile-foot' }, [h('span', { class: 'tile-price num', text: money(p.price) }), stock]),
+        h('span', { class: 'tile-foot' }, [h('span', { class: 'tile-price num', text: money(priceOf(p)) }), stock]),
         h('span', { class: 'tile-count num', hidden: true })
       ]));
     });
@@ -534,13 +668,18 @@ export function initCheckout(ctx) {
   });
 
   placePicker();
+  if (mode.vendorId && !vendorNow()) mode.vendorId = '';
+  ctx.state.mode = mode;
+  renderMode();
   renderPicker();
   render();
 
   return {
     handleScan: handleScan,
     // 商品資料有變（新增、改價、庫存變動、優惠標記）時重畫商品清單，折扣也重算。
+    // 批發的清單照最新的價錢：出貨前常常是排到一半才發現還沒填這家公司的專案價，填完回來就要對。
     refreshProducts: function () {
+      if (mode.wholesale) cart = repriceCart(cart, ctx.state.products, priceOf);
       renderPicker();
       render();
     },

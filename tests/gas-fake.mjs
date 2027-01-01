@@ -14,6 +14,48 @@ const OUTSIDE = 'The coordinates of the range are outside the dimensions of the 
 // 一個分頁。新分頁預設 1000 列、26 欄；範圍超出格子數會丟錯（和真的一樣，要先插入列）。
 function fakeSheet(name) {
   const cells = [];
+  // 欄位左右移動之後，記在「第幾欄」上的東西都要跟著移。to：原本的欄 → 新的欄（0 是刪掉了）；
+  // 插入新欄時 from、count 是「從哪一欄的右邊插入、插入幾欄」，新的欄沿用 from 那一欄的樣子。
+  const moveCols = (to, from, count) => {
+    const fresh = Array.from({ length: count || 0 }, (x, n) => from + 1 + n);
+    const span = (one) => {           // 一段連續的欄 { col, cols } 移動之後的樣子；整段都刪掉了回 null
+      const left = Array.from({ length: one.cols }, (x, n) => one.col + n).filter((col) => to(col) > 0);
+      if (left.length === 0) return null;
+      const end = to(left[left.length - 1]);
+      return { col: to(left[0]), cols: end - to(left[0]) + 1 };
+    };
+    ['checkboxes', 'validations', 'notes', 'formulas'].forEach((name) => {
+      const moved = {};
+      Object.keys(sheet[name]).forEach((key) => {
+        const at = key.split(',').map(Number);
+        if (to(at[1]) > 0) moved[at[0] + ',' + to(at[1])] = sheet[name][key];
+        if (at[1] === from && (name === 'checkboxes' || name === 'validations')) fresh.forEach((col) => { moved[at[0] + ',' + col] = sheet[name][key]; });
+      });
+      sheet[name] = moved;
+    });
+    ['hiddenCols', 'widths'].forEach((name) => {
+      const moved = {};
+      Object.keys(sheet[name]).forEach((col) => {
+        if (to(Number(col)) > 0) moved[to(Number(col))] = sheet[name][col];
+        if (Number(col) === from) fresh.forEach((one) => { moved[one] = sheet[name][col]; });
+      });
+      sheet[name] = moved;
+    });
+    sheet.formats = sheet.formats.map((f) => {
+      const next = span(f);
+      if (!next) return null;
+      if (f.col + f.cols - 1 === from) next.cols += count;
+      return Object.assign({}, f, next);
+    }).filter((f) => f !== null);
+    // 下拉選單指到的名單也跟著移（同一個規則物件好幾格共用，只移一次）。
+    const rules = new Set();
+    Object.values(sheet.book ? sheet.book.sheets : {}).forEach((one) => { Object.values(one.validations).forEach((rule) => { if (rule.list.sheet === sheet.name) rules.add(rule); }); });
+    rules.forEach((rule) => {
+      const next = span(rule.list);
+      if (!next) throw new Error('測試模型不支援刪掉下拉選單的名單');
+      rule.list = Object.assign({}, rule.list, next);
+    });
+  };
   const sheet = {
     name: name,
     cells: cells,
@@ -56,6 +98,7 @@ function fakeSheet(name) {
     setColumnWidth: (col, px) => { sheet.widths[col] = px; return sheet; },
     isColumnHiddenByUser: (col) => !!sheet.hiddenCols[col],
     hideColumns: (col, count) => { for (let n = 0; n < (count || 1); n++) sheet.hiddenCols[col + n] = true; return sheet; },
+    showColumns: (col, count) => { for (let n = 0; n < (count || 1); n++) delete sheet.hiddenCols[col + n]; return sheet; },
     // 刪掉一列：下面的列往上遞補（核取方塊、下拉選單、註解的記號也跟著移）。
     deleteRow: (row) => {
       if (sheet.book) sheet.book.maybeFail('deleteRow:' + sheet.name);
@@ -82,22 +125,22 @@ function fakeSheet(name) {
     getMaxRows: () => sheet.maxRows,
     getFrozenRows: () => sheet.frozen,
     getMaxColumns: () => sheet.maxCols,
-    // 刪掉最右邊的幾欄（測試模型只支援刪到最後一欄為止，而且那幾欄要是空的才不會掉資料）。
-    // 那幾欄的勾選格、下拉選單、註解、隱藏的記號也跟著不見。
+    // 刪掉連續幾欄：右邊的往左遞補，勾選格、下拉選單、註解、公式、格式、隱藏、欄寬都跟著移。
     deleteColumns: (start, count) => {
       if (sheet.book) sheet.book.maybeFail('deleteColumns:' + sheet.name);
-      if (start < 1 || count < 1 || start + count - 1 !== sheet.maxCols) throw new Error('測試模型只支援刪掉最右邊的欄');
-      cells.forEach((row) => { if (row.length >= start) row.length = start - 1; });
-      [sheet.checkboxes, sheet.validations, sheet.notes].forEach((marks) => {
-        Object.keys(marks).forEach((key) => { if (Number(key.split(',')[1]) >= start) delete marks[key]; });
-      });
-      Object.keys(sheet.hiddenCols).forEach((col) => { if (Number(col) >= start) delete sheet.hiddenCols[col]; });
+      if (start < 1 || count < 1 || start + count - 1 > sheet.maxCols || count >= sheet.maxCols) throw new Error(OUTSIDE);
+      cells.forEach((row) => { row.splice(start - 1, count); });
+      moveCols((col) => (col < start ? col : (col < start + count ? 0 : col - count)));
       sheet.maxCols -= count;
       return sheet;
     },
-    // 在最右邊加幾欄（測試模型只支援加在最後一欄後面）。
+    // 在第 after 欄右邊加幾欄空白的。新的欄沿用左邊那一欄的格式、隱藏、欄寬與驗證規則
+    // （真的 Google 至少沿用格式；規則也沿用是照最壞的情況模擬，勾選格跑到不該有的欄時測試才看得到）。
     insertColumnsAfter: (after, count) => {
-      if (after !== sheet.maxCols || count < 1) throw new Error('測試模型只支援在最後面加欄');
+      if (sheet.book) sheet.book.maybeFail('insertColumnsAfter:' + sheet.name);
+      if (after < 1 || after > sheet.maxCols || count < 1) throw new Error(OUTSIDE);
+      cells.forEach((row) => { if (row.length > after) row.splice(after, 0, ...Array.from({ length: count }, () => undefined)); });
+      moveCols((col) => (col <= after ? col : col + count), after, count);
       sheet.maxCols += count;
       return sheet;
     },
@@ -488,7 +531,7 @@ export function loadScript(options) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error('expose 只收函式名稱');
     return ', ' + name + ': ' + name;
   }).join('');
-  const run = new Function(names.join(','), SOURCE + (opts.extra || '') + '\nreturn { doPost: doPost, doGet: doGet, setup: setup, onOpen: onOpen, showLink: showLink, resetKey: resetKey, changeUrl: typeof changeUrl === "function" ? changeUrl : null, showDevices: typeof showDevices === "function" ? showDevices : null, archiveTry: typeof archiveTry === "function" ? archiveTry : null, archiveGo: typeof archiveGo === "function" ? archiveGo : null, archive_: typeof archive_ === "function" ? archive_ : null, productsRefresh: typeof productsRefresh === "function" ? productsRefresh : null, productsSend: typeof productsSend === "function" ? productsSend : null' + more + ' };');
+  const run = new Function(names.join(','), SOURCE + (opts.extra || '') + '\nreturn { doPost: doPost, doGet: doGet, setup: setup, onOpen: onOpen, showLink: showLink, resetKey: resetKey, changeUrl: typeof changeUrl === "function" ? changeUrl : null, showDevices: typeof showDevices === "function" ? showDevices : null, archiveTry: typeof archiveTry === "function" ? archiveTry : null, archiveGo: typeof archiveGo === "function" ? archiveGo : null, archive_: typeof archive_ === "function" ? archive_ : null, productsRefresh: typeof productsRefresh === "function" ? productsRefresh : null, productsSend: typeof productsSend === "function" ? productsSend : null, productsAddVendor: typeof productsAddVendor === "function" ? productsAddVendor : null' + more + ' };');
   const api = run.apply(null, names.map((n) => globals[n]));
 
   return {

@@ -65,7 +65,8 @@ export function httpPost(dep, body) {
 // 這一版認得的共用資料種類。之後的版本多認得一種（例如新的共用設定）時加 1：
 // 已連結的裝置更新後第一次開啟，會把雲端的資料從頭再收一次，補上舊版當時看不懂而略過的那些。
 // 記在資料庫的 sync:schema（和下載進度放在一起；沒有這一項的是 1）。2：多了商品排列順序（productOrder）。
-const PULL_SCHEMA = 2;
+// 3：多了公司名單（vendor:）與批發的收款狀態。
+const PULL_SCHEMA = 3;
 
 // deps：{ store, config: { get, set, clear }, post(dep, body), now(), setTimer(fn, ms), clearTimer(id), isOnline(), random(bytes),
 //         deviceName()（這台的預設名稱，例如「Android 手機」；舊裝置換到新方式時用），

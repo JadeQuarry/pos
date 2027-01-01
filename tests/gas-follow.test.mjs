@@ -94,7 +94,7 @@ function assertShape(g, count, names) {
   body(g).forEach((r) => assert.ok(text((r || [])[COL.promo]) === '' || names.indexOf(String(r[COL.promo]).trim()) >= 0, '優惠在名單裡：' + (r || [])[COL.promo]));
 }
 
-test('裝置改了單價：同步之後「商品」分頁那一列自己跟上；別列不動，只寫一次，沒有留下記號', () => {
+test('裝置改了牌價：同步之後「商品」分頁那一列自己跟上；別列不動，只寫一次，沒有留下記號', () => {
   const g = drawn();
   const sheet = g.sheets[SHEET];
   const before = sheet.cells.map((cells) => JSON.stringify(cells));
@@ -116,7 +116,7 @@ test('裝置改了單價：同步之後「商品」分頁那一列自己跟上�
   assertShape(g, 3, ['每滿 $1,000 折 $100', '買二送一']);
 });
 
-test('擁有人改到一半的格子留著：別台改品名、他改單價——品名跟上、單價不動；之後按送出只送單價', () => {
+test('擁有人改到一半的格子留著：別台改品名、他改牌價——品名跟上、牌價不動；之後按送出只送牌價', () => {
   const g = drawn();
   rowOf(g, 'a')[COL.price] = 400;
   push(g, [productDoc(later(TOTE, { name: '大提袋' }))]);
@@ -124,7 +124,7 @@ test('擁有人改到一半的格子留著：別台改品名、他改單價—�
   assert.equal(baseOf(g, 'a').p, 350);
   assert.equal(pending(g), 1);
   press(g, 'productsSend', [true]);
-  assert.match(g.ui.alerts[g.ui.alerts.length - 2], /修改：\n・大提袋：單價 \$350 → \$400/);
+  assert.match(g.ui.alerts[g.ui.alerts.length - 2], /修改：\n・大提袋：牌價 \$350 → \$400/);
   assert.equal(lastAlert(g), SEND + '已經送出：修改 1 個。各台下次同步（大約一分鐘內）就會更新。');
   const doc = lastDoc(g);
   assert.deepEqual([doc.i, doc.v.name, doc.v.price], ['a', '大提袋', 400]);
@@ -139,7 +139,7 @@ test('兩邊改同一格：擁有人打的留著；送出時寫的是從別台�
   assert.equal(rowOf(g, 'a')[COL.price], 400);
   assert.equal(baseOf(g, 'a').p, 320);
   press(g, 'productsSend', [true]);
-  assert.match(g.ui.alerts[g.ui.alerts.length - 2], /帆布提袋：單價 \$320 → \$400/);
+  assert.match(g.ui.alerts[g.ui.alerts.length - 2], /帆布提袋：牌價 \$320 → \$400/);
   assert.equal(lastDoc(g).v.price, 400);
 });
 
@@ -393,9 +393,9 @@ test('要改的列很多又很分散：合成一整塊一次寫；夾在中間�
   const g = drawn(undefined, many.map(productDoc).concat([promoDoc(B2G1)]));
   const sheet = g.sheets[SHEET];
   rowOf(g, 'm05')[COL.name] = '我改的名字';          // 沒被別台改的列，有待送的修改
-  rowOf(g, 'm06')[COL.name] = '我也改了這個';        // 別台也改了這一列的單價
+  rowOf(g, 'm06')[COL.name] = '我也改了這個';        // 別台也改了這一列的牌價
   const writes = sheet.calls.setValues;
-  // 別台改了偶數那幾個的單價（20 列，彼此不相鄰）。
+  // 別台改了偶數那幾個的牌價（20 列，彼此不相鄰）。
   push(g, many.filter((p, n) => n % 2 === 0).map((p) => productDoc(later(p, { price: 250 }))));
   assert.equal(sheet.calls.setValues, writes + 1, '一整塊寫一次');
   many.forEach((p, n) => assert.equal(rowOf(g, p.id)[COL.price], n % 2 === 0 ? 250 : 100, p.id));
@@ -454,7 +454,7 @@ test('送出的確認視窗開著的時候，別台改了同一個商品：表�
   assert.equal(lastAlert(g), SEND + '這段時間表上或各台的資料有變動，和剛才列出來的不一樣。沒有送出任何東西，請再按一次。');
   assert.equal(logRows(g).length, rows + 1, '只多了別台那一列');
   press(g, 'productsSend', [true]);
-  assert.match(g.ui.alerts[g.ui.alerts.length - 2], /帆布提袋：單價 \$320 → \$400/);
+  assert.match(g.ui.alerts[g.ui.alerts.length - 2], /帆布提袋：牌價 \$320 → \$400/);
   assert.equal(lastDoc(g).v.price, 400);
 });
 
@@ -535,7 +535,7 @@ test('相鄰的兩列一次寫；不相鄰的各寫各的（中間沒動的列�
   assert.deepEqual(shown(g).map((r) => r[3]), [6, 400, 900]);
 });
 
-test('分頁的列數不夠放預留的空白列：先加列；新加的列格式也對（條碼是文字、單價是數字）', () => {
+test('分頁的列數不夠放預留的空白列：先加列；新加的列格式也對（條碼是文字、牌價是數字）', () => {
   const g = drawn();
   const sheet = g.sheets[SHEET];
   // 把分頁縮成只有 56 列（畫表時設的格式也只到那裡）。
@@ -549,7 +549,7 @@ test('分頁的列數不夠放預留的空白列：先加列；新加的列格�
   assertShape(g, 8, NAMES);
   assert.deepEqual([1, 2, 3, 4, 6, 8, 9].map((col) => formatOf(sheet, 58, col)), ['@', '@', '@', '#,##0', '@', '@', '@']);
   assert.equal(formatOf(sheet, 58, 12), '@', '最右邊的優惠名單那幾欄也是文字');
-  // 再多到要寫在新加的列上：單價是數字、條碼開頭的 0 還在。
+  // 再多到要寫在新加的列上：牌價是數字、條碼開頭的 0 還在。
   const many = Array.from({ length: 60 }, (x, n) => ({ id: 'q' + String(n).padStart(2, '0'), barcode: '0' + n, name: '更多 ' + String(n).padStart(2, '0'), category: '新', price: n, promoId: null, createdAt: 9, updatedAt: 300 }));
   push(g, many.map(productDoc));
   assert.deepEqual(rowOf(g, 'q59').slice(0, 4), ['更多 59', '059', '新', 59]);

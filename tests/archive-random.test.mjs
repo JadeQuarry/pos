@@ -1,4 +1,4 @@
-// 封存前後的一致性：用亂數產生一長串操作（三台裝置各自賣、作廢、改庫存、有時同步有時不同步），
+// 封存前後的一致性：用亂數產生一長串操作（三台裝置各自賣、批發出貨、收款退貨、作廢、改庫存、有時同步有時不同步），
 // 然後封存，檢查：每一台的庫存和封存前一樣；之後才加入的新裝置算出來的庫存也一樣；繼續操作之後各台仍然一致。
 // 亂數是固定種子的，所以每次跑的內容都一樣；哪一組失敗，訊息裡會寫種子。
 process.env.TZ = 'Asia/Taipei';
@@ -8,7 +8,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openStore } from '../js/store.js';
-import { emptyCart, addProduct } from '../js/core.js';
+import { emptyCart, addProduct, wholesaleBill, dayKey } from '../js/core.js';
 import { createSync } from '../js/sync.js';
 import { formatLinkCode } from '../js/sync-core.js';
 import { createCloud } from './mock-cloud.mjs';
@@ -62,15 +62,25 @@ async function act(r, w, d) {
   w.clock.now += r.int(0, 12) * DAY + r.int(1, 3600) * 1000;
   const roll = r.next();
   const products = await d.store.getAllProducts();
-  if (roll < 0.7) {
+  const live = (await d.store.getAllSales()).filter((s) => !s.voided);
+  if (roll < 0.6) {
     let cart = emptyCart();
     const lines = r.int(1, 3);
     for (let n = 0; n < lines; n++) cart = addProduct(cart, r.pick(products), r.int(1, 3));
-    await d.store.createSale({ cart, payMethod: '現金', paid: 1000000, time: w.clock.now });
-  } else if (roll < 0.82) {
-    const live = (await d.store.getAllSales()).filter((s) => !s.voided);
+    const wholesale = r.chance(0.5) ? { vendorId: 'v1', vendorName: '阿明商行', shipDay: dayKey(w.clock.now) } : null;
+    await d.store.createSale({ cart, payMethod: '現金', paid: 1000000, time: w.clock.now, wholesale });
+  } else if (roll < 0.7) {
     if (live.length > 0) await d.store.voidSale(r.pick(live).id, w.clock.now);
-  } else if (roll < 0.92) {
+  } else if (roll < 0.88) {
+    // 批發的收款退貨：可能是改前面登記過的，也可能多退或少退；有時候只退貨、只收一部分。
+    const open = live.filter((s) => s.wholesale);
+    if (open.length > 0) {
+      const sale = r.pick(open);
+      const back = sale.items.map((it) => r.int(0, it.qty));
+      const due = sale.total - sale.items.reduce((sum, it, n) => sum + it.price * back[n], 0);
+      await d.store.settleSale(sale.id, { back, paid: r.pick([0, due, due, r.int(0, due)]), waive: r.chance(0.5) }, w.clock.now);
+    }
+  } else if (roll < 0.96) {
     const tracked = products.filter((p) => p.stock !== null && p.stock !== undefined);
     const p = r.pick(tracked);
     await d.store.putProduct(Object.assign({}, p, { stock: r.int(0, 400), updatedAt: w.clock.now }));
@@ -82,9 +92,22 @@ async function settleAll(devices) {
   for (let round = 0; round < 3; round++) for (const d of devices) await d.syncOk();
 }
 
+// 每一筆還在手上的批發：收款退貨的帳。
+async function bills(d, ids) {
+  const out = {};
+  (await d.store.getAllSales()).forEach((s) => { if (s.wholesale && ids.has(s.id)) out[s.id] = [s.voided, s.settle.paidAt, wholesaleBill(s)]; });
+  return out;
+}
+
 async function assertSame(devices, label) {
   const first = await devices[0].stocks();
-  for (const d of devices.slice(1)) assert.deepEqual(await d.stocks(), first, label + '：' + d.name + ' 和 ' + devices[0].name + ' 的庫存不一樣');
+  const held = await Promise.all(devices.map(async (d) => (await d.store.getAllSales()).map((s) => s.id)));
+  const shared = new Set(held[0].filter((id) => held.every((ids) => ids.includes(id))));
+  const firstBills = await bills(devices[0], shared);
+  for (const d of devices.slice(1)) {
+    assert.deepEqual(await d.stocks(), first, label + '：' + d.name + ' 和 ' + devices[0].name + ' 的庫存不一樣');
+    assert.deepEqual(await bills(d, shared), firstBills, label + '：' + d.name + ' 和 ' + devices[0].name + ' 的收款紀錄不一樣');
+  }
   return first;
 }
 

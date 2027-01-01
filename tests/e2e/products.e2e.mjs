@@ -69,7 +69,7 @@ test('必填欄位沒填時不存檔，並指出哪一欄', async () => {
   assert.equal((await dbProducts(page)).length, 0);
 });
 
-test('點商品可修改售價，清單跟著更新', async () => {
+test('點商品可修改牌價，清單跟著更新', async () => {
   const page = await openProducts(ALL);
   await page.locator(row('帆布提袋')).click();
   await waitVisible(page, '#dlgProduct');
@@ -572,7 +572,7 @@ test('匯入的檔案缺少必要欄位：說明原因且不能匯入', async ()
   const page = await openProducts(ALL);
   await page.locator('#prodImportFile').setInputFiles(utf8File('缺欄.csv', '條碼,品名\r\n111,甲\r\n'));
   await waitVisible(page, '#dlgImport');
-  assert.match(await page.locator('#importSummary').textContent(), /售價/);
+  assert.match(await page.locator('#importSummary').textContent(), /牌價/);
   assert.equal(await page.locator('#btnImportOk').isDisabled(), true);
   await page.locator('#btnImportCancel').click();
   await waitHidden(page, '#dlgImport');
@@ -599,5 +599,5 @@ test('下載匯入範本：檔名與表頭正確，Excel 可直接開', async ()
   assert.equal(download.suggestedFilename(), '商品匯入範本.csv');
   const bytes = await readFile(await download.path());
   assert.deepEqual(Array.from(bytes.slice(0, 3)), [0xEF, 0xBB, 0xBF]);
-  assert.equal(bytes.toString('utf8').slice(1).split('\r\n')[0], '條碼,品名,售價,分類,庫存,優惠');
+  assert.equal(bytes.toString('utf8').slice(1).split('\r\n')[0], '條碼,品名,牌價,分類,庫存,優惠');
 });

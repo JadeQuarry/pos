@@ -56,8 +56,8 @@ for (const withSheet of [false, true]) {
     assert.equal(r.flag, null);
     const m = r.merged;
     assert.deepEqual(m.rows, [
-      [' =1+1', '', '', 1300, true, '買二送一', false, 'p2'],                       // 別台改的單價與優惠跟上了
-      ['演練大提袋', '0012345678905', '提袋', 400, false, '', false, 'p1'],          // 品名是別台改的，單價是擁有人待送的
+      [' =1+1', '', '', 1300, true, '買二送一', false, 'p2'],                       // 別台改的牌價與優惠跟上了
+      ['演練大提袋', '0012345678905', '提袋', 400, false, '', false, 'p1'],          // 品名是別台改的，牌價是擁有人待送的
       ['演練新品', '0099', '', 25, false, '買二送一', false, ''],                    // 擁有人正在打的新商品：原樣（往上遞補了一列）
       ['演練新款', '0077', '提袋', 90, true, ' +1 優惠', false, 'p4']                // 別台新增的：接在後面
     ]);
@@ -78,7 +78,7 @@ for (const withSheet of [false, true]) {
     assert.deepEqual(r.shrunk.hidden, [false, true, true]);
 
     // 送出：擁有人待送的照常送，寫的是從別台現在的值改成他打的。
-    assert.deepEqual(r.plan, { notes: { changed: ['演練大提袋：單價 $350 → $400'], added: ['演練新品 $25'], removed: [] }, errors: [] });
+    assert.deepEqual(r.plan, { notes: { changed: ['演練大提袋：牌價 $350 → $400'], added: ['演練新品 $25'], removed: [] }, errors: [] });
     assert.deepEqual(r.sent, { ok: true, differs: false, errors: [], wrote: true });
     assert.deepEqual(r.logTail, ['表|product|p1|', '表|product|g…|']);
 
@@ -88,6 +88,21 @@ for (const withSheet of [false, true]) {
     assert.deepEqual(r.many.lastThree.map((row) => [row[0], row[1], row[3], row[7]]), [['演練多 57', '057', 57, 'q57'], ['演練多 58', '058', 58, 'q58'], ['演練多 59', '059', 59, 'q59']]);
     assert.deepEqual(r.many.rules, RULES('K1:L1'));
     assert.deepEqual(r.many.formats, ['@', '#,##0']);
+
+    // 新增兩家公司：牌價右邊多兩欄，後面的欄（勾選格、下拉選單、隱藏、格式）跟著往右移；擁有人待送的牌價還在。
+    assert.deepEqual(r.companyDone, { sets: 1, adds: 0, drops: 0, list: false, cols: true });
+    assert.deepEqual(r.company.titles, ['品名', '條碼', '分類', '牌價', '0012', '演練公司', '常用', '優惠', '刪除']);
+    assert.deepEqual([r.company.cols, r.company.boxes, r.company.lastRow, r.company.reads, r.company.pending], [14, 114, 115, 'M1:N1', 1]);
+    assert.deepEqual(r.company.rules, RULES('M1:N1'));
+    assert.deepEqual([r.company.formats, r.company.hidden], [['@', '#,##0'], [false, true, true]]);
+    assert.deepEqual(r.company.rows.slice(0, 2), [[' =1+1', '', '', 1250, '', '', true, '買二送一', false, 'p2'], ['演練大提袋', '0012345678905', '提袋', 400, '', 300, false, '', false, 'p1']]);
+    assert.deepEqual(r.companyAgain, NOTHING);
+    // 刪掉一家、另一家改名：只少那一欄；兩家都刪掉就回到原本的樣子。
+    assert.deepEqual(r.renamed.titles, ['品名', '條碼', '分類', '牌價', '演練公司（改）', '常用', '優惠', '刪除']);
+    assert.deepEqual([r.renamed.cols, r.renamed.reads, r.renamed.pending, r.renamed.rules], [13, 'L1:M1', 1, RULES('L1:M1')]);
+    assert.deepEqual(r.renamed.rows[1], ['演練大提袋', '0012345678905', '提袋', 400, 300, false, '', false, 'p1']);
+    assert.deepEqual(r.companyGone.titles, ['品名', '條碼', '分類', '牌價', '常用', '優惠', '刪除']);
+    assert.deepEqual([r.companyGone.cols, r.companyGone.reads, r.companyGone.pending, r.companyGone.rules, r.companyGone.hidden], [12, 'K1:L1', 1, RULES('K1:L1'), [false, true, true]]);
     assert.equal(r.rejects, true);
 
     assert.deepEqual([r.cleanup.sheetsSameAsBefore, r.cleanup.propsLeft, r.cleanup.stuck, r.cleanup.realLogRowsBefore === r.cleanup.realLogRowsAfter,
@@ -101,9 +116,10 @@ for (const withSheet of [false, true]) {
 
 test('演練做到一半出錯（每一種寫入、每一次都試）：暫時的分頁與屬性照樣收乾淨，正式的東西沒變，錯誤寫在結果裡', () => {
   const steps = [];
-  for (let n = 1; n <= 14; n++) steps.push(['setValues:tmp-演練-商品', n]);
+  for (let n = 1; n <= 20; n++) steps.push(['setValues:tmp-演練-商品', n]);
+  for (let n = 1; n <= 3; n++) steps.push(['insertColumnsAfter:tmp-演練-商品', n]);
   for (let n = 1; n <= 6; n++) steps.push(['setValues:tmp-演練-log', n]);
-  for (let n = 1; n <= 2; n++) steps.push(['deleteColumns:tmp-演練-商品', n]);
+  for (let n = 1; n <= 4; n++) steps.push(['deleteColumns:tmp-演練-商品', n]);
   steps.push(['deleteRow:tmp-演練-商品', 1]);
   steps.push(['deleteSheet', 1]);
   let failed = 0;

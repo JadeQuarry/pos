@@ -11,11 +11,13 @@ import { createLocator } from './geo.js';
 import { $, $all, money, toast, beep, setSound, initDialogs, topDialog } from './ui.js';
 import { initProductForm } from './product-form.js';
 import { initPayDialog } from './pay-dialog.js';
+import { initSettleDialog } from './settle-dialog.js';
 import { initCheckout } from './view-checkout.js';
 import { initProducts } from './view-products.js';
 import { initSales } from './view-sales.js';
 import { initMore } from './view-more.js';
 import { initPromos } from './view-promos.js';
+import { initVendors } from './view-vendors.js';
 import { initSync } from './view-sync.js';
 
 // 左上角與分頁標題：已經取了裝置名稱（申請連結時取的）就顯示它，否則顯示這個。
@@ -164,7 +166,9 @@ async function main() {
     byBarcode: {},
     productOrder: [],      // 「選商品」裡自己排的順序（商品編號的清單；空的就是照品名）
     promos: [],            // 優惠清單
+    vendors: [],           // 公司名單 [{ id, name }]
     activePromoId: null,   // 目前開著哪一個優惠（一次只開一個）
+    mode: null,            // 現在是零售還是批發、選了哪一家公司（收銀頁管，見 view-checkout.js 的 modeOf）
     tab: 'checkout',
     settings: {
       sound: await store.getMeta('sound', true),
@@ -221,6 +225,13 @@ async function main() {
       ctx.emit('promos');
     },
 
+    // 名單真的有變才通知：別台改任何共用的設定都會走到這裡，不能每次都把正在打的專案價、選公司的選單重畫。
+    reloadVendors: async function () {
+      const before = JSON.stringify(state.vendors);
+      state.vendors = await store.getVendors();
+      if (JSON.stringify(state.vendors) !== before) ctx.emit('vendors');
+    },
+
     // 開啟某個優惠（會關掉其他的）；傳 null 為不使用優惠。
     setActivePromo: async function (id) {
       await store.setActivePromo(id);
@@ -243,7 +254,7 @@ async function main() {
       return priceCart(cart, input.promo, input.markedIds);
     },
 
-    // 交易有變動（結帳、作廢）：庫存、今日營業額、備份提醒都要更新。
+    // 交易有變動（結帳、作廢、批發收款退貨）：庫存、今日營業額、備份提醒都要更新。
     afterSale: async function () {
       await ctx.reloadProducts();
       await refreshToday();
@@ -267,6 +278,7 @@ async function main() {
     reloadAll: async function () {
       await ctx.reloadProducts();
       await ctx.reloadPromos();
+      await ctx.reloadVendors();
       applySettings();
       await refreshToday();
       await refreshMoreDot();
@@ -393,14 +405,17 @@ async function main() {
   initDialogs();
   await ctx.reloadProducts();
   await ctx.reloadPromos();
+  await ctx.reloadVendors();
   ctx.productForm = initProductForm(ctx);
   ctx.pay = initPayDialog(ctx);
+  ctx.settle = initSettleDialog(ctx);
   views.checkout = initCheckout(ctx);
   ctx.on('products', views.checkout.refreshProducts);
   views.products = initProducts(ctx);
   views.sales = initSales(ctx);
   views.more = initMore(ctx);
   ctx.promos = initPromos(ctx);
+  ctx.vendors = initVendors(ctx);
   views.sync = initSync(ctx);
   ctx.on('backup', refreshMoreDot);
   ctx.on('linked', refreshMoreDot);
@@ -416,6 +431,7 @@ async function main() {
       const reordered = changes.settings && JSON.stringify(await readProductOrder()) !== JSON.stringify(state.productOrder);
       if (changes.products || reordered) await ctx.reloadProducts();
       if (changes.promos || changes.settings) await ctx.reloadPromos();
+      if (changes.settings) await ctx.reloadVendors();
       if (changes.sales) {
         await refreshToday();
         ctx.emit('sales');
@@ -476,6 +492,7 @@ async function main() {
     if (ctx.tryLinkCode(code)) return;
     const dlg = topDialog();
     if (dlg && dlg.id === 'dlgProduct') { ctx.productForm.setBarcode(code); return; }
+    if (dlg && dlg.id === 'dlgSettle') { ctx.settle.scan(code); return; }
     if (dlg && dlg.id !== 'dlgPicker') {
       beep('error');
       toast('請先關閉視窗再刷條碼', 'error');
@@ -510,8 +527,8 @@ async function main() {
     const snap = snapshot;
     snapshot = null;
     if (snap && result.startedInEditable) {
-      // 條碼欄：整欄換成這次刷到的條碼；收銀頁的條碼框清空；其他欄位還原成刷之前的內容。
-      const value = snap.el === $('#scanBox') ? '' : (acceptsScan(snap.el) ? result.code.trim() : snap.value);
+      // 條碼欄：整欄換成這次刷到的條碼；收銀頁的條碼框、收款視窗的搜尋框清空；其他欄位還原成刷之前的內容。
+      const value = snap.el === $('#scanBox') || snap.el === $('#settleSearch') ? '' : (acceptsScan(snap.el) ? result.code.trim() : snap.value);
       restore(snap, value);
       // 輸入法可能在這之後才把組字中的內容寫進欄位，稍後再還原一次。
       setTimeout(function () { restore(snap, value); }, 60);

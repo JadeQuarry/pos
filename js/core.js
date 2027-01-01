@@ -5,9 +5,14 @@
 export const PAY_METHODS = ['現金', '轉帳', 'LINE Pay', '台灣Pay'];
 // 以前可以選、現在不再提供的付款方式。舊交易（還有尚未更新的裝置傳來的交易）照原本的名稱顯示與統計。
 export const OLD_PAY_METHODS = ['行動支付', '信用卡', '其他'];
+// 批發出貨時還沒收錢，不選付款方式，這一欄固定記成「批發」。
+export const WHOLESALE_METHOD = '批發';
+// 統計與顯示時的順序：現在的、批發、以前的。
+export const ALL_PAY_METHODS = PAY_METHODS.concat([WHOLESALE_METHOD], OLD_PAY_METHODS);
 export const MAX_AMOUNT = 9999999;
 export const MAX_QTY = 9999;
 export const CART_STORAGE_KEY = 'pos.cart.v1';   // 結帳清單暫存在 localStorage 的名稱
+export const MODE_STORAGE_KEY = 'pos.saleMode.v1';   // 收銀模式（零售或批發）也是，這台自己記
 const MAX_STOCK = 999999;
 
 // ---------- 小工具 ----------
@@ -145,7 +150,7 @@ export function setQty(cart, key, qty) {
 export function setPrice(cart, key, price) {
   if (!Number.isInteger(price) || price < 0 || price > MAX_AMOUNT) return cart;
   const lines = cloneLines(cart);
-  lines.forEach(function (l) { if (l.key === key) l.price = price; });
+  lines.forEach(function (l) { if (l.key === key) { l.price = price; l.fixed = true; } });   // fixed：手動改過，切換零售與批發時不動它
   return { lines: lines };
 }
 
@@ -240,19 +245,23 @@ function lastLineLoc(cart) {
 
 // 付款方式的名稱：認得的（現在的與以前的）照原名，其餘歸到「其他」。
 export function payMethodOf(name) {
-  return PAY_METHODS.indexOf(name) >= 0 || OLD_PAY_METHODS.indexOf(name) >= 0 ? name : '其他';
+  return ALL_PAY_METHODS.indexOf(name) >= 0 ? name : '其他';
 }
 
-// input：{ id, cart, payMethod, paid, time, seq, pricing, loc }
+// input：{ id, cart, payMethod, paid, time, seq, pricing, loc, wholesale }
+// wholesale：批發才有，{ vendorId, vendorName, shipDay }。這時不看付款方式與實收，記成還沒收款。
 // pricing 是 priceCart 的結果（沒開優惠可省略）；loc 是結帳當下的位置（沒有可省略）。
 export function buildSale(input) {
   const cart = input.cart;
   if (!cart || cart.lines.length === 0) throw new Error('清單是空的');
-  const method = payMethodOf(input.payMethod);
+  const ws = input.wholesale || null;
+  if (ws && (typeof ws.vendorId !== 'string' || ws.vendorId === '' || cleanVendorName(ws.vendorName) === '')) throw new Error('請先選公司');
+  if (ws && !isDay(ws.shipDay)) throw new Error('請填出貨日');
+  const method = ws ? WHOLESALE_METHOD : payMethodOf(input.payMethod);
   const pricing = input.pricing || plainPricing(cart);
   checkPricing(cart, pricing);
   const total = pricing.total;
-  let paid = total;
+  let paid = ws ? 0 : total;
   let change = 0;
   if (method === '現金') {
     const c = calcChange(total, input.paid);
@@ -296,10 +305,153 @@ export function buildSale(input) {
     voided: false,
     voidedAt: null
   };
+  if (ws) {
+    sale.wholesale = { vendorId: ws.vendorId, vendorName: cleanVendorName(ws.vendorName), shipDay: ws.shipDay };
+    sale.settle = { paidAt: null, at: input.time, log: [] };   // 見下面「批發的收款與退貨」
+  }
   // 是哪一台結帳的：那台當下的名稱。那台還沒有名稱（沒連結，或用以前的版本連結、當時沒取名）就不寫這一欄。
   const deviceName = cleanDeviceName(input.deviceName);
   if (deviceName !== '') sale.deviceName = deviceName;
   return sale;
+}
+
+// ---------- 批發 ----------
+// 公司（批發的客戶）：{ id, name }。商品上的 vendorPrices 是 { 公司編號: 專案價 }，可以沒有；沒有設定的公司照牌價。
+
+export const VENDOR_NAME_MAX = 20;
+
+// 把公司的名稱整理乾淨：換行變空白、去掉頭尾空白、最多 VENDOR_NAME_MAX 個字。
+export function cleanVendorName(text) {
+  if (typeof text !== 'string') return '';
+  return text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, VENDOR_NAME_MAX).trim();
+}
+
+// 'YYYY-MM-DD'，而且真的有這一天。
+export function isDay(text) {
+  return typeof text === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(text) && shiftDay(text, 0) === text;
+}
+
+function priceOk(v) {
+  return Number.isInteger(v) && v >= 0 && v <= MAX_AMOUNT;
+}
+
+// 這個商品給這家公司的專案價；沒有設定是 null。vendorId 空白是還沒選公司。
+export function vendorPrice(product, vendorId) {
+  const own = product.vendorPrices;
+  const set = vendorId && own && typeof own === 'object' && Object.prototype.hasOwnProperty.call(own, vendorId) && priceOk(own[vendorId]);
+  return set ? own[vendorId] : null;
+}
+
+// 這家公司拿這個商品的單價：有專案價就用專案價，沒有就照牌價。
+export function wholesalePrice(product, vendorId) {
+  const own = vendorPrice(product, vendorId);
+  return own === null ? product.price : own;
+}
+
+// 切換零售、批發或換了公司：清單上的商品照新的價格。自訂品項、手動改過單價的、商品已經不在的維持原樣。
+// priceFor(商品) 回傳這個商品現在該賣多少。
+export function repriceCart(cart, products, priceFor) {
+  const byId = Object.create(null);
+  products.forEach(function (p) { byId[p.id] = p; });
+  const lines = cloneLines(cart);
+  lines.forEach(function (l) {
+    if (l.fixed !== true && l.productId && byId[l.productId]) l.price = priceFor(byId[l.productId]);
+  });
+  return { lines: lines };
+}
+
+export function isWholesale(sale) {
+  return !!sale && !!sale.wholesale && typeof sale.wholesale === 'object';
+}
+
+export function isSettled(sale) {
+  return isWholesale(sale) && !!sale.settle && Number.isInteger(sale.settle.paidAt);
+}
+
+// 還沒收到錢的批發（作廢的不算）。
+export function isOwed(sale) {
+  return isWholesale(sale) && !sale.voided && !isSettled(sale);
+}
+
+// ---------- 批發的收款與退貨 ----------
+//
+// sale.settle：{ paidAt 結帳時間（null 是還沒結清）, at 這份紀錄什麼時候改的（各台以比較晚改的為準）, log 每一次的經過 }。
+// log 的每一筆：{ at 時間, paid 這次收了多少, back [{ n 第幾個品項（從 0 起）, q 這次退幾個 }] }。之前填錯、改回來的，用負數抵掉。
+// 記經過而不是只記總數，是因為庫存要知道每一次是什麼時候退的：盤點之後才退的，才要加回庫存。
+
+// 這張出貨單現在的帳：{ back 每個品項一共退了幾個, backQty 一共退幾個, backTotal 退貨金額, due 應收（出貨 − 退貨）,
+//   paid 已經收了多少, left 還差多少, waived 結清時不收了的差額 }
+export function wholesaleBill(sale) {
+  const back = sale.items.map(function () { return 0; });
+  let paid = 0;
+  sale.settle.log.forEach(function (one) {
+    paid += one.paid;
+    one.back.forEach(function (b) { back[b.n] += b.q; });
+  });
+  let backQty = 0;
+  let backTotal = 0;
+  sale.items.forEach(function (it, n) {
+    backQty += back[n];
+    backTotal += it.price * back[n];
+  });
+  const due = sale.total - backTotal;
+  const gap = due - paid;
+  const closed = sale.settle.paidAt !== null;
+  return { back: back, backQty: backQty, backTotal: backTotal, due: due, paid: paid, left: closed ? 0 : gap, waived: closed ? gap : 0 };
+}
+
+// 收款視窗按了確定：算出新的收款紀錄（填錯就丟出說明）。內容和原本一樣的話，回傳原本的那一份。
+// input：{ back 每個品項一共退了幾個, paid 一共收了多少, waive 差額不收了 }。都填「一共」，改錯的直接填對的就好。
+export function settleNext(sale, input, time) {
+  const was = sale.settle;
+  const bill = wholesaleBill(sale);
+  const back = input.back;
+  if (!Array.isArray(back) || back.length !== sale.items.length) throw new Error('退貨的數量和品項對不起來');
+  let due = sale.total;
+  sale.items.forEach(function (it, n) {
+    if (!Number.isInteger(back[n]) || back[n] < 0 || back[n] > it.qty) {
+      throw new Error('「' + it.name + '」出貨 ' + it.qty + ' 個，退貨請填 0 到 ' + it.qty);
+    }
+    due -= it.price * back[n];
+  });
+  if (!Number.isInteger(input.paid) || input.paid < 0) throw new Error('實收請輸入 0 以上的整數');
+  if (input.paid > due) throw new Error('實收不能比應收 $' + formatMoney(due) + ' 多');
+  const closed = input.paid === due || input.waive === true;
+  // 一定比上一次改的晚：這台的時鐘比別台慢時，各台還是會採用這一次。
+  const at = Math.max(time, was.at + 1);
+  const one = { at: at, paid: input.paid - bill.paid, back: [] };
+  back.forEach(function (q, n) { if (q !== bill.back[n]) one.back.push({ n: n, q: q - bill.back[n] }); });
+  const moved = one.paid !== 0 || one.back.length > 0;
+  if (!moved && closed === (was.paidAt !== null)) return was;
+  return {
+    paidAt: closed ? (was.paidAt !== null ? was.paidAt : time) : null,
+    at: at,
+    log: moved ? was.log.concat([one]) : was.log
+  };
+}
+
+// 這筆算多少營業額、幾件：零售就是合計；批發扣掉退貨，結清時不收了的差額也扣掉。
+export function saleNet(sale) {
+  if (!isWholesale(sale)) return { total: sale.total, qty: sale.qty };
+  const bill = wholesaleBill(sale);
+  return { total: bill.due - bill.waived, qty: sale.qty - bill.backQty };
+}
+
+// 紀錄頁的公司清單：名稱找得到 query、狀態符合 filter（'all'、'owed'、'paid'），出貨日新的在前。
+// 作廢的只出現在「全部」。回傳 { list, count, owed }：owed 是列出來的這些還沒收的金額合計，count 是筆數。
+export function findWholesale(sales, query, filter) {
+  const q = str(query).trim().toLowerCase();
+  const list = sales.filter(function (s) {
+    if (!isWholesale(s)) return false;
+    if (q && str(s.wholesale.vendorName).toLowerCase().indexOf(q) < 0) return false;
+    if (filter === 'owed') return isOwed(s);
+    if (filter === 'paid') return !s.voided && isSettled(s);
+    return true;
+  }).sort(function (a, b) {
+    return a.wholesale.shipDay === b.wholesale.shipDay ? b.time - a.time : (a.wholesale.shipDay < b.wholesale.shipDay ? 1 : -1);
+  });
+  const owing = list.filter(isOwed);
+  return { list: list, count: owing.length, owed: owing.reduce(function (sum, s) { return sum + wholesaleBill(s).left; }, 0) };
 }
 
 // ---------- 裝置名稱 ----------
@@ -332,7 +484,7 @@ export function validateProduct(input) {
   if (!name) errors.name = '請輸入品名';
 
   const price = parseAmount(input.price);
-  if (price === null) errors.price = '售價請輸入 0 以上的整數';
+  if (price === null) errors.price = '牌價請輸入 0 以上的整數';
 
   let stock = null;
   const stockText = toHalfWidth(input.stock).trim();

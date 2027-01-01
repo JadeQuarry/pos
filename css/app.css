@@ -83,7 +83,7 @@ html:not([data-ready]) #app { visibility: hidden; }
 }
 
 #appTitle {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   font-size: 20px;
   font-weight: 700;
@@ -91,6 +91,22 @@ html:not([data-ready]) #app { visibility: hidden; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* 現在是零售還是批發。批發用黃底，遠遠看就知道；名稱太長時縮的是名稱，不是它。 */
+.mode-chip {
+  flex: none;
+  margin: 0 auto 0 8px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--leaf-line);
+  border-radius: 999px;
+  background: none;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.mode-chip.wholesale { border-color: var(--sticker); background: var(--sticker); color: var(--ink); }
 
 #todayChip {
   flex: none;
@@ -137,6 +153,11 @@ html:not([data-ready]) #app { visibility: hidden; }
   #top.chips-2 .gps-chip.ok span, #top.chips-2 .sync-chip.ok span { display: none; }
   #top.chips-2 .gps-chip.ok, #top.chips-2 .sync-chip.ok { padding: 0 7px; }
   #top.chips-2 .gps-chip.ok svg, #top.chips-2 .sync-chip.ok svg { margin-right: 0; }
+}
+/* 更窄的手機再省掉「今日」兩個字，名稱才看得到。 */
+@media (max-width: 380px) {
+  #top.chips-2 .chip-label { display: none; }
+  #top.chips-2 #todayChip b { margin-left: 0; }
 }
 
 #main { flex: 1 1 auto; min-height: 0; }
@@ -1201,7 +1222,98 @@ html:not([data-ready]) #app { visibility: hidden; }
 /* 深綠底上的提醒（商品頁：條碼重複） */
 .leaf-note { margin: 0 0 10px; border-radius: 4px; color: var(--ink); }
 @media (min-width: 900px) {
-  .sheet-view > .leaf-note { max-width: 760px; }
+  .sheet-view > .leaf-note, .sheet-view > .ws-bar { max-width: 760px; }
 }
 
 .help a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+
+/* ---------- 批發 ---------- */
+
+.segments.on-leaf { flex: none; margin: 0 0 10px; border-color: var(--leaf-line); }
+.segments.on-leaf button { border-left-color: var(--leaf-line); background: transparent; color: #fff; font-size: 16px; }
+.segments.on-leaf button[aria-pressed="true"] { background: var(--sticker); color: var(--ink); }
+.ws-bar { flex: none; display: flex; margin-bottom: 10px; }
+.ws-bar label { flex: 1 1 0; min-width: 0; color: var(--stem); font-size: 14px; }
+.ws-bar label + label { margin-left: 8px; }
+.ws-bar select, .ws-bar input {
+  display: block;
+  width: 100%;
+  height: 46px;
+  margin-top: 2px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 16px;
+}
+.row-owed, .row-settled { margin-left: 8px; padding: 0 6px; border: 1px solid var(--alert); border-radius: 3px; color: var(--alert); font-size: 13px; font-weight: 700; }
+.row-settled { border-color: var(--ink); color: var(--ink); }
+.row-items { display: block; color: var(--ink-soft); font-size: 15px; }
+.row-ship { font-size: 14px; }
+.row-paid { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 64px; border-left: 1px solid var(--rule); color: var(--ink-soft); font-size: 13px; cursor: pointer; }
+.row-paid input { width: 24px; height: 24px; margin: 0 0 2px; accent-color: var(--ink); }
+#wsFilter { margin: 10px -4px; }
+.vendor-list { margin: 0; padding: 0; list-style: none; }
+.vendor-row { display: flex; align-items: center; padding: 8px 0; border-top: 1px dashed var(--rule); }
+.vendor-row b { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.vendor-price { display: flex; }
+.vendor-price select { flex: 1; min-width: 0; margin-right: 10px; }
+.field .vendor-price input { flex: none; width: 120px; }
+/* 已設定的公司很多時只留兩行，其他的在選單裡看。 */
+#pfVendorsSet { display: -webkit-box; margin-top: 6px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+#pfVendorsSet[hidden] { display: none; }
+#prodWs { margin-top: 8px; }
+/* 商品頁選了公司：牌價和專案價上下兩行，標題對齊、金額靠右。 */
+.row-list, .row-own { display: flex; align-items: baseline; justify-content: space-between; color: var(--ink-soft); font-size: 13px; }
+.row-list b, .row-own b { margin-left: 8px; font-weight: inherit; }
+.row-list b { font-size: 17px; }
+.row-own b { color: var(--ink); font-size: 25px; line-height: 1.2; }
+.row-own.none b { color: inherit; font-size: 15px; }
+/* 收款視窗：品項自己捲動，金額和按鍵固定在下面。螢幕矮到放不下時才整個視窗捲。 */
+.dlg-settle[open] { display: flex; flex-direction: column; }
+.dlg-settle.long { height: calc(100vh - 20px); max-height: 900px; }
+.dlg-settle > * { flex: none; }
+/* 訊息改到最上面，才不會蓋住下面的金額和按鍵。 */
+.dlg-settle #toasts { top: 12px; bottom: auto; }
+.dlg-settle .dlg-title { margin-bottom: 0; }
+.settle-who span { margin-left: 8px; color: var(--ink-soft); font-size: 15px; }
+#settleSearch { display: none; margin-top: 8px; background: var(--paper-shade); }
+.dlg-settle.long #settleSearch { display: block; }
+.settle-tools { display: flex; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--ink); }
+.settle-tools .hint { flex: 1; min-width: 0; margin: 0 10px 0 0; }
+.settle-tools .btn { flex: none; }
+.dlg-settle .settle-items { flex: 1 1 auto; min-height: 150px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.dlg-settle:not(.long) .settle-items { min-height: 0; }
+.settle-row { display: flex; align-items: center; padding: 7px 0 7px 8px; border-bottom: 1px dashed var(--rule); border-left: 4px solid transparent; }
+.settle-row.on { border-left-color: var(--sticker); }
+.settle-row.flash { animation: line-flash .8s ease-out; }
+.settle-row .stepper { flex: none; margin-left: 6px; }
+.settle-row .stepper button:disabled { color: var(--rule); }
+.settle-row:not(.on) .line-qty { color: var(--ink-soft); }
+.settle-tag { flex: none; margin-left: 8px; color: var(--ink-soft); font-size: 14px; }
+.settle-foot { border-top: 1px solid var(--ink); }
+.settle-foot .summary-facts { margin-top: 0; padding-top: 6px; border-top: 0; }
+.settle-foot .summary-facts span span { display: inline; }
+/* 金額很大時自己換行，不會疊到旁邊那一格。 */
+.settle-foot .summary-facts, #saleWs .summary-facts { flex-wrap: wrap; }
+.settle-foot .summary-facts div, #saleWs .summary-facts div { flex: 1 0 auto; margin-right: 10px; }
+.settle-foot .summary-facts b, #saleWs .summary-facts b { font-size: 23px; line-height: 1.2; }
+.settle-before, .settle-pay, .settle-waive { display: flex; align-items: center; }
+.settle-before { margin-top: 4px; color: var(--ink-soft); font-size: 15px; }
+.settle-before span { flex: 1; min-width: 0; }
+.settle-pay { margin-top: 6px; }
+.settle-pay > span { flex: 1; min-width: 0; font-weight: 700; }
+.settle-now { min-width: 128px; min-height: 48px; margin-left: 8px; padding: 0 12px; border: 2px solid var(--ink); border-radius: 4px; background: var(--paper); font-size: 30px; line-height: 1; text-align: right; }
+.settle-now:disabled { border-color: transparent; padding-right: 0; cursor: default; }
+.settle-waive { min-height: 40px; cursor: pointer; }
+.settle-waive input { flex: none; width: 24px; height: 24px; margin: 0 10px 0 0; accent-color: var(--ink); }
+.settle-outcome { margin-top: 4px; color: var(--ink-soft); font-size: 15px; }
+.sale-state { margin: 8px 0; font-weight: 700; }
+.sale-state.owed { color: var(--alert); }
+.sale-log { margin: 8px 0 0; padding: 0; color: var(--ink-soft); font-size: 15px; list-style: none; }
+.sale-log .num { font-size: 17px; }
+/* 出貨日、狀態、結帳時間一行放不下時，換行的那一個靠左對齊。 */
+#wsList .row-meta > * { margin: 0 8px 0 0; }
+#wsList .row { display: flex; }
+#wsList .row-main { flex: 1; width: auto; min-width: 0; }

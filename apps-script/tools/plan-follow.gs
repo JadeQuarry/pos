@@ -18,19 +18,16 @@ function planFollowTmp() {
       }
     };
     var catalog = readCatalog(env);
-    var rows = readProductRows_(sheet);
-    var cols = sheet.getMaxColumns();
-    var listed = [];
-    if (cols >= PROMO_COL) {
-      sheet.getRange(1, PROMO_COL, 1, cols - PROMO_COL + 1).getValues()[0].forEach(function (value) {
-        var name = cellText(value);
-        if (name !== '') listed.push(name);
-      });
-    }
-    var plan = followPlan(rows, catalog, listed);
+    var now = readProductSheet_(sheet, catalog.vendors());
+    var rows = now.rows;
+    var keys = keysOfVendors(arrangeVendors(now.head.keys, catalog.vendors()));
+    var was = colsOf(now.head.keys.length);      // 現在各欄是第幾欄
+    var col = colsOf(keys.length);               // 跟上之後
+    var plan = followPlan(rows, catalog, now.head.names, keys);
     var names = catalog.promoList();
     var fieldOf = {};
-    Object.keys(PCOL).forEach(function (key) { fieldOf[PCOL[key]] = key; });
+    keys.forEach(function (key, n) { fieldOf[col.price + 1 + n] = '專案價'; });
+    Object.keys(col).forEach(function (key) { fieldOf[col[key]] = key; });
     report = {
       sheet: true,
       logRows: env.lastRev(),
@@ -40,15 +37,16 @@ function planFollowTmp() {
       pending: pendingProducts(rows),
       sets: plan.sets.length,
       setsAt: plan.sets.slice(0, 30).map(function (one) {
-        return '第 ' + one.row + ' 列：' + Object.keys(one.cells).map(function (col) { return fieldOf[col]; }).join('、');
+        return '第 ' + one.row + ' 列：' + Object.keys(one.cells).map(function (n) { return fieldOf[n]; }).join('、');
       }),
       adds: plan.adds.length,
       after: plan.after,
       drops: plan.drops,
+      companies: [now.head.keys.length, keys.length],      // 公司欄現在幾欄、跟上之後幾欄
       listChanges: plan.names !== null,
-      rule: promoRuleOf_(sheet),
-      ruleWanted: names.length > 0 ? headRangeA1(PROMO_COL, names.length) : '',
-      boxes: checkboxRows_(sheet),
+      rule: promoRuleOf_(sheet, was.promo),
+      ruleWanted: names.length > 0 ? headRangeA1(col.promos + 1, names.length) : '',
+      boxes: checkboxRows_(sheet, was.star),
       lastRow: sheet.getLastRow(),
       maxRows: sheet.getMaxRows()
     };

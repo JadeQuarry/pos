@@ -55,7 +55,7 @@ test('下載商品清單：Excel 可直接開，13 碼條碼受保護', async ()
   assert.match(file.name, /^商品清單_\d{8}\.csv$/);
   assert.equal(file.text.charAt(0), BOM);
   const rows = lines(file.text);
-  assert.equal(rows[0], '條碼,品名,售價,分類,庫存,建立時間,更新時間,優惠');
+  assert.equal(rows[0], '條碼,品名,牌價,分類,庫存,建立時間,更新時間,優惠');
   assert.equal(rows.length, 4);
   assert.ok(rows.some(r => r.indexOf('"=""4710000000001""",帆布提袋,350,提袋,5,') === 0), rows.join('\n'));
   assert.ok(rows.some(r => r.indexOf(',木質杯墊,150,餐桌,12,') === 0));
@@ -278,7 +278,7 @@ test('裝置支援分享時顯示「分享」，按下後把 CSV 檔交給系統
   const shared = await page.evaluate(() => window.__shared[0]);
   assert.match(shared.name, /^商品清單_\d{8}\.csv$/);
   assert.equal(shared.type, 'text/csv');
-  assert.match(shared.text, /條碼,品名,售價/);
+  assert.match(shared.text, /條碼,品名,牌價/);
 });
 
 test('裝置不支援分享時不顯示「分享」', async () => {
@@ -303,6 +303,8 @@ test('下載備份、清除全部資料、再還原：商品與交易都回來',
   assert.equal(backup.products.length, 3);
   assert.equal(backup.sales.length, 3);
 
+  await page.locator('#saleMode [data-mode="wholesale"]').click();
+  await waitText(page, '#modeChip', '批發');
   await page.locator('#btnWipe').click();
   await waitText(page, '#confirmTitle', '清除全部資料？');
   await page.locator('#btnConfirmOk').click();
@@ -311,6 +313,7 @@ test('下載備份、清除全部資料、再還原：商品與交易都回來',
   await ready(page);
   assert.equal((await dbProducts(page)).length, 0);
   assert.equal((await dbSales(page)).length, 0);
+  await waitText(page, '#modeChip', '零售');      // 收銀模式也是這台的設定，一起清掉
 
   await openMore(page);
   await page.locator('#restoreFile').setInputFiles(path);

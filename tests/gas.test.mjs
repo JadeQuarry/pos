@@ -353,7 +353,7 @@ test('doGet：用瀏覽器直接開網址只看到一句話，沒有任何資料
   assert.match(out.text, /運作中/);
 });
 
-test('選單：開啟試算表時加上「POS 共用」，四個項目加「商品表」「封存舊交易」兩個子選單（底下各兩個動作）', () => {
+test('選單：開啟試算表時加上「POS 共用」，四個項目加「商品表」「封存舊交易」兩個子選單', () => {
   const g = ready();
   g.api.onOpen();
   assert.equal(g.ui.menus.length, 1);
@@ -363,7 +363,7 @@ test('選單：開啟試算表時加上「POS 共用」，四個項目加「商�
     ['裝置清單（核准新裝置）', 'showDevices'],
     ['更換部署網址', 'changeUrl'],
     ['換一組連結碼', 'resetKey'],
-    ['商品表', [['重新整理（各台改的帶回來）', 'productsRefresh'], ['把修改送到各台', 'productsSend']]],
+    ['商品表', [['重新整理（各台改的帶回來）', 'productsRefresh'], ['把修改送到各台', 'productsSend'], ['新增公司', 'productsAddVendor']]],
     ['封存舊交易', [['先試算（不會動到資料）', 'archiveTry'], ['開始封存', 'archiveGo']]]
   ]);
 });

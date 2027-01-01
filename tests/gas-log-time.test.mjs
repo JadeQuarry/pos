@@ -92,7 +92,7 @@ test('從商品表送出的列（「裝置」欄是「表」）也用同樣的�
   assert.equal(sync(g, { docs: [productDoc(TOTE)] }).ok, true);
   g.api.productsRefresh();
   const row = g.sheets['商品'].cells.find((r, n) => n > 0 && r && r[7] === 'a');
-  row[3] = 400;                       // 擁有人在表上改單價
+  row[3] = 400;                       // 擁有人在表上改牌價
   g.ui.answers.push(true);
   const ok = during('Asia/Taipei', () => g.api.productsSend());
   assert.equal(g.ui.answers.length, 0);

@@ -53,7 +53,7 @@ test('表和各台一樣：什麼都不用改；新的列接在最後一列有�
   assert.deepEqual(gs.followPlan([], catalogOf([]), []), NOTHING(1));
 });
 
-test('別台改了單價：只有那一列的單價與「原本的內容」換成新的，其他列不動', () => {
+test('別台改了牌價：只有那一列的牌價與「原本的內容」換成新的，其他列不動', () => {
   const was = catalogOf(BASE);
   const now = catalogOf(BASE.concat([productDoc(later(TOTE, { price: 400 }))]));
   const sheet = sheetOf(was, ['c', 'a', 'b']);
@@ -77,7 +77,7 @@ test('別台改了品名、條碼、分類、常用、優惠：每一欄都跟�
   const cells = plan.sets[0].cells;
   assert.equal(plan.sets[0].row, 4);
   assert.deepEqual([cells[P.name], cells[P.barcode], cells[P.category], cells[P.star], cells[P.promo]], ['保溫杯', '0012345', '杯子', true, '每滿 $1,000 折 $100']);
-  assert.equal(Object.prototype.hasOwnProperty.call(cells, P.price), false, '單價沒變就不寫');
+  assert.equal(Object.prototype.hasOwnProperty.call(cells, P.price), false, '牌價沒變就不寫');
   assert.equal(Object.prototype.hasOwnProperty.call(cells, P.del), false);
   assert.equal(Object.prototype.hasOwnProperty.call(cells, P.id), false);
   assert.deepEqual(JSON.parse(cells[P.base]), { n: '保溫杯', b: '0012345', c: '杯子', p: 0, s: true, o: '每滿 $1,000 折 $100' });
@@ -93,7 +93,7 @@ test('別台取消常用、拿掉優惠、清掉條碼與分類：格子變回�
   assert.deepEqual([cells[P.category], cells[P.star], cells[P.promo]], ['', false, '']);
 });
 
-test('擁有人改了單價還沒送，別台改了同一個商品的品名：品名跟上，單價留著，之後送出只送單價', () => {
+test('擁有人改了牌價還沒送，別台改了同一個商品的品名：品名跟上，牌價留著，之後送出只送牌價', () => {
   const was = catalogOf(BASE);
   const now = catalogOf(BASE.concat([productDoc(later(TOTE, { name: '大提袋' }))]));
   const sheet = sheetOf(was, ['a', 'b', 'c']);
@@ -108,7 +108,7 @@ test('擁有人改了單價還沒送，別台改了同一個商品的品名：�
   assert.deepEqual(gs.changedOf(read(next)[0]), ['price']);
   const out = send(next, now);
   assert.deepEqual(out.errors, []);
-  assert.deepEqual(out.notes.changed, ['大提袋：單價 $350 → $400']);
+  assert.deepEqual(out.notes.changed, ['大提袋：牌價 $350 → $400']);
   assert.deepEqual([out.docs[0].v.name, out.docs[0].v.price], ['大提袋', 400]);
 });
 
@@ -122,7 +122,7 @@ test('兩邊改同一欄：擁有人打的留著，「原本的內容」換成�
   const next = apply(sheet, plan);
   assert.equal(next[0][COL.price], 400);
   assert.equal(baseOf(next[0]).p, 320);
-  assert.deepEqual(send(next, now).notes.changed, ['帆布提袋：單價 $320 → $400']);
+  assert.deepEqual(send(next, now).notes.changed, ['帆布提袋：牌價 $320 → $400']);
 });
 
 test('擁有人改成的值和別台改的一樣：跟上之後就不算待送的修改', () => {

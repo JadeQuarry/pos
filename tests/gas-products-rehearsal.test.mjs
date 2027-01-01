@@ -10,7 +10,7 @@ import { loadScript } from './gas-fake.mjs';
 
 const TOOL = await readFile(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../apps-script/tools/rehearse-products.gs'), 'utf8');
 const D1 = { id: 'device-aaaaaaaa', secret: 'a'.repeat(43) };
-const HEAD = ['品名', '條碼', '分類', '單價', '常用', '優惠', '刪除', '編號', '原本的內容（請勿修改）', '優惠名單（請勿修改）'];
+const HEAD = ['品名', '條碼', '分類', '牌價', '常用', '優惠', '刪除', '編號', '原本的內容（請勿修改）', '優惠名單（請勿修改）'];
 const ask = (g, body) => g.post(Object.assign({ v: 2 }, body)).json;
 // 所有分頁的內容、格子數、勾選格、下拉選單、隱藏欄、註解、保護、凍結，加上所有的指令碼屬性。
 const snapshot = (g) => JSON.stringify({
@@ -72,7 +72,7 @@ for (const withSheet of [false, true]) {
     // 改了三列（改一個、刪一個、加一個）。
     assert.equal(r.pendingBeforeSend, 3);
     assert.deepEqual([r.plan.changed, r.plan.added, r.plan.removed, r.plan.errors], [1, 1, 1, []]);
-    assert.deepEqual(r.plan.notes, { changed: ['演練提袋：單價 $350 → $400、設成常用、優惠 （沒有） → 買二送一'], added: ['演練新品 $25'], removed: ['演練杯'] });
+    assert.deepEqual(r.plan.notes, { changed: ['演練提袋：牌價 $350 → $400、設成常用、優惠 （沒有） → 買二送一'], added: ['演練新品 $25'], removed: ['演練杯'] });
     assert.match(r.plan.text, /^這一次會送到各台：修改 1 個、新增 1 個、刪除 1 個。/);
     assert.deepEqual(r.sent, { ok: true, differs: false, errors: [], wrote: true });
 
