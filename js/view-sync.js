@@ -21,6 +21,16 @@ function timeOf(ms) {
   return dayKey(ms) === dayKey(Date.now()) ? text.slice(11, 16) : text.slice(5, 16);
 }
 
+// 離現在多久：幾秒、幾分鐘、幾小時、幾天前，不到一個單位的捨去。裝置的時間被往回調時當成剛剛。
+export function agoText(ms, now) {
+  const sec = Math.floor((now - ms) / 1000);
+  if (sec < 1) return '剛剛';
+  if (sec < 60) return sec + ' 秒前';
+  if (sec < 3600) return Math.floor(sec / 60) + ' 分鐘前';
+  if (sec < 86400) return Math.floor(sec / 3600) + ' 小時前';
+  return Math.floor(sec / 86400) + ' 天前';
+}
+
 // 連不上雲端（不論是這台沒網路，還是網路不穩）。
 function unreachable(st) {
   return st.state === 'offline' || st.errorCode === 'network';
@@ -264,6 +274,17 @@ export function initSync(ctx) {
     $('#btnSyncReapply').hidden = acc.state !== 'lapsed';
   }
 
+  // 「上次同步」：時間，下面小字寫多久前。
+  function renderLast(st) {
+    $('#syncLast').textContent = st.lastSyncAt ? timeOf(st.lastSyncAt) : '還沒有';
+    $('#syncLastAgo').textContent = st.lastSyncAt ? agoText(st.lastSyncAt, Date.now()) : '';
+  }
+
+  // 看得到那一格的時候每秒重寫一次，「幾秒前」才會往上數。
+  setInterval(function () {
+    if (document.visibilityState === 'visible' && $('#syncLast').offsetParent !== null) renderLast(sync.status());
+  }, 1000);
+
   function render() {
     const st = sync.status();
     const acc = sync.access();
@@ -286,7 +307,7 @@ export function initSync(ctx) {
     if (on) {
       const gated = acc.state !== 'none';
       $('#syncDevice').textContent = st.device ? st.device.code : '';
-      $('#syncLast').textContent = st.lastSyncAt ? timeOf(st.lastSyncAt) : '還沒有';
+      renderLast(st);
       $('#syncPending').textContent = st.pending + ' 筆';
       $('#syncRows').textContent = rowsText(st.cloudRows);
       const floorText = describeFloor(st.floor);
