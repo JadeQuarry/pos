@@ -1425,6 +1425,15 @@ body:not(.cashier) .cashier-only { display: none !important; }
 body.cashier .admin-only { display: none !important; }
 .line-price.fixed { display: inline-flex; align-items: center; text-decoration: none; }
 
+/* 修改交易 */
+.edit-bar { flex: none; display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; padding: 8px 8px 8px 12px; border-radius: 4px; background: var(--sticker); color: var(--ink); }
+.edit-bar > span { min-width: 0; margin-right: 8px; overflow-wrap: anywhere; line-height: 1.35; }
+.edit-bar .btn { flex: none; }
+.sale-edit { display: flex; margin-top: 14px; }
+.sale-edit .btn { flex: 1; }
+.sale-edit .btn + .btn { margin-left: 8px; }
+#saleDays { margin: 0 0 10px; }
+
 /* iPhone、iPad 的日期格會照自己的寬度撐開、字偏上：拿掉系統的外框，才會照我們給的寬度。別的裝置不用，也不會套用到。 */
 @supports (-webkit-touch-callout: none) {
   input[type="date"] { -webkit-appearance: none; appearance: none; display: flex; align-items: center; min-width: 0; max-width: 100%; }

@@ -4,11 +4,11 @@
 // 多台共用：連結之後（setSync），每次寫入順便在 meta 記下「這份資料還沒上傳」（dirty:種類:編號），
 // 別台傳來的資料由 applyRemote 套用。沒連結時這些都不會發生，行為和以前相同。
 
-import { buildSale, settleNext, stageOf, stockChanges, dayKey, madeBy, uid, isWholesale, cleanArea } from './core.js';
+import { buildSale, settleNext, stageOf, stockChanges, dayKey, madeBy, uid, isWholesale, isReturn, isSettled, isDay, soldAt, editedNo, editBlock, shipDayLog, cleanDeviceName, cleanArea } from './core.js';
 import { priceCart, isPromo } from './promo.js';
 import { isProductRecord, isSaleRecord } from './csv.js';
 import {
-  productDoc, stockDoc, saleDoc, promoDoc, settingDoc, tombDoc, isDoc, stockAfter, voidedEntry, backEntries, leftItems, laterSettle, saleStamp, isVendorKey, isVendorValue,
+  productDoc, stockDoc, saleDoc, promoDoc, settingDoc, tombDoc, isDoc, stockAfter, voidedEntry, backEntries, leftItems, laterSettle, laterShipDay, saleStamp, isVendorKey, isVendorValue,
   cashierMaySend
 } from './sync-core.js';
 
@@ -25,7 +25,14 @@ function isShared(key) {
 }
 
 // 權限是「收銀」的裝置不能做的事，在資料層也擋一次：萬一哪個畫面漏了把按鍵收起來，也不會寫進去。
-const ADMIN_ONLY = ['putProduct', 'putProducts', 'setProductStar', 'deleteProduct', 'voidSale', 'settleSale', 'saveVendor', 'savePromo', 'deletePromo', 'setActivePromo', 'importAll'];
+const ADMIN_ONLY = ['putProduct', 'putProducts', 'setProductStar', 'deleteProduct', 'voidSale', 'replaceSale', 'settleSale', 'setShipDay', 'saveVendor', 'savePromo', 'deletePromo', 'setActivePromo', 'importAll'];
+
+// 重算這張清單的金額。批發不套用優惠，也沒有折讓；折讓比總額多、不是整數的不存。
+function priced(input, ws) {
+  const pricing = priceCart(input.cart, ws ? null : input.promo || null, input.markedIds || {}, ws ? 0 : input.cut || 0);
+  if (input.cut && pricing.cut !== input.cut) throw new Error('折讓的金額不對');
+  return pricing;
+}
 
 function denied() {
   return new Error('這台的權限是「收銀」，不能做這件事');
@@ -53,8 +60,9 @@ function done(tx) {
   });
 }
 
+// 改過的單排在原單旁邊：照最早那一張的時間，一樣就照存下來的先後。
 function byTime(a, b) {
-  return a.time - b.time;
+  return soldAt(a) - soldAt(b) || a.time - b.time;
 }
 
 function tracksStock(product) {
@@ -210,6 +218,16 @@ function makeStore(db) {
     tx.objectStore('meta').put({ key: 'sync:voided', value: list.concat(backEntries(sale)) });
   }
 
+  // 作廢一筆交易：放回庫存、記下待上傳。
+  async function voidIn(tx, sale, time) {
+    sale.voided = true;
+    sale.voidedAt = time;
+    tx.objectStore('sales').put(sale);
+    await applyStock(tx, leftItems(sale), 1, time);
+    await keepBack(tx, sale);
+    mark(tx, 'sale', sale.id, saleStamp(sale));
+  }
+
   // 有沒有還沒上傳（dirty）或雲端不收、先留著（held）的記號。
   async function waitingUp(tx, id) {
     return (await metaValue(tx, 'dirty:sale:' + id)) !== undefined || (await metaValue(tx, 'held:sale:' + id)) !== undefined;
@@ -286,8 +304,7 @@ function makeStore(db) {
         const row = await request(meta.get(seqKey));
         const seq = (row ? row.value : 0) + 1;
         const cart = input.cart;
-        const pricing = cart && Array.isArray(cart.lines) ? priceCart(cart, input.wholesale ? null : input.promo || null, input.markedIds || {}, input.wholesale ? 0 : input.cut || 0) : null;
-        if (pricing && input.cut && pricing.cut !== input.cut) throw new Error('折讓的金額不對');
+        const pricing = cart && Array.isArray(cart.lines) ? priced(input, !!input.wholesale) : null;
         const sale = buildSale({
           id: uid(), cart: cart, payMethod: input.payMethod, paid: input.paid, time: input.time, seq: seq,
           code: syncDevice ? syncDevice.code : '',
@@ -308,12 +325,61 @@ function makeStore(db) {
         const sale = await request(sales.get(id));
         if (!sale) throw new Error('找不到這筆交易');
         if (sale.voided) return sale;
-        sale.voided = true;
-        sale.voidedAt = time;
+        await voidIn(tx, sale, time);
+        return sale;
+      });
+    },
+
+    // 修改一筆交易的內容：原單作廢、存成新的一筆，同一筆交易內完成，失敗就都不動。回傳新的那一筆。
+    // input：{ cart, payMethod, paid, time, promo, markedIds, cut 折讓（沒有寫就是沒有折讓）, stage 批發的狀態（沒有寫就照原單）, by 是哪一台改的 }。
+    // 公司、出貨或退貨、日期、結帳裝置、位置都照原單；營業額留在原本那一天（見 core.js 的「修改交易」）。
+    replaceSale: function (id, input) {
+      return write(async function (tx) {
+        const sales = tx.objectStore('sales');
+        const old = await request(sales.get(id));
+        if (!old) throw new Error('找不到這筆交易');
+        const block = editBlock(old);
+        if (block) throw new Error(block);
+        const ws = isWholesale(old);
+        const time = Math.max(input.time, old.time + 1);   // 這台的時鐘比較慢時，也要排在原單後面
+        const sale = buildSale({
+          id: uid(), cart: input.cart, payMethod: input.payMethod, paid: input.paid, time: time, seq: 0,
+          pricing: priced(input, ws), loc: old.loc,
+          deviceName: old.deviceName, wholesale: ws ? Object.assign({ isReturn: isReturn(old) }, old.wholesale) : null
+        });
+        sale.no = editedNo(old.no);
+        sale.day = old.day;
+        sale.from = { id: old.id, no: old.no, time: soldAt(old), at: time, by: cleanDeviceName(input.by) };
+        if (ws) {
+          sale.wholesale = old.wholesale;
+          // 金額沒變、本來就結清的，結清時間留著原本的。
+          const stage = input.stage || stageOf(old);
+          sale.settle = settleNext(sale, stage, stage === 'paid' && isSettled(old) && old.total === sale.total ? old.settle.paidAt : time);
+        }
+        await voidIn(tx, old, time);
         sales.put(sale);
-        await applyStock(tx, leftItems(sale), 1, time);
-        await keepBack(tx, sale);
-        mark(tx, 'sale', sale.id, time);
+        await applyStock(tx, sale.items, -1, time);
+        mark(tx, 'sale', sale.id, saleStamp(sale));
+        return sale;
+      });
+    },
+
+    // 改批發的出貨日、退貨日：不影響金額和庫存，直接改，記下什麼時候、哪一台改的。
+    setShipDay: function (id, day, time, by) {
+      return write(async function (tx) {
+        const sales = tx.objectStore('sales');
+        const sale = await request(sales.get(id));
+        if (!sale || !isWholesale(sale)) throw new Error('找不到這筆批發紀錄');
+        if (sale.voided) throw new Error('這筆已經作廢');
+        if (!isDay(day)) throw new Error('請填日期');
+        const was = sale.wholesale.shipDay;
+        if (day === was) return sale;
+        const days = shipDayLog(sale);
+        // 一定比上一次改的晚：這台的時鐘比別台慢時，各台還是會採用這一次。
+        const at = Math.max(time, days.length > 0 ? days[days.length - 1].at + 1 : 1);
+        sale.wholesale = Object.assign({}, sale.wholesale, { shipDay: day, days: days.concat([{ at: at, by: cleanDeviceName(by), from: was, to: day }]) });
+        sales.put(sale);
+        mark(tx, 'sale', sale.id, saleStamp(sale));
         return sale;
       });
     },
@@ -987,14 +1053,16 @@ function makeStore(db) {
           }
         }
 
-        // 批發：收款退貨和作廢各自合併——一台收款、另一台作廢，兩件事都留得住。收款退貨以比較晚改的那一份為準，
+        // 批發：收款退貨、日期和作廢各自合併——一台收款、另一台作廢，兩件事都留得住。收款退貨以比較晚改的那一份為準，
         // 作廢以比較早的時間為準。庫存牽涉到每一次退貨的時間，不一筆一筆加減，直接從盤點重算。
         async function applyWholesale(local, remote) {
           const next = Object.assign({}, local || remote);
           if (local && isWholesale(local)) {
             const paid = laterSettle(remote.settle, local.settle);
             const gone = remote.voided && (!local.voided || remote.voidedAt < local.voidedAt);
-            if (!paid && !gone) return;
+            const moved = laterShipDay(remote, local);
+            if (!paid && !gone && !moved) return;
+            if (moved) next.wholesale = remote.wholesale;
             if (paid) next.settle = remote.settle;
             if (gone) { next.voided = true; next.voidedAt = remote.voidedAt; }
           }
