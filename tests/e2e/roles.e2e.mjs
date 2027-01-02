@@ -128,6 +128,15 @@ test('收銀的手機：只有收銀、紀錄、更多；零售照常結帳、�
   await page.waitForFunction(() => Array.from(document.querySelectorAll('#toasts .toast')).some((t) => t.textContent.includes('請管理的裝置建檔')));
   assert.equal(await shown(page, '#dlgProduct'), false);
 
+  await scan(page, TOTE.barcode);
+  await page.locator('#btnPay').click();
+  await waitVisible(page, '#dlgPay');
+  assert.equal(await shown(page, '#btnPayCut'), true, '收銀也能折讓');
+  await page.locator('#btnPayCancel').click();
+  await page.locator('#btnClear').click();
+  await page.locator('#btnConfirmOk').click();
+  await waitCount(page, '#cartLines .line', 0);
+
   await sell(page, TOTE);
   await tab(page, 'sales');
   await waitCount(page, '#salesList .row', 1);

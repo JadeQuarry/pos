@@ -3,7 +3,7 @@
 import {
   cashierCart, emptyCart, addProduct, addCustomItem, setQty, setPrice, removeLine, setLineLoc,
   searchProducts, orderProducts, mergeOrder, starFirst, isStarred, categoriesOf, CART_STORAGE_KEY,
-  MODE_STORAGE_KEY, EDIT_STORAGE_KEY, cartOfSale, isWholesale, isReturn, stageOf, dayKey, isDay, vendorPrice, wholesalePrice, repriceCart, stagesOf, stageName
+  MODE_STORAGE_KEY, EDIT_STORAGE_KEY, cartOfSale, cutOf, isWholesale, isReturn, stageOf, dayKey, isDay, vendorPrice, wholesalePrice, repriceCart, stagesOf, stageName
 } from './core.js';
 import { initArrange, canArrange } from './arrange.js';
 import { lineTag, markedIdsFor, priceCart } from './promo.js';
@@ -135,7 +135,7 @@ export function initCheckout(ctx) {
     $('#wsBar').hidden = !mode.wholesale || !!edit;   // 修改時公司和日期照原單
     $('#btnPay').hidden = mode.wholesale;
     $('#editBar').hidden = !edit;
-    $('#editWhat').textContent = edit ? edit.no + (edit.ws ? '　' + edit.vendorName + ' ' + (edit.back ? '退貨' : '出貨') : '') : '';
+    $('#editWhat').textContent = edit ? edit.no + (edit.ws ? '　' + edit.vendorName + ' ' + (edit.back ? '退貨' : '出貨') : '') + (edit.cut > 0 ? '　折讓 ' + money(edit.cut) : '') : '';
     $('#payLabel').textContent = edit ? '儲存修改' : '結帳';
     $('#btnShip').hidden = !!edit && edit.back;
     $('#btnReturn').hidden = !!edit && !edit.back;
@@ -277,7 +277,7 @@ export function initCheckout(ctx) {
     if (mode.wholesale) return priceCart(cart, null, {});
     if (!edit) return ctx.price(cart);
     const input = editPromoInput();
-    return priceCart(cart, input.promo, input.markedIds);
+    return priceCart(cart, input.promo, input.markedIds, edit.cut);
   }
 
   // 回傳有沒有開始。
@@ -288,7 +288,7 @@ export function initCheckout(ctx) {
     edit = {
       id: sale.id, no: sale.no, ws: ws, back: isReturn(sale), total: sale.total, stage: ws ? stageOf(sale) : '',
       vendorName: ws ? sale.wholesale.vendorName : '', shipDay: ws ? sale.wholesale.shipDay : '',
-      payMethod: sale.payMethod, paid: sale.paid, promoId: sale.promo ? sale.promo.id : '',
+      payMethod: sale.payMethod, paid: sale.paid, promoId: sale.promo ? sale.promo.id : '', cut: cutOf(sale),
       was: linesText(was), keep: { cart: cart, mode: mode }
     };
     saveEdit(edit);
@@ -354,13 +354,13 @@ export function initCheckout(ctx) {
 
   function saveRetail() {
     ctx.pay.open(cart, saved, {
-      promoIn: editPromoInput(), payMethod: edit.payMethod, paid: edit.paid,
+      promoIn: editPromoInput(), payMethod: edit.payMethod, paid: edit.paid, cut: edit.cut,
       save: function (pay) {
-        if (linesText(cart) === edit.was && pay.payMethod === edit.payMethod && (pay.paid === null || pay.paid === edit.paid)) {
+        if (linesText(cart) === edit.was && pay.cut === (edit.cut || 0) && pay.payMethod === edit.payMethod && (pay.paid === null || pay.paid === edit.paid)) {
           return Promise.reject(new Error('內容沒有改'));
         }
         const input = editPromoInput();
-        return saveNew({ payMethod: pay.payMethod, paid: pay.paid, promo: input.promo, markedIds: input.markedIds });
+        return saveNew({ payMethod: pay.payMethod, paid: pay.paid, promo: input.promo, markedIds: input.markedIds, cut: pay.cut });
       }
     });
   }
@@ -394,9 +394,10 @@ export function initCheckout(ctx) {
     if (!promo) return;
     $('#cartPromoName').textContent = promo.name;
     const off = $('#cartPromoOff');
-    if (pricing.discount > 0) {
+    const promoOff = pricing.discount - (pricing.cut || 0);   // 修改有折讓的交易：折讓寫在上面那一條
+    if (promoOff > 0) {
       off.className = 'num';
-      off.textContent = '\u2212' + money(pricing.discount);
+      off.textContent = '\u2212' + money(promoOff);
     } else {
       off.className = 'pending';
       off.textContent = pricing.count > 0 ? '未達條件' : '';

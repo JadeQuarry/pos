@@ -201,8 +201,10 @@ export function createPad(container, options) {
 
 let sharedPad = null;
 let sharedPadPrefix = '';
+let sharedPadCheck = null;
 
 // 開啟數字鍵盤對話框。回傳輸入的整數；取消回 null。
+// check(n)（可省略）：每按一下就問一次，回傳 { ok 可不可以按確定, text 數字下面的說明 }。
 export function numberPad(opts) {
   return new Promise(function (resolve) {
     const dlg = $('#dlgPad');
@@ -210,7 +212,15 @@ export function numberPad(opts) {
     const cancel = $('#btnPadCancel');
     const display = $('#padValue');
     let result = null;
-    const show = function (n) { display.textContent = sharedPadPrefix + formatMoney(n); };
+    const note = $('#padNote');
+    const show = function (n) {
+      display.textContent = sharedPadPrefix + formatMoney(n);
+      const said = sharedPadCheck ? sharedPadCheck(n) : null;
+      note.hidden = !said;
+      note.textContent = said ? said.text : '';
+      ok.disabled = !!said && !said.ok;
+    };
+    sharedPadCheck = opts.check || null;
     if (!sharedPad) sharedPad = createPad($('#padKeys'), { maxDigits: 7, onChange: function (n) { show(n); } });
     sharedPadPrefix = opts.prefix || '';
     $('#padTitle').textContent = opts.title;

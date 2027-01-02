@@ -787,6 +787,7 @@ html:not([data-ready]) #app { visibility: hidden; }
 .amount-row b { font-size: 32px; line-height: 1.2; }
 .amount-total b { font-size: 46px; line-height: 1.1; }
 .amount-change { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--rule); }
+.pay-cut { margin-left: 8px; }
 .amount-small { color: var(--ink-soft); }
 .amount-small b { color: var(--ink); font-size: 21px; }
 .pay-note { margin: -2px 0 6px; text-align: right; color: var(--ink-soft); font-size: 15px; }
@@ -856,6 +857,7 @@ html:not([data-ready]) #app { visibility: hidden; }
   color: var(--ink-soft);
 }
 .pad-value { padding: 0 4px 10px; text-align: right; font-size: 50px; line-height: 1.1; }
+.pad-note { margin: -4px 4px 10px; text-align: right; font-size: 20px; }
 
 .pay-done { text-align: center; }
 .done-no { color: var(--ink-soft); }

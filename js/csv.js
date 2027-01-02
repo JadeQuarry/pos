@@ -1,6 +1,6 @@
 // CSV 的編碼與解析、各種匯出、商品匯入對應、每日彙總、備份格式。純邏輯，不碰畫面。
 
-import { PAY_METHODS, OLD_PAY_METHODS, ALL_PAY_METHODS, isDay, isWholesale, isReturn, isSettled, wholesaleBill, payMethodOf, dayKey, timeText, dateTimeText, monthStart, validateProduct, toHalfWidth, cleanLoc, cleanDeviceName, soldAt } from './core.js';
+import { PAY_METHODS, OLD_PAY_METHODS, ALL_PAY_METHODS, isDay, isWholesale, isReturn, isSettled, wholesaleBill, payMethodOf, dayKey, timeText, dateTimeText, monthStart, validateProduct, toHalfWidth, cleanLoc, cleanDeviceName, soldAt, cutOf } from './core.js';
 import { isPromo } from './promo.js';
 
 const BOM = '\uFEFF';
@@ -173,26 +173,28 @@ export function salesDetailCsv(sales) {
       rows.push([
         s.no, dayKey(soldAt(s)), timeText(soldAt(s)), statusText(s), s.payMethod,
         excelSafeCode(it.barcode), it.name, it.category, it.price, it.qty, it.subtotal,
-        off, it.subtotal - off, off > 0 ? promoNameOf(s) : ''
+        off, it.subtotal - off, off > cutOf(it) ? promoNameOf(s) : ''
       ].concat(locCells(it.loc), [deviceCell(s)], inside ? [isWholesale(s) ? back[n] : ''] : []));
     });
   });
   return toCsv(rows);
 }
 
+// 匯出的期間裡有折讓時，最後多一欄「折讓」：「折扣」裡面折讓佔多少。
 // 「合計」是實際收的金額（折扣後）；折扣前的金額另列在「原價合計」。
 export function salesListCsv(sales) {
   const ws = sales.some(isWholesale);
   const inside = sales.some(hasInside);
+  const cuts = sales.some(function (s) { return cutOf(s) > 0; });
   const rows = [['單號', '日期', '時間', '狀態', '付款方式', '品項數', '件數', '合計', '實收', '找零',
-    '原價合計', '折扣', '優惠'].concat(LOC_HEAD, DEVICE_HEAD, ws ? WHOLESALE_HEAD : [], inside ? INSIDE_HEAD : [])];
+    '原價合計', '折扣', '優惠'].concat(LOC_HEAD, DEVICE_HEAD, ws ? WHOLESALE_HEAD : [], inside ? INSIDE_HEAD : [], cuts ? ['折讓'] : [])];
   sales.forEach(function (s) {
     const off = discountOf(s);
     rows.push([
       s.no, dayKey(soldAt(s)), timeText(soldAt(s)), statusText(s), s.payMethod,
       s.items.length, s.qty, s.total, isWholesale(s) ? wholesaleBill(s).paid : s.paid, s.change,
       s.total + off, off, off > 0 ? promoNameOf(s) : ''
-    ].concat(locCells(s.loc), [deviceCell(s)], ws ? wholesaleCells(s, inside) : []));
+    ].concat(locCells(s.loc), [deviceCell(s)], ws ? wholesaleCells(s, inside) : [], cuts ? [cutOf(s)] : []));
   });
   return toCsv(rows);
 }
@@ -439,10 +441,10 @@ function wholesaleOk(s) {
 export function isSaleRecord(s) {
   return !!s && typeof s === 'object' && typeof s.id === 'string' && Array.isArray(s.items) && s.items.length > 0 &&
     typeof s.total === 'number' && typeof s.time === 'number' && typeof s.day === 'string' &&
-    amountOk(s.discount) && amountOk(isReturn(s) ? -s.subtotal : s.subtotal) && locOk(s.loc) && wholesaleOk(s) && fromOk(s.from) &&
+    amountOk(s.discount) && amountOk(s.cut) && amountOk(isReturn(s) ? -s.subtotal : s.subtotal) && locOk(s.loc) && wholesaleOk(s) && fromOk(s.from) &&
     (absent(s.promo) || (typeof s.promo === 'object' && typeof s.promo.name === 'string')) &&
     s.items.every(function (it) {
-      return !!it && amountOk(it.discount) && amountOk(it.gift) && locOk(it.loc);
+      return !!it && amountOk(it.discount) && amountOk(it.cut) && amountOk(it.gift) && locOk(it.loc);
     });
 }
 

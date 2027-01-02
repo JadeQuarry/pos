@@ -2,16 +2,18 @@
 
 import { PAY_METHODS, calcChange } from './core.js';
 import { priceCart } from './promo.js';
-import { $, $all, h, clear, money, toast, beep, openDialog, closeDialog, createPad } from './ui.js';
+import { $, $all, h, clear, money, toast, beep, openDialog, closeDialog, createPad, numberPad } from './ui.js';
 
 export function initPayDialog(ctx) {
   const dlg = $('#dlgPay');
   const btnDone = $('#btnPayDone');
+  const btnCut = $('#btnPayCut');
   const methodsBox = $('#payMethods');
 
   let cart = null;
   let promoIn = { promo: null, markedIds: {} };   // 開啟結帳視窗當下的優惠，畫面與寫入都用這一份
   let total = 0;
+  let cut = 0;             // 零售被殺價，另外減多少
   let method = '現金';
   let busy = false;
   let finished = false;
@@ -49,6 +51,28 @@ export function initPayDialog(ctx) {
     if (short) change.classList.add('short');
     else change.classList.remove('short');
     btnDone.disabled = busy || short;
+    btnCut.disabled = busy;
+  }
+
+  // 應收的金額；有優惠或折讓時註明原價與各折了多少。
+  function showTotal() {
+    const pricing = priceCart(cart, promoIn.promo, promoIn.markedIds, cut);
+    total = pricing.total;
+    cut = pricing.cut;   // 修改交易時品項變少，原本的折讓可能比總額多：最多減到 0
+    $('#payTotal').textContent = money(total);
+    const note = $('#payNote');
+    clear(note);
+    note.hidden = pricing.discount === 0;
+    if (note.hidden) return;
+    const promoOff = pricing.discount - pricing.cut;
+    [
+      '原價 ' + money(pricing.subtotal),
+      promoOff > 0 ? pricing.promo.name + ' \u2212' + money(promoOff) : '',
+      pricing.cut > 0 ? '折讓 \u2212' + money(pricing.cut) : ''
+    ].filter(Boolean).forEach(function (text, i) {
+      if (i > 0) note.appendChild(document.createTextNode(' '));
+      note.appendChild(h('span', { text: text }));
+    });
   }
 
   function showForm() {
@@ -57,8 +81,8 @@ export function initPayDialog(ctx) {
   }
 
   // onDone(sale)：交易寫入後呼叫，讓收銀頁清空清單。
-  // editing：修改交易才有，{ promoIn, payMethod, paid, save }。付款方式和實收先帶原本的，
-  // 按下去改呼叫 save({ payMethod, paid })，存好就關掉，不顯示「結帳完成」。
+  // editing：修改交易才有，{ promoIn, payMethod, paid, cut, save }。付款方式、實收和折讓先帶原本的，
+  // 按下去改呼叫 save({ payMethod, paid, cut })，存好就關掉，不顯示「結帳完成」。
   function open(currentCart, onDone, editing) {
     cart = currentCart;
     edit = editing || null;
@@ -66,23 +90,13 @@ export function initPayDialog(ctx) {
     drawMethods(edit ? edit.payMethod : '');
     $('#payTitle').textContent = edit ? '修改交易' : '結帳';
     btnDone.textContent = edit ? '儲存修改' : '完成結帳';
-    const pricing = priceCart(cart, promoIn.promo, promoIn.markedIds);
-    total = pricing.total;
+    cut = edit ? edit.cut : 0;
     method = edit ? edit.payMethod : '現金';
     busy = false;
     finished = false;
     afterSale = onDone;
     pad.set(edit && method === '現金' ? edit.paid : 0, true);
-    $('#payTotal').textContent = money(total);
-    // 有折扣時註明原價與折了多少。
-    const note = $('#payNote');
-    clear(note);
-    note.hidden = !(pricing.discount > 0);
-    if (pricing.discount > 0) {
-      note.appendChild(h('span', { text: '原價 ' + money(pricing.subtotal) }));
-      note.appendChild(document.createTextNode(' '));
-      note.appendChild(h('span', { text: pricing.promo.name + ' \u2212' + money(pricing.discount) }));
-    }
+    showTotal();
     showForm();
     update();
     openDialog(dlg);
@@ -97,13 +111,14 @@ export function initPayDialog(ctx) {
     btnDone.disabled = true;
     let sale;
     try {
-      sale = edit ? await edit.save({ payMethod: method, paid: cash ? pad.get() : null }) : await ctx.store.createSale({
+      sale = edit ? await edit.save({ payMethod: method, paid: cash ? pad.get() : null, cut: cut }) : await ctx.store.createSale({
         cart: cart,
         payMethod: method,
         paid: cash ? pad.get() : null,
         time: Date.now(),
         promo: promoIn.promo,
         markedIds: promoIn.markedIds,
+        cut: cut,
         loc: ctx.currentLoc(),
         // 記下是哪一台結帳的：這台當下的名稱（申請連結時填的；沒有名稱就是空的，不會記）。
         deviceName: ctx.sync.access().name
@@ -146,6 +161,22 @@ export function initPayDialog(ctx) {
     if (!btn || busy) return;
     const q = btn.getAttribute('data-quick');
     pad.set(q === 'exact' ? total : Math.min(9999999, pad.get() + parseInt(q, 10)), true);
+    update();
+  });
+
+  // 折讓：打要減多少，下面會寫折讓後收多少。打 0 就是不減。
+  btnCut.addEventListener('click', async function () {
+    if (busy || !cart) return;
+    const most = total + cut;
+    const n = await numberPad({
+      title: '折讓（原本 ' + money(most) + '）', value: cut, prefix: '\u2212$',
+      check: function (v) {
+        return v > most ? { ok: false, text: '最多折讓 ' + money(most) } : { ok: true, text: '折讓後收 ' + money(most - v) };
+      }
+    });
+    if (n === null || !cart) return;
+    cut = n;
+    showTotal();
     update();
   });
 

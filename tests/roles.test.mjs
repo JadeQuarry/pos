@@ -241,6 +241,21 @@ test('連結成收銀：沒有專案價、公司名單和庫存；管理的功�
   assert.deepEqual(await boss.stock(), { a: 98, c: 50 });
 });
 
+test('收銀折讓的交易：現在的小程式收得下，管理看得到折讓多少', async () => {
+  const g = ready();
+  admit(g, D1, '收銀');
+  const res = sync(g, D1, { docs: [sdoc(retail('cut', { discount: 50, cut: 50 }))] });
+  assert.deepEqual([res.ok, res.refused || [], g.sheets.log.cells[1][4]], [true, [], 'cut']);
+
+  const w = world();
+  const { boss, staff } = await pair(w);
+  const sale = await staff.sell(TOTE, 2, { cut: 50 });
+  await settle(staff, boss);
+  const got = (await boss.store.getAllSales())[0];
+  assert.deepEqual([got.id, got.total, got.cut], [sale.id, 650, 50]);
+  assert.equal((await staff.store.getAllSales())[0].cut, 50, '自己這台的也還在');
+});
+
 test('收銀看得到各台今天的零售，沒有批發、位置和庫存；管理作廢的也跟著變', async () => {
   const w = world();
   const { boss, staff } = await pair(w);

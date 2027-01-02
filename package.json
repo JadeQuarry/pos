@@ -1,6 +1,6 @@
 {
   "name": "pos",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "private": true,
   "type": "module",
   "description": "POS 收銀（網頁版 App）",

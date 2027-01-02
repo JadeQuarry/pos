@@ -27,6 +27,13 @@ function isShared(key) {
 // 權限是「收銀」的裝置不能做的事，在資料層也擋一次：萬一哪個畫面漏了把按鍵收起來，也不會寫進去。
 const ADMIN_ONLY = ['putProduct', 'putProducts', 'setProductStar', 'deleteProduct', 'voidSale', 'replaceSale', 'settleSale', 'setShipDay', 'saveVendor', 'savePromo', 'deletePromo', 'setActivePromo', 'importAll'];
 
+// 重算這張清單的金額。批發不套用優惠，也沒有折讓；折讓比總額多、不是整數的不存。
+function priced(input, ws) {
+  const pricing = priceCart(input.cart, ws ? null : input.promo || null, input.markedIds || {}, ws ? 0 : input.cut || 0);
+  if (input.cut && pricing.cut !== input.cut) throw new Error('折讓的金額不對');
+  return pricing;
+}
+
 function denied() {
   return new Error('這台的權限是「收銀」，不能做這件事');
 }
@@ -285,10 +292,11 @@ function makeStore(db) {
 
     // 配發當日流水號、寫入交易、扣庫存，三件事同進同退。
     // input.wholesale：批發才有，內容見 core.js 的 buildSale；批發不套用優惠。退貨單的數量是負的，扣庫存就變成加回去。
-    // input：{ cart, payMethod, paid, time, promo, markedIds, loc, deviceName }（deviceName：這台當下的名稱，記下是哪一台結帳的）
+    // input：{ cart, payMethod, paid, time, promo, markedIds, cut, loc, deviceName }（deviceName：這台當下的名稱，記下是哪一台結帳的）
+    // cut：結帳時另外減多少（可省略），只有零售可以用。
     // promo 是目前開著的優惠（沒有就省略），markedIds 是標記了它的商品編號；折扣在這裡重算，不信任畫面傳來的金額。
     createSale: function (input) {
-      // 收銀只能零售，也不能自己打金額（自訂品項、改過的單價）。
+      // 收銀只能零售，也不能自己打金額（自訂品項、改過的單價）；折讓可以（cut）。
       if (cashier && (input.wholesale || input.cart.lines.some(function (l) { return !l.productId || l.fixed; }))) return Promise.reject(denied());
       return write(async function (tx) {
         const meta = tx.objectStore('meta');
@@ -296,7 +304,7 @@ function makeStore(db) {
         const row = await request(meta.get(seqKey));
         const seq = (row ? row.value : 0) + 1;
         const cart = input.cart;
-        const pricing = cart && Array.isArray(cart.lines) ? priceCart(cart, input.wholesale ? null : input.promo || null, input.markedIds || {}) : null;
+        const pricing = cart && Array.isArray(cart.lines) ? priced(input, !!input.wholesale) : null;
         const sale = buildSale({
           id: uid(), cart: cart, payMethod: input.payMethod, paid: input.paid, time: input.time, seq: seq,
           code: syncDevice ? syncDevice.code : '',
@@ -323,7 +331,7 @@ function makeStore(db) {
     },
 
     // 修改一筆交易的內容：原單作廢、存成新的一筆，同一筆交易內完成，失敗就都不動。回傳新的那一筆。
-    // input：{ cart, payMethod, paid, time, promo, markedIds, stage 批發的狀態（沒有寫就照原單）, by 是哪一台改的 }。
+    // input：{ cart, payMethod, paid, time, promo, markedIds, cut 折讓（沒有寫就是沒有折讓）, stage 批發的狀態（沒有寫就照原單）, by 是哪一台改的 }。
     // 公司、出貨或退貨、日期、結帳裝置、位置都照原單；營業額留在原本那一天（見 core.js 的「修改交易」）。
     replaceSale: function (id, input) {
       return write(async function (tx) {
@@ -336,7 +344,7 @@ function makeStore(db) {
         const time = Math.max(input.time, old.time + 1);   // 這台的時鐘比較慢時，也要排在原單後面
         const sale = buildSale({
           id: uid(), cart: input.cart, payMethod: input.payMethod, paid: input.paid, time: time, seq: 0,
-          pricing: priceCart(input.cart, ws ? null : input.promo || null, input.markedIds || {}), loc: old.loc,
+          pricing: priced(input, ws), loc: old.loc,
           deviceName: old.deviceName, wholesale: ws ? Object.assign({ isReturn: isReturn(old) }, old.wholesale) : null
         });
         sale.no = editedNo(old.no);

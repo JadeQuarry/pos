@@ -279,8 +279,10 @@ const APPLY = {
 
 // 算出整張清單的原價、折扣與應收。
 // promo：目前開著的優惠（沒有就傳 null）；markedIds：標記了這個優惠的商品編號。
-// 回傳的 lines 與 cart.lines 同順序：{ key, discount（分攤到這一行的折扣）, gift（送幾件） }。
-export function priceCart(cart, promo, markedIds) {
+// cut：結帳時另外減多少（零售被殺價，可省略），在優惠折完之後再減，最多減到 0。
+// 回傳的 discount 是優惠加折讓，cut 是其中折讓的部分；
+// lines 與 cart.lines 同順序：{ key, discount（分攤到這一行的折扣，含折讓）, gift（送幾件）, cut（有折讓才有，其中折讓的部分） }。
+export function priceCart(cart, promo, markedIds, cut) {
   const lines = cart.lines.map(function (l) { return { key: l.key, discount: 0, gift: 0 }; });
   let subtotal = 0;
   let qty = 0;
@@ -304,10 +306,20 @@ export function priceCart(cart, promo, markedIds) {
     APPLY[promo.type](promo, items, lines);
   }
 
-  const discount = lines.reduce(function (s, l) { return s + l.discount; }, 0);
+  const before = lines.reduce(function (s, l) { return s + l.discount; }, 0);
+  const less = Math.min(cut > 0 ? cut : 0, subtotal - before);
+  // 依各行折完優惠之後的金額按比例分攤，和滿額折一樣。
+  allocate(cart.lines.map(function (l, index) {
+    return { weight: l.price * l.qty - lines[index].discount, index: index };
+  }), less, function (part, amount) {
+    lines[part.index].discount += amount;
+    lines[part.index].cut = amount;
+  });
+  const discount = before + less;
   return {
     subtotal: subtotal,
     discount: discount,
+    cut: less,
     total: subtotal - discount,
     qty: qty,
     count: cart.lines.length,
