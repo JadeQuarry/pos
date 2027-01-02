@@ -167,7 +167,7 @@ test('請款中：還是未結清、金額和經過都不變；可以和待請�
   await assert.rejects(store.settleSale(sale.id, 'nope', T + 50));
   const now = await store.createSale({ cart: addProduct(emptyCart(), TOTE, 1), time: T + 60, wholesale: Object.assign({ stage: 'asking' }, WS) });
   assert.equal(stageOf(now), 'asking');
-  // 退貨沒有請款中；1.14.0 已經存成請款中的當成待扣款，照樣可以改成已扣款。
+  // 退貨沒有請款中；1.14.0 已經存成請款中的當成未結清，照樣可以改成已結清。
   const back = await giveBack(store, T + 70);
   await assert.rejects(store.settleSale(back.id, 'asking', T + 80));
   const old = JSON.parse(JSON.stringify(saleDoc(Object.assign({}, back, { settle: { paidAt: null, at: T + 90, log: [], asking: true } }))));
@@ -182,8 +182,8 @@ test('雲端紀錄的摘要：寫出貨還是退貨、哪一家公司、結清�
   const sale = await shipTwo(store);
   const back = await giveBack(store, T + 1);
   const text = (s) => saleDoc(s).s.replace(/^\S+ /, '');
-  assert.deepEqual([text(sale), text(back)], ['$780 出貨 阿明商行 待請款 $780', '-$490 退貨 阿明商行 待扣款 -$490']);
-  assert.equal(text(await store.settleSale(back.id, 'paid', T + 2)), '-$490 退貨 阿明商行 已扣款');
+  assert.deepEqual([text(sale), text(back)], ['$780 出貨 阿明商行 待請款 $780', '-$490 退貨 阿明商行 未結清 -$490']);
+  assert.equal(text(await store.settleSale(back.id, 'paid', T + 2)), '-$490 退貨 阿明商行 已結清');
   assert.equal(doc180(sale, 300, [1, 0], false, T + 3).s.replace(/^\S+ /, ''), '$780 出貨 阿明商行 單裡退貨 $200 待請款 $280');
 });
 

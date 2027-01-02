@@ -254,7 +254,7 @@ export function payMethodOf(name) {
 }
 
 // input：{ id, cart, payMethod, paid, time, seq, pricing, loc, wholesale }
-// wholesale：批發才有，{ vendorId, vendorName, shipDay, isReturn 是不是退貨, stage 現在的狀態（見 stagesOf，沒有寫就是還沒請款、還沒扣款） }。
+// wholesale：批發才有，{ vendorId, vendorName, shipDay, isReturn 是不是退貨, stage 現在的狀態（見 stagesOf，沒有寫就是第一個） }。
 // 這時不看付款方式與實收；清單上的數量一律是正的，退貨單存的時候才變成負的。
 // pricing 是 priceCart 的結果（沒開優惠可省略）；loc 是結帳當下的位置（沒有可省略）。
 export function buildSale(input) {
@@ -427,16 +427,16 @@ export function isSettled(sale) {
   return isWholesale(sale) && !!sale.settle && Number.isInteger(sale.settle.paidAt);
 }
 
-// 批發的狀態，照先後排：[代號, 名稱]。出貨是跟公司請款；退貨是從要收的錢裡扣掉，沒有「請款中」。
+// 批發的狀態，照先後排：[代號, 名稱]。出貨是跟公司請款；退貨沒有請款，只分結清了沒有。
 // 代號和存的資料兩種單共用；'paid' 以外的都是「未結清」。
 const SHIP_STAGES = [['todo', '待請款'], ['asking', '請款中'], ['paid', '已結清']];
-const BACK_STAGES = [['todo', '待扣款'], ['paid', '已扣款']];
+const BACK_STAGES = [['todo', '未結清'], ['paid', '已結清']];
 
 export function stagesOf(back) {
   return back ? BACK_STAGES : SHIP_STAGES;
 }
 
-// 1.14.0 的退貨單可以存成請款中：當成待扣款。
+// 1.14.0 的退貨單可以存成請款中：當成未結清。
 export function stageOf(sale) {
   if (isSettled(sale)) return 'paid';
   return sale.settle.asking === true && !isReturn(sale) ? 'asking' : 'todo';
@@ -512,7 +512,7 @@ export function saleNet(sale) {
   return { total: bill.due - bill.waived, qty: sale.qty - bill.backQty };
 }
 
-// 紀錄頁的公司清單：名稱找得到 query、狀態符合 filter（'all'、'owed' 未結清、'paid' 已結清和已扣款、'todo' 待請款、'asking' 請款中；後兩種只有出貨），日期新的在前。
+// 紀錄頁的公司清單：名稱找得到 query、狀態符合 filter（'all'、'owed' 未結清、'paid' 已結清、'todo' 待請款、'asking' 請款中；後兩種只有出貨），日期新的在前。
 // 作廢的只出現在「全部」。回傳 { list, count, owed, back }：owed 是列出來的這些未結清的金額（出貨減掉退貨），
 // back 是其中退貨的部分（負的），count 是筆數。
 export function findWholesale(sales, query, filter) {
