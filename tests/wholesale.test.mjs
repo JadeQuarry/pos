@@ -6,7 +6,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openStore } from '../js/store.js';
-import { emptyCart, addProduct, addCustomItem, setPrice, wholesalePrice, repriceCart, AREAS, vendorsByArea, findVendors, findWholesale, shipRange, saleNet, wholesaleBill, vendorStock, isReturn, isOwed, isDay, stageOf } from '../js/core.js';
+import { emptyCart, addProduct, addCustomItem, setPrice, wholesalePrice, repriceCart, AREAS, vendorsByArea, findVendors, findWholesale, dateRange, rangeKind, stepRange, rangeText, monthDays, saleNet, wholesaleBill, vendorStock, isReturn, isOwed, isDay, stageOf } from '../js/core.js';
 import { isSaleRecord, dailySummary, dailySummaryCsv, salesListCsv, salesDetailCsv, parseCsv } from '../js/csv.js';
 import { saleDoc, settingDoc, laterSettle } from '../js/sync-core.js';
 import { gs } from './mock-cloud.mjs';
@@ -307,11 +307,23 @@ test('搜尋公司、只看未結清；未結清的總額是出貨減掉退貨�
   assert.equal(findWholesale(all, '', 'all', { from: '2026-12-02', to: '2026-12-31' }).owed, 150, '總額只算列出來的');
 });
 
-test('出貨日期的選單：今天、本月（算到月底）、上個月、自己選；留空一邊不限，起迄顛倒就對調', () => {
-  const on = (kind, from, to) => { const r = shipRange(kind, '2027-01-02', from, to); return [r.from, r.to]; };
-  assert.deepEqual([on('all', '2027-01-01', ''), on('today'), on('month'), on('last')], [['', ''], ['2027-01-02', '2027-01-02'], ['2027-01-01', '2027-01-31'], ['2026-12-01', '2026-12-31']]);
-  assert.deepEqual([on('custom', '2026-12-05', ''), on('custom', '', '2026-12-05'), on('custom', '2026-12-09', '2026-12-05'), on('custom', '', '')],
-    [['2026-12-05', ''], ['', '2026-12-05'], ['2026-12-05', '2026-12-09'], ['', '']]);
+test('紀錄的日期按鈕：今天、昨天、本月（算到月底）、上個月；前後一天、前後一個月；跨年、閏年', () => {
+  const now = '2027-01-01';
+  const on = (kind) => { const r = dateRange(kind, now); return [r.from, r.to]; };
+  assert.deepEqual(['all', 'today', 'yesterday', 'month', 'last'].map(on), [['', ''], ['2027-01-01', '2027-01-01'], ['2026-12-31', '2026-12-31'], ['2027-01-01', '2027-01-31'], ['2026-12-01', '2026-12-31']]);
+  const step = (from, to, dir) => { const r = stepRange({ from, to }, dir); return r && [r.from, r.to]; };
+  assert.deepEqual([step('2027-01-01', '2027-01-01', -1), step('2027-01-01', '2027-01-31', -1), step('2027-01-01', '2027-01-31', 1), step('2028-01-01', '2028-01-31', 1), step('2027-01-02', '2027-01-05', 1), step('', '', 1)],
+    [['2026-12-31', '2026-12-31'], ['2026-12-01', '2026-12-31'], ['2027-02-01', '2027-02-28'], ['2028-02-01', '2028-02-29'], null, null]);
+  const kinds = ['today', 'yesterday', 'month', 'last'];
+  assert.deepEqual([rangeKind(dateRange('yesterday', now), now, kinds), rangeKind(dateRange('last', now), now, kinds), rangeKind({ from: '2026-12-30', to: '2026-12-30' }, now, kinds)], ['yesterday', 'last', '']);
+});
+
+test('紀錄的日期寫給人看：一天寫星期、整個月寫月份、一段寫幾天；不是今年的才寫年；月曆從星期日排', () => {
+  const text = (from, to) => rangeText({ from, to }, '2027-01-02');
+  assert.deepEqual([text('2027-01-02', '2027-01-02'), text('2026-12-31', '2026-12-31'), text('2026-12-01', '2026-12-31'), text('2027-01-03', '2027-01-05'), text('2026-12-10', '2026-12-16'), text('2026-12-30', '2027-01-02')],
+    ['1 月 2 日 週六', '2026 年 12 月 31 日 週四', '2026 年 12 月', '1 月 3 日 – 1 月 5 日，3 天', '2026 年 12 月 10 日 – 12 月 16 日，7 天', '2026 年 12 月 30 日 – 2027 年 1 月 2 日，4 天']);
+  const cells = monthDays('2027-02-01');
+  assert.deepEqual([cells.length, cells[0], cells[1], cells[cells.length - 1]], [29, '', '2027-02-01', '2027-02-28']);
 });
 
 // ---------- 多台 ----------

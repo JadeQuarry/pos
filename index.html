@@ -120,19 +120,8 @@
           <button type="button" data-filter="asking" aria-pressed="false">請款中</button>
           <button type="button" data-filter="paid" aria-pressed="false">已結清</button>
         </div>
-        <div class="ws-bar">
-          <label>出貨、退貨日期<select id="wsDate">
-            <option value="all">全部日期</option>
-            <option value="today">今天</option>
-            <option value="month">本月</option>
-            <option value="last">上個月</option>
-            <option value="custom">自己選日期</option>
-          </select></label>
-        </div>
-        <div id="wsCustom" class="ws-bar" hidden>
-          <label>從<input id="wsFrom" type="date"></label>
-          <label>到<input id="wsTo" type="date"></label>
-        </div>
+        <p class="date-title">出貨、退貨日期</p>
+        <div id="wsDates" class="dates"></div>
         <div class="sheet">
           <div class="summary-main"><span>未結清 <span id="wsOwedCount">0 筆</span></span><b id="wsOwed" class="num">$0</b></div>
           <p id="wsOwedParts" class="ws-parts" hidden></p>
@@ -148,25 +137,7 @@
         <button type="button" data-who="all" aria-pressed="false">各台</button>
       </div>
       <p id="salesTodayOnly" class="note leaf-note cashier-only"></p>
-      <div class="ws-bar admin-only">
-        <label>日期<select id="salesDate">
-          <option value="day">看一天</option>
-          <option value="month">本月</option>
-          <option value="last">上個月</option>
-          <option value="custom">自己選日期</option>
-          <option value="all">全部日期</option>
-        </select></label>
-      </div>
-      <div id="salesCustom" class="ws-bar admin-only" hidden>
-        <label>從<input id="salesFrom" type="date"></label>
-        <label>到<input id="salesTo" type="date"></label>
-      </div>
-      <div id="salesDayNav" class="day-nav admin-only">
-        <button id="btnDayPrev" type="button" class="btn on-leaf">前一天</button>
-        <input id="salesDay" class="daybox" type="date" aria-label="日期" required>
-        <button id="btnDayNext" type="button" class="btn on-leaf">後一天</button>
-        <button id="btnDayToday" type="button" class="btn on-leaf quiet">今天</button>
-      </div>
+      <div id="salesDates" class="dates admin-only"></div>
       <div class="sheet">
         <div class="summary-main"><span>營業額</span><b id="sumTotal" class="num">$0</b></div>
         <div class="summary-facts">
@@ -349,7 +320,7 @@
           <ul>
             <li>零售結帳：刷條碼，或點「選商品」加入，再按「結帳」。沒有條碼的商品也在「選商品」裡。</li>
             <li>單價照牌價，有優惠的時候會自動折。</li>
-            <li>客人殺價：按「結帳」，點「應收」旁邊的「折讓」，打要減多少，會從整筆的總額扣掉。打錯了再點一次重打，打 0 就是不減。</li>
+            <li>客人殺價：按「結帳」，點最上面的「應收」，打講好的價錢，折讓多少會自動算。再點「實收」就回來打收到的錢。打錯了再點一次「應收」重打，按「清除」就是原價。</li>
             <li>「紀錄」看得到今天的零售：「這台」是自己結的，「各台」是每一台的，點一筆可以看品項、金額和時間。別台的要同步之後才看得到。</li>
             <li>最上面的「今日」只算這台的，可以拿來對手邊的錢。</li>
             <li>過了今天，紀錄就會從這台清掉；還沒上傳的會留到傳完。結錯了要修改或作廢，請找管理的裝置。</li>
@@ -392,7 +363,7 @@
             <li class="admin-only">想把常賣的商品放前面：在「選商品」按「調整位置」，按住商品拖到想放的位置，排好後按「排好了」。常用款固定在最前面，位置是在常用款之間、其他商品之間各自排。排好的位置，連結的每一台裝置都一樣；之後新增的商品排在最後面；按「照品名排」可以排回原樣。</li>
             <li class="admin-only">想自己貼標籤的話，建檔時按「自動產生」會給一組店內條碼，再用標籤機印出來即可。</li>
             <li class="admin-only">臨時的客製品項用「自訂品項」，直接輸入金額。</li>
-            <li class="admin-only">零售被殺價：按「結帳」，點「應收」旁邊的「折讓」，打要減多少，會從整筆的總額扣掉。紀錄會寫原價和減了多少，營業額照實際收的金額算。打錯了再點一次「折讓」重打，打 0 就是不減。</li>
+            <li class="admin-only">零售被殺價：按「結帳」，點最上面的「應收」，打講好的價錢，折讓多少會自動算。再點「實收」就回來打收到的錢。紀錄會寫原價和折讓多少，營業額照實際收的金額算。打錯了再點一次「應收」重打，按「清除」就是原價。</li>
           </ul>
         </details>
         <details id="promoHelp" class="admin-only">
@@ -431,8 +402,8 @@
             <li>店面庫存：這一頁的「公司名單」按「管理」，點公司名稱，就看得到它每個品項出貨、退貨各幾個，店面還有幾個。店面庫存是出貨減退貨，店家賣掉的還沒有扣；作廢的單和「自訂品項」不算。</li>
             <li>同一頁最上面可以看出賣得好不好：退貨率越高、越久沒出貨，通常賣得越差。退貨率和每月賣出都以金額為主，高單價的影響比較大；下面的小字是照件數算的。金額照每張單上的單價。「估計每月賣出」是當作再次補貨時前面的貨大致賣完了，用出貨減退貨推估的；店裡還剩很多就先補貨，會估得偏高。出貨滿 3 天、前後滿 28 天才會估。</li>
             <li>公司的地區：新增、修改公司時選縣市，可以不選。名單和選公司的選單會照地區分組，由北到南；名單上方可以只看一個地區。</li>
-            <li>切到批發時，「紀錄」列的是各公司的出貨、退貨，可以搜尋公司，也可以只看一種狀態（「未結清」是待請款、請款中加上未結清的退貨），或用日期選單只看今天、本月、上個月，或自己選從哪天到哪天；日期是出貨、退貨時選的那一天。最上面是列出來的這些還沒結清的總額（出貨減掉退貨）。</li>
-            <li>切到零售時，「紀錄」只有零售，看不到公司。上面的日期選單可以看一天、本月、上個月、全部，或自己選從哪天到哪天；看好幾天的時候，最上面是整段期間的合計，清單照日期分開，每一天也有合計。最上面的「今日」和匯出的「每日彙總」也都只算零售。</li>
+            <li>切到批發時，「紀錄」列的是各公司的出貨、退貨，可以搜尋公司，也可以只看一種狀態（「未結清」是待請款、請款中加上未結清的退貨），或按日期的按鈕只看今天、本月、上個月；按「自選」會出現月曆，點開始和結束兩天。日期是出貨、退貨時選的那一天。最上面是列出來的這些還沒結清的總額（出貨減掉退貨）。</li>
+            <li>切到零售時，「紀錄」只有零售，看不到公司。上面按一下就能看今天、昨天、本月、上個月，左右的箭頭換前一天、後一天（看整個月時是換月）；按「自選」會出現月曆，點開始和結束兩天，只看一天就點一下。看好幾天的時候，最上面是整段期間的合計，清單照日期分開，每一天也有合計。最上面的「今日」和匯出的「每日彙總」也都只算零售。</li>
             <li>連結多台共用之後，試算表「商品」分頁的「牌價」右邊會多出每家公司一欄，可以整批填專案價；填完一樣要按「把修改送到各台」。</li>
           </ul>
         </details>
@@ -615,11 +586,11 @@
 <dialog id="dlgPay" class="dlg" tabindex="-1" aria-labelledby="payTitle">
   <div id="payForm">
     <h2 id="payTitle" class="dlg-title">結帳</h2>
-    <div class="amount-row amount-total"><span>應收 <button id="btnPayCut" type="button" class="btn pay-cut">折讓</button></span><b id="payTotal" class="num">$0</b></div>
-    <p id="payNote" class="pay-note" hidden></p>
+    <button id="btnPayPrice" type="button" class="amount-row amount-total pay-field" aria-pressed="false"><span>應收 <small>點這裡改價</small></span><b id="payTotal" class="num">$0</b></button>
+    <div class="pay-note-box"><p id="payNote" class="pay-note" hidden></p></div>
     <div id="payMethods" class="segments" role="group" aria-label="付款方式"></div>
     <div id="payCash">
-      <div class="amount-row"><span>實收</span><b id="payPaid" class="num">$0</b></div>
+      <button id="btnPayPaid" type="button" class="amount-row pay-field" aria-pressed="true"><span>實收</span><b id="payPaid" class="num">$0</b></button>
       <div id="payQuick" class="quick" role="group" aria-label="快速輸入實收">
         <button type="button" data-quick="exact">剛好</button>
         <button type="button" data-quick="100">+100</button>
@@ -1018,7 +989,6 @@
 <dialog id="dlgPad" class="dlg dlg-narrow" tabindex="-1" aria-labelledby="padTitle">
   <h2 id="padTitle" class="dlg-title"></h2>
   <div id="padValue" class="pad-value num">0</div>
-  <p id="padNote" class="pad-note num" role="status" hidden></p>
   <div id="padKeys" class="pad"></div>
   <div class="dlg-actions">
     <button id="btnPadCancel" type="button" class="btn">取消</button>

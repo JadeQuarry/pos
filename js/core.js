@@ -595,19 +595,62 @@ export function saleNet(sale) {
   return { total: bill.due - bill.waived, qty: sale.qty - bill.backQty };
 }
 
-// 紀錄頁選的日期（批發是出貨日、退貨日，零售是結帳那天）→ { from, to }，空白是不限那一邊。kind：'all'、'today'、'month'、'last'（上個月）、'custom'（自己選）。
-// 出貨日可以選以後的，所以「本月」算到月底；自己選的起日比迄日晚，就對調。
-export function shipRange(kind, today, from, to) {
+// ---------- 紀錄頁選日期（零售是結帳那天，批發是出貨日、退貨日） ----------
+// 範圍是 { from, to }，頭尾兩天都算；空白是不限。
+
+export function monthRange(day) {
+  const from = monthStart(day);
+  return { from: from, to: shiftDay(monthStart(shiftDay(from, 31)), -1) };
+}
+
+// 每個按鈕是哪幾天。出貨日可以選以後的，所以「本月」算到月底。
+export function dateRange(kind, today) {
   if (kind === 'today') return { from: today, to: today };
-  if (kind === 'month') return { from: monthStart(today), to: today.slice(0, 8) + '31' };   // 只拿來比大小，月底是幾號都可以
-  if (kind === 'last') {
-    const end = shiftDay(monthStart(today), -1);
-    return { from: monthStart(end), to: end };
-  }
-  if (kind !== 'custom') return { from: '', to: '' };
-  const a = isDay(from) ? from : '';
-  const b = isDay(to) ? to : '';
-  return a && b && a > b ? { from: b, to: a } : { from: a, to: b };
+  if (kind === 'yesterday') return { from: shiftDay(today, -1), to: shiftDay(today, -1) };
+  if (kind === 'month') return monthRange(today);
+  if (kind === 'last') return monthRange(shiftDay(monthStart(today), -1));
+  return { from: '', to: '' };
+}
+
+// 這幾天剛好是 kinds 裡的哪一個按鈕；都不是就是空白。
+export function rangeKind(range, today, kinds) {
+  return kinds.filter(function (k) {
+    const r = dateRange(k, today);
+    return r.from === range.from && r.to === range.to;
+  })[0] || '';
+}
+
+function isWholeMonth(range) {
+  return range.from !== '' && range.from === monthStart(range.from) && range.to === monthRange(range.from).to;
+}
+
+// 前後一格：一天換一天，整個月換一個月；其他的（全部、自己選的一段）沒有前後，回傳 null。
+export function stepRange(range, dir) {
+  if (range.from === '') return null;
+  if (range.from === range.to) return { from: shiftDay(range.from, dir), to: shiftDay(range.to, dir) };
+  return isWholeMonth(range) ? monthRange(shiftDay(dir < 0 ? range.from : range.to, dir)) : null;
+}
+
+// 寫給人看的：'1 月 2 日 週六'、'2026 年 12 月'、'12 月 10 日 – 12 月 16 日，7 天'。不是今年的才寫年。
+export function rangeText(range, today) {
+  const num = function (day, at, size) { return parseInt(day.slice(at, at + size), 10); };
+  const year = function (day) { return num(day, 0, 4) + ' 年 '; };
+  const date = function (day) { return num(day, 5, 2) + ' 月 ' + num(day, 8, 2) + ' 日'; };
+  const from = range.from;
+  const to = range.to;
+  if (isWholeMonth(range)) return year(from) + num(from, 5, 2) + ' 月';
+  const thisYear = today.slice(0, 4);
+  const first = (from.slice(0, 4) === thisYear && to.slice(0, 4) === thisYear ? '' : year(from)) + date(from);
+  if (from === to) return first + ' 週' + '日一二三四五六'[new Date(num(from, 0, 4), num(from, 5, 2) - 1, num(from, 8, 2)).getDay()];
+  return first + ' – ' + (from.slice(0, 4) === to.slice(0, 4) ? '' : year(to)) + date(to) + '，' + (daysBetween(from, to) + 1) + ' 天';
+}
+
+// 月曆上的格子：first 是那個月的 1 號；1 號之前（從星期日算起）補空白。
+export function monthDays(first) {
+  const cells = [];
+  for (let n = new Date(parseInt(first.slice(0, 4), 10), parseInt(first.slice(5, 7), 10) - 1, 1).getDay(); n > 0; n--) cells.push('');
+  for (let day = first; day <= monthRange(first).to; day = shiftDay(day, 1)) cells.push(day);
+  return cells;
 }
 
 // 紀錄頁的公司清單：名稱找得到 query、狀態符合 filter（'all'、'owed' 未結清、'paid' 已結清、'todo' 待請款、'asking' 請款中；後兩種只有出貨）、出貨日或退貨日在 range 裡（沒給就不限），日期新的在前。

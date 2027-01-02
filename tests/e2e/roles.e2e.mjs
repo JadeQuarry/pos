@@ -131,7 +131,7 @@ test('收銀的手機：只有收銀、紀錄、更多；零售照常結帳、�
   await scan(page, TOTE.barcode);
   await page.locator('#btnPay').click();
   await waitVisible(page, '#dlgPay');
-  assert.equal(await shown(page, '#btnPayCut'), true, '收銀也能折讓');
+  assert.equal(await shown(page, '#btnPayPrice'), true, '收銀也能折讓');
   await page.locator('#btnPayCancel').click();
   await page.locator('#btnClear').click();
   await page.locator('#btnConfirmOk').click();
@@ -143,7 +143,7 @@ test('收銀的手機：只有收銀、紀錄、更多；零售照常結帳、�
   assert.equal(await textOf(page, '#salesTodayOnly'), '這台今天的零售。');
   assert.equal(await textOf(page, '#sumTotal'), '$315');
   assert.equal(await textOf(page, '#todayTotal'), '$315');
-  for (const gone of ['#salesWsPane', '#btnDayPrev', '#salesDay', '#salesDate', '#salesCustom']) assert.equal(await shown(page, gone), false, gone);
+  for (const gone of ['#salesWsPane', '#salesDates']) assert.equal(await shown(page, gone), false, gone);
   await shot(page, '紀錄');
   await page.locator('#salesWho [data-who="all"]').click();
   await waitCount(page, '#salesList .row', 2);

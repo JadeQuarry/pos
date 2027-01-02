@@ -1,13 +1,10 @@
 // 紀錄頁，跟著最上面的模式走。零售：選日期、看當日的營業額與每筆交易、作廢；批發：各公司的出貨與退貨，以及待請款、請款中還是已結清。
 
-import { ALL_PAY_METHODS, isWholesale, isReturn, isSettled, stagesOf, stageOf, stageName, findWholesale, shipRange, monthStart, wholesaleBill, saleNet, soldAt, editBlock, editsOf, isDay, shipDayLog, dayKey, shiftDay, timeText, dateTimeText, cleanLoc, distanceMeters, cleanDeviceName, cutOf } from './core.js';
+import { ALL_PAY_METHODS, isWholesale, isReturn, isSettled, stagesOf, stageOf, stageName, findWholesale, wholesaleBill, saleNet, soldAt, editBlock, editsOf, isDay, shipDayLog, timeText, dateTimeText, cleanLoc, distanceMeters, cleanDeviceName, cutOf } from './core.js';
 import { dailySummary, periodSummary } from './csv.js';
 import { lineTag } from './promo.js';
+import { datePicker } from './date-picker.js';
 import { $, $all, h, clear, money, toast, openDialog, closeDialog, confirmBox } from './ui.js';
-
-function today() {
-  return dayKey(Date.now());
-}
 
 // 清單上的一行摘要：「帆布提袋 等 3 項」或「帆布提袋 × 2」。
 // 品項的位置和整筆交易的位置差超過這個距離，才在明細裡另外標出來。
@@ -59,33 +56,13 @@ function describe(sale) {
   return qty > 1 ? first.name + ' × ' + qty : first.name;
 }
 
-// 日期選單，選「自己選日期」才出現下面的起日、迄日（先填本月到今天）。回傳的函式給現在選的 { from, to }。
-function rangePicker(kind, from, to, customBox, draw) {
-  kind.addEventListener('change', function () {
-    const custom = kind.value === 'custom';
-    if (custom && !from.value && !to.value) {
-      from.value = monthStart(today());
-      to.value = today();
-    }
-    customBox.hidden = !custom;
-    draw();
-  });
-  from.addEventListener('change', draw);
-  to.addEventListener('change', draw);
-  return function () { return shipRange(kind.value, today(), from.value, to.value); };
-}
-
 export function initSales(ctx) {
   const MAX_ROWS = 200;
-  const dayInput = $('#salesDay');
   const dlgSale = $('#dlgSale');
 
-  const dateKind = $('#salesDate');
-  const retailRange = rangePicker(dateKind, $('#salesFrom'), $('#salesTo'), $('#salesCustom'), function () { render(); });
-  const shipRangeNow = rangePicker($('#wsDate'), $('#wsFrom'), $('#wsTo'), $('#wsCustom'), function () { drawWholesale(); });
+  const dates = datePicker($('#salesDates'), ['today', 'yesterday', 'month', 'last'], false, function () { render(); });
+  const wsDates = datePicker($('#wsDates'), ['all', 'today', 'month', 'last'], true, function () { drawWholesale(); });
 
-  let day = today();
-  let followToday = true;   // 沒有特別選日期時，跨日後自動跟著換到新的一天
   let sales = [];
   let who = 'mine';        // 收銀在看哪一台的：'mine' 這台、'all' 各台
   let viewing = null;
@@ -101,9 +78,10 @@ export function initSales(ctx) {
 
   async function render() {
     const mine = ++ticket;
-    const oneDay = dateKind.value === 'day';
-    const range = oneDay ? { from: day, to: day } : retailRange();
-    const list = (await ctx.store.getSalesInRange(range.from || '0000-00-00', range.to || '9999-12-31'))
+    dates.refresh();
+    const range = dates.range();
+    const oneDay = range.from === range.to;
+    const list = (await ctx.store.getSalesInRange(range.from, range.to))
       .filter(function (s) { return !isWholesale(s); })   // 批發的切到批發看
       .sort(function (a, b) { return a.day < b.day ? -1 : a.day > b.day ? 1 : 0; });   // 改過的單算在原本那一天，同一天的維持時間順序
     if (mine !== ticket) return;   // 期間又換了日期，丟掉舊結果
@@ -111,10 +89,6 @@ export function initSales(ctx) {
     sales = mineOnly ? list.filter(ctx.madeHere) : list;
     links = editsOf(sales);
     $('#salesTodayOnly').textContent = mineOnly ? '這台今天的零售。' : '每一台今天的零售，別台的要同步之後才看得到。';
-
-    dayInput.value = day;
-    $('#salesDayNav').hidden = !oneDay;
-    $('#btnDayNext').disabled = day >= today();
 
     const s = periodSummary(sales) || { count: 0, qty: 0, total: 0, byMethod: {}, voidCount: 0, discount: 0 };
     $('#sumTotal').textContent = money(s.total);
@@ -177,7 +151,8 @@ export function initSales(ctx) {
   let wsTicket = 0;
 
   function drawWholesale() {
-    const found = findWholesale(wsSales, wsSearch.value, filter, shipRangeNow());
+    wsDates.refresh();
+    const found = findWholesale(wsSales, wsSearch.value, filter, wsDates.range());
     $('#wsOwed').textContent = money(found.owed);
     $('#wsOwedCount').textContent = found.count + ' 筆';
     $('#wsOwedParts').hidden = found.back === 0;
@@ -229,12 +204,7 @@ export function initSales(ctx) {
   }
 
   function renderPane() {
-    if (ctx.isCashier()) {       // 收銀：只看今天的零售
-      day = today();
-      followToday = true;
-      dateKind.value = 'day';
-      $('#salesCustom').hidden = true;
-    }
+    if (ctx.isCashier()) dates.reset();       // 收銀：只看今天的零售
     const wholesale = ctx.state.mode.wholesale && !ctx.isCashier();
     $('#salesDayPane').hidden = wholesale;
     $('#salesWsPane').hidden = !wholesale;
@@ -344,23 +314,6 @@ export function initSales(ctx) {
     const by = cleanDeviceName(name);
     return by === '' ? '' : '（' + by + '）';
   }
-
-  function setDay(value, follow) {
-    day = value;
-    followToday = follow;
-    render();
-  }
-
-  $('#btnDayPrev').addEventListener('click', function () { setDay(shiftDay(day, -1), false); });
-  $('#btnDayNext').addEventListener('click', function () {
-    const next = shiftDay(day, 1);
-    setDay(next, next === today());
-  });
-  $('#btnDayToday').addEventListener('click', function () { setDay(today(), true); });
-  dayInput.addEventListener('change', function () {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(dayInput.value)) setDay(dayInput.value, dayInput.value === today());
-    else dayInput.value = day;
-  });
 
   // ---------- 明細與作廢 ----------
 
@@ -538,9 +491,6 @@ export function initSales(ctx) {
   });
 
   return {
-    show: function () {
-      if (followToday) day = today();
-      renderPane();
-    }
+    show: renderPane
   };
 }

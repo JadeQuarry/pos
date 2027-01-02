@@ -2,18 +2,22 @@
 
 import { PAY_METHODS, calcChange } from './core.js';
 import { priceCart } from './promo.js';
-import { $, $all, h, clear, money, toast, beep, openDialog, closeDialog, createPad, numberPad } from './ui.js';
+import { $, $all, h, clear, money, toast, beep, openDialog, closeDialog, createPad } from './ui.js';
 
 export function initPayDialog(ctx) {
   const dlg = $('#dlgPay');
   const btnDone = $('#btnPayDone');
-  const btnCut = $('#btnPayCut');
+  const btnPrice = $('#btnPayPrice');
+  const btnPaid = $('#btnPayPaid');
   const methodsBox = $('#payMethods');
 
   let cart = null;
   let promoIn = { promo: null, markedIds: {} };   // 開啟結帳視窗當下的優惠，畫面與寫入都用這一份
   let total = 0;
-  let cut = 0;             // 零售被殺價，另外減多少
+  let cut = 0;             // 零售被殺價，另外減多少（原本的應收 − 講好的價錢）
+  let paid = 0;            // 收到的現金
+  let typing = 'paid';     // 數字鍵現在打的是哪一格：'paid' 實收、'price' 應收（講好的價錢）
+  let over = 0;            // 打的價錢比原本的應收還高：那個數字；沒有就是 0
   let method = '現金';
   let busy = false;
   let finished = false;
@@ -28,11 +32,30 @@ export function initPayDialog(ctx) {
     });
   }
 
-  const pad = createPad($('#payPad'), { maxDigits: 7, onChange: update });
+  const pad = createPad($('#payPad'), { maxDigits: 7, onChange: typed });
+
+  function typed(n) {
+    if (typing === 'paid') paid = n;
+    else {
+      // 打 0（或清除）是回到原價，不是算 $0。
+      const most = total + cut;
+      over = n > most ? n : 0;
+      cut = n === 0 || over ? 0 : most - n;
+      showTotal();
+    }
+    update();
+  }
+
+  // 換打另一格：接下來按的第一個數字會取代那一格現在的金額。
+  function typeIn(field) {
+    if (over) { over = 0; showTotal(); }   // 打太高的不算，回到原價
+    typing = field;
+    pad.set(field === 'price' ? total : paid, true);
+  }
 
   function update() {
     const cash = method === '現金';
-    const paid = pad.get();
+    const price = typing === 'price';
     const c = calcChange(total, paid);
     $all('button', methodsBox).forEach(function (b) {
       b.setAttribute('aria-pressed', b.getAttribute('data-method') === method ? 'true' : 'false');
@@ -42,7 +65,11 @@ export function initPayDialog(ctx) {
     const cashBox = $('#payCash');
     if (cash) cashBox.classList.remove('off');
     else cashBox.classList.add('off');
+    cashBox.classList.toggle('price', price);   // 正在打成交價：不是收現金也要能按數字鍵
     $all('button', cashBox).forEach(function (b) { b.disabled = !cash; });
+    $all('button', $('#payPad')).forEach(function (b) { b.disabled = !cash && !price; });
+    btnPrice.setAttribute('aria-pressed', price ? 'true' : 'false');
+    btnPaid.setAttribute('aria-pressed', cash && !price ? 'true' : 'false');
     // 這時實收就是應收的金額、沒有找零（打到一半的現金金額留在數字鍵裡，切回現金還在）。
     $('#payPaid').textContent = money(cash ? paid : total);
     const change = $('#payChange');
@@ -50,8 +77,8 @@ export function initPayDialog(ctx) {
     change.textContent = short ? '還差 ' + money(c.short) : money(cash ? c.change : 0);
     if (short) change.classList.add('short');
     else change.classList.remove('short');
-    btnDone.disabled = busy || short;
-    btnCut.disabled = busy;
+    btnDone.disabled = busy || short || over > 0;
+    btnPrice.disabled = busy;
   }
 
   // 應收的金額；有優惠或折讓時註明原價與各折了多少。
@@ -59,9 +86,15 @@ export function initPayDialog(ctx) {
     const pricing = priceCart(cart, promoIn.promo, promoIn.markedIds, cut);
     total = pricing.total;
     cut = pricing.cut;   // 修改交易時品項變少，原本的折讓可能比總額多：最多減到 0
-    $('#payTotal').textContent = money(total);
+    $('#payTotal').textContent = money(over || total);
     const note = $('#payNote');
     clear(note);
+    note.classList.toggle('bad', over > 0);
+    if (over) {
+      note.hidden = false;
+      note.textContent = '不能比原本的 ' + money(total) + ' 高';
+      return;
+    }
     note.hidden = pricing.discount === 0;
     if (note.hidden) return;
     const promoOff = pricing.discount - pricing.cut;
@@ -95,8 +128,10 @@ export function initPayDialog(ctx) {
     busy = false;
     finished = false;
     afterSale = onDone;
-    pad.set(edit && method === '現金' ? edit.paid : 0, true);
+    paid = edit && method === '現金' ? edit.paid : 0;
+    over = 0;
     showTotal();
+    typeIn('paid');
     showForm();
     update();
     openDialog(dlg);
@@ -106,15 +141,15 @@ export function initPayDialog(ctx) {
     // 連點或掃描槍的 Enter 重複觸發時，只處理第一次。
     if (busy || finished) return;
     const cash = method === '現金';
-    if (cash && !calcChange(total, pad.get()).ok) return;
+    if (over || (cash && !calcChange(total, paid).ok)) return;
     busy = true;
     btnDone.disabled = true;
     let sale;
     try {
-      sale = edit ? await edit.save({ payMethod: method, paid: cash ? pad.get() : null, cut: cut }) : await ctx.store.createSale({
+      sale = edit ? await edit.save({ payMethod: method, paid: cash ? paid : null, cut: cut }) : await ctx.store.createSale({
         cart: cart,
         payMethod: method,
-        paid: cash ? pad.get() : null,
+        paid: cash ? paid : null,
         time: Date.now(),
         promo: promoIn.promo,
         markedIds: promoIn.markedIds,
@@ -153,6 +188,7 @@ export function initPayDialog(ctx) {
     const btn = e.target.closest('[data-method]');
     if (!btn || busy) return;
     method = btn.getAttribute('data-method');
+    typeIn('paid');
     update();
   });
 
@@ -160,23 +196,20 @@ export function initPayDialog(ctx) {
     const btn = e.target.closest('[data-quick]');
     if (!btn || busy) return;
     const q = btn.getAttribute('data-quick');
-    pad.set(q === 'exact' ? total : Math.min(9999999, pad.get() + parseInt(q, 10)), true);
+    if (over) return;
+    paid = q === 'exact' ? total : Math.min(9999999, paid + parseInt(q, 10));
+    typeIn('paid');
     update();
   });
 
-  // 折讓：打要減多少，下面會寫折讓後收多少。打 0 就是不減。
-  btnCut.addEventListener('click', async function () {
-    if (busy || !cart) return;
-    const most = total + cut;
-    const n = await numberPad({
-      title: '折讓（原本 ' + money(most) + '）', value: cut, prefix: '\u2212$',
-      check: function (v) {
-        return v > most ? { ok: false, text: '最多折讓 ' + money(most) } : { ok: true, text: '折讓後收 ' + money(most - v) };
-      }
-    });
-    if (n === null || !cart) return;
-    cut = n;
-    showTotal();
+  btnPrice.addEventListener('click', function () {
+    if (busy) return;
+    typeIn('price');
+    update();
+  });
+  btnPaid.addEventListener('click', function () {
+    if (busy) return;
+    typeIn('paid');
     update();
   });
 

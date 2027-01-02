@@ -787,14 +787,24 @@ html:not([data-ready]) #app { visibility: hidden; }
 .amount-row b { font-size: 32px; line-height: 1.2; }
 .amount-total b { font-size: 46px; line-height: 1.1; }
 .amount-change { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--rule); }
-.pay-cut { margin-left: 8px; }
 .amount-small { color: var(--ink-soft); }
 .amount-small b { color: var(--ink); font-size: 21px; }
-.pay-note { margin: -2px 0 6px; text-align: right; color: var(--ink-soft); font-size: 15px; }
+.pay-note { margin: 0; line-height: 22px; text-align: right; color: var(--ink-soft); font-size: 15px; }
 .pay-note span + span { margin-left: 10px; }
+.pay-note.bad { color: var(--alert); font-weight: 700; }
+/* 固定留一行：打成交價時才多出來的話，數字鍵會往下跑。 */
+.pay-note-box { min-height: 30px; padding: 2px 0 6px; }
+/* 應收、實收都能點，黃框的是數字鍵現在打的那一格。 */
+.pay-field { width: 100%; align-items: center; padding: 0 10px; border: 2px solid transparent; border-radius: 6px; background: none; text-align: left; }
+#btnPayPrice { border-color: var(--rule); }
+.pay-field[aria-pressed="true"], #btnPayPrice[aria-pressed="true"] { border-color: var(--sticker); background: rgba(255, 210, 63, .12); }
+.pay-field small { margin-left: 4px; color: var(--ink-soft); font-size: 15px; }
 .amount-change b.short { color: var(--alert); }
 /* 結帳時選的不是現金：實收、數字鍵、找零那一塊留著（視窗大小不變，下面的按鍵才不會跑掉），但變淡、不能按。 */
 #payCash.off { opacity: .38; pointer-events: none; }
+/* 正在打成交價：數字鍵要能按，其他的照樣變淡。 */
+#payCash.off.price { opacity: 1; pointer-events: auto; }
+#payCash.off.price > :not(#payPad) { opacity: .38; pointer-events: none; }
 
 .segments { display: flex; margin: 8px 0 10px; border: 1px solid var(--ink); border-radius: 4px; overflow: hidden; }
 .segments button {
@@ -857,7 +867,6 @@ html:not([data-ready]) #app { visibility: hidden; }
   color: var(--ink-soft);
 }
 .pad-value { padding: 0 4px 10px; text-align: right; font-size: 50px; line-height: 1.1; }
-.pad-note { margin: -4px 4px 10px; text-align: right; font-size: 20px; }
 
 .pay-done { text-align: center; }
 .done-no { color: var(--ink-soft); }
@@ -1042,19 +1051,26 @@ html:not([data-ready]) #app { visibility: hidden; }
 
 /* ---------- 紀錄 ---------- */
 
-.day-nav { display: flex; align-items: center; margin-bottom: 10px; }
-.day-nav .btn { flex: none; padding: 0 12px; }
-.daybox {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 44px;
-  margin: 0 8px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 4px;
-  background: var(--paper);
-  color: var(--ink);
-}
+.date-title { margin: 0 0 4px; color: var(--stem); font-size: 14px; }
+.dates { margin-bottom: 10px; }
+.date-kinds { display: flex; }
+.date-kinds button { flex: 1 1 0; min-width: 0; min-height: 44px; padding: 0; border: 1px solid var(--leaf-line); border-radius: 999px; background: transparent; color: #fff; font-size: 16px; white-space: nowrap; }
+.date-kinds button + button { margin-left: 6px; }
+.date-kinds button[aria-pressed="true"] { border-color: var(--sticker); background: var(--sticker); color: var(--ink); font-weight: 700; }
+.date-line { display: flex; align-items: center; min-height: 44px; margin-top: 8px; color: #fff; }
+.date-line .btn { flex: none; width: 52px; min-height: 44px; padding: 0; font-size: 24px; line-height: 1; }
+.date-text { flex: 1; min-width: 0; padding: 0 6px; font-size: 18px; font-weight: 700; text-align: center; }
+.date-cal { margin-top: 10px; padding: 8px; border-radius: 4px; background: var(--paper); color: var(--ink); }
+.date-cal button { border: 0; border-radius: 6px; background: transparent; color: inherit; font-size: 17px; }
+.date-cal button:disabled { opacity: .3; }
+.date-month { display: flex; align-items: center; justify-content: space-between; font-size: 18px; }
+.date-month button { width: 52px; height: 44px; font-size: 24px; line-height: 1; }
+.date-grid { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 3px; text-align: center; }
+.date-grid small { padding: 2px 0 4px; color: var(--ink-soft); font-size: 13px; }
+.date-grid button { min-width: 0; height: 42px; padding: 0; }
+.date-grid .in { border-radius: 0; background: #FFF0B8; }
+.date-grid .end { background: var(--sticker); font-weight: 700; }
+.date-tip { margin: 6px 0 2px; color: var(--ink-soft); font-size: 14px; text-align: center; }
 
 .summary-main { display: flex; align-items: baseline; justify-content: space-between; }
 .summary-main b { font-size: 46px; line-height: 1.1; }
@@ -1203,7 +1219,7 @@ html:not([data-ready]) #app { visibility: hidden; }
   #btnPick + .btn { margin-left: 0; }
 
   .sheet-view { padding: 2px 20px 24px; }
-  .sheet-view > .sheet, .sheet-view > .view-head, .sheet-view > .chips, .sheet-view > .view-foot, .sheet-view > .day-nav, #view-sales .ws-bar { max-width: 760px; }
+  .sheet-view > .sheet, .sheet-view > .view-head, .sheet-view > .chips, .sheet-view > .view-foot, .dates { max-width: 760px; }
   #toasts { bottom: 24px; left: 116px; }
 }
 
