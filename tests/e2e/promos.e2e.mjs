@@ -555,7 +555,8 @@ test('結帳：應收是折扣後金額並註明原價；寫入的交易與畫�
   await page.locator('#btnPay').click();
   await waitVisible(page, '#dlgPay');
   await waitText(page, '#payTotal', '$700');
-  await waitText(page, '#payNote', '原價 $850 買二送一 ' + MINUS + '$150');
+  await waitText(page, '#payWas s', '$850');
+  await waitText(page, '#payNote', '買二送一 ' + MINUS + '$150');
   await tapPad(page, '#payPad', '1000');
   await waitText(page, '#payChange', '$300');
   await page.locator('#btnPayDone').click();
@@ -593,6 +594,7 @@ test('結帳視窗的「剛好」鍵用折扣後的金額；沒折扣時不顯�
   await page.locator('#btnPay').click();
   await waitText(page, '#payTotal', '$700');
   await waitHidden(page, '#payNote');
+  assert.equal(await page.locator('#payWas').textContent(), '');
 });
 
 test('非現金付款也用折扣後的金額入帳', async () => {

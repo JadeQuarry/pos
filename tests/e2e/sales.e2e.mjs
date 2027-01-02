@@ -81,8 +81,7 @@ test('點一筆交易可看明細：品項、合計、實收與找零', async ()
   await scan(page, TOTE.barcode);
   await scan(page, POUCH.barcode);
   await page.locator('#btnPay').click();
-  await page.locator('#payQuick [data-quick="1000"]').click();
-  await page.locator('#payQuick [data-quick="1000"]').click();
+  await page.locator('#payQuick [data-quick="2000"]').click();
   await page.locator('#btnPayDone').click();
   await page.locator('#btnPayNext').click();
   await openSales(page);

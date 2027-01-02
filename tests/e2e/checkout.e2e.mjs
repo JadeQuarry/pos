@@ -934,14 +934,22 @@ test('現金實收不足時不能完成結帳，補足後才可以', async () =>
   await scan(page, POUCH.barcode);
   await page.locator('#btnPay').click();
   await waitVisible(page, '#dlgPay');
-  assert.equal(await page.locator('#btnPayDone').isDisabled(), true);
+  // 一打開實收就是剛好，可以直接完成。
+  await waitText(page, '#payPaid', '$880');
+  assert.equal(await page.locator('#btnPayDone').isDisabled(), false);
   await tapPad(page, '#payPad', '500');
   assert.equal(await page.locator('#btnPayDone').isDisabled(), true);
-  await waitText(page, '#payChange', '還差 $380');
-  await page.locator('#payQuick [data-quick="500"]').click();
+  await waitText(page, '#payChangeLabel', '還差');
+  await waitText(page, '#payChange', '$380');
+  await page.locator('#payQuick [data-quick="1000"]').click();
   await waitText(page, '#payPaid', '$1,000');
+  await waitText(page, '#payChangeLabel', '找零');
   await waitText(page, '#payChange', '$120');
   assert.equal(await page.locator('#btnPayDone').isDisabled(), false);
+  // 按「清除」是回到剛好。
+  await page.locator('#payPad [data-pad="clear"]').click();
+  await waitText(page, '#payPaid', '$880');
+  await waitText(page, '#payChange', '$0');
 });
 
 test('「剛好」鍵把實收設成應收金額', async () => {
@@ -1322,9 +1330,9 @@ test('用 LINE Pay、台灣Pay 結帳：不必輸入實收，完成畫面寫出�
     await page.locator('#btnPay').click();
     await waitVisible(page, '#dlgPay');
     await page.locator('#payMethods [data-method="' + m + '"]').click();
-    // 實收、數字鍵、找零那一塊留著（視窗才不會縮小），只是不能按。
-    assert.equal(await page.locator('#payCash').isVisible(), true);
-    assert.equal(await page.locator('#payCash button:not([disabled])').count(), 0);
+    // 找零、快速鍵、數字鍵留著（視窗才不會縮小），只是不能按。
+    assert.deepEqual([await page.locator('#payCash').isVisible(), await page.locator('#payPad').isVisible()], [true, true]);
+    assert.equal(await page.locator('#btnPayPaid:not([disabled]), #payCash button:not([disabled]), #payPad button:not([disabled])').count(), 0);
     assert.equal(await page.locator('#btnPayDone').isDisabled(), false);
     await page.locator('#btnPayDone').click();
     await waitVisible(page, '#payDone');
@@ -1338,15 +1346,15 @@ test('用 LINE Pay、台灣Pay 結帳：不必輸入實收，完成畫面寫出�
   noErrors(page);
 });
 
-// 結帳視窗、「取消」「完成結帳」兩顆鍵現在在畫面上的位置與大小。
+// 結帳視窗、「取消」「完成結帳」兩顆鍵現在在畫面上的位置與大小；找零、快速鍵那一塊和數字鍵有沒有變淡、能不能按。
 const payLayout = (page) => page.evaluate(() => {
   const box = (sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map((n) => Math.round(n * 10) / 10); };
-  const cash = document.querySelector('#payCash');
+  const keys = Array.from(document.querySelectorAll('#payCash button, #payPad button'));
   return {
     dialog: box('#dlgPay'), cancel: box('#btnPayCancel'), done: box('#btnPayDone'), pad: box('#payPad'),
-    faded: Number(getComputedStyle(cash).opacity),
-    usable: cash.querySelectorAll('button:not([disabled])').length,
-    keys: cash.querySelectorAll('button').length,
+    faded: ['#btnPayPaid', '#payCash', '#payPad'].map((sel) => Number(getComputedStyle(document.querySelector(sel)).opacity)),
+    usable: keys.filter((b) => !b.disabled).length,
+    keys: keys.length,
     short: document.querySelector('#payChange').classList.contains('short'),
     inView: document.querySelector('#dlgPay').getBoundingClientRect().bottom <= window.innerHeight
   };
@@ -1358,18 +1366,21 @@ test('選轉帳、LINE Pay、台灣Pay：結帳視窗和選現金時一樣大，
     await scan(page, POUCH.barcode);
     await page.locator('#btnPay').click();
     await waitVisible(page, '#dlgPay');
-    // 現金、還沒輸入：還差 $880（紅字）。
-    await waitText(page, '#payChange', '還差 $880');
+    // 應收、實收左右並排，一樣大。
+    const [due, got] = await page.evaluate(() => ['#btnPayPrice', '#btnPayPaid'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return { x: r.left, right: r.right, y: r.top, w: Math.round(r.width), h: r.height }; }));
+    assert.deepEqual([due.y, due.w, due.h, due.right < got.x], [got.y, got.w, got.h, true]);
+    // 現金：先帶剛好，找零 $0。
+    await waitText(page, '#payChange', '$0');
     const cash = await payLayout(page);
-    assert.deepEqual([cash.faded, cash.usable, cash.keys, cash.short, cash.inView], [1, 17, 17, true, true]);
+    assert.deepEqual([cash.faded, cash.usable, cash.keys, cash.short, cash.inView], [[1, 1, 1], 15, 15, false, true]);
     for (const m of ['轉帳', 'LINE Pay', '台灣Pay']) {
       await page.locator('#payMethods [data-method="' + m + '"]').click();
       await page.waitForFunction(() => document.querySelector('#payCash').classList.contains('off'));
       const other = await payLayout(page);
       assert.deepEqual([other.dialog, other.cancel, other.done, other.pad], [cash.dialog, cash.cancel, cash.done, cash.pad], vp.width + ' ' + m + '：視窗與按鍵的位置、大小都不變');
-      assert.ok(other.faded > 0.2 && other.faded < 0.6, m + '：那一塊要變淡（' + other.faded + '）');
-      assert.deepEqual([other.usable, other.keys, other.inView], [0, 17, true], m + '：17 顆鍵都還在，但都不能按');
-      // 不是收現金：實收就是應收的金額、沒有找零；不會留著紅色的「還差」。
+      assert.ok(other.faded.every((n) => n > 0.2 && n < 0.6), m + '：那一塊要變淡（' + other.faded + '）');
+      assert.deepEqual([other.usable, other.keys, other.inView], [0, 15, true], m + '：15 顆鍵都還在，但都不能按');
+      // 不是收現金：實收就是應收的金額、沒有找零；不會留著「還差」。
       await waitText(page, '#payPaid', '$880');
       await waitText(page, '#payChange', '$0');
       assert.equal(other.short, false);
@@ -1379,11 +1390,12 @@ test('選轉帳、LINE Pay、台灣Pay：結帳視窗和選現金時一樣大，
     await page.locator('#payPad [data-pad="5"]').click({ force: true });
     await page.locator('#payQuick [data-quick="1000"]').click({ force: true });
     await waitText(page, '#payPaid', '$880');
-    // 切回現金：鍵恢復、不再變淡，還是還沒輸入的樣子。
+    // 切回現金：鍵恢復、不再變淡，還是剛好。
     await page.locator('#payMethods [data-method="現金"]').click();
-    await waitText(page, '#payChange', '還差 $880');
+    await waitText(page, '#payPaid', '$880');
+    await waitText(page, '#payChange', '$0');
     const back = await payLayout(page);
-    assert.deepEqual([back.dialog, back.done, back.faded, back.usable, back.short], [cash.dialog, cash.done, 1, 17, true]);
+    assert.deepEqual([back.dialog, back.done, back.faded, back.usable, back.short], [cash.dialog, cash.done, [1, 1, 1], 15, false]);
     noErrors(page);
   }
 });
@@ -1408,15 +1420,15 @@ test('現金打到一半改成轉帳再改回來：打過的金額還在；改�
   await waitText(page, '#payDoneChange', '$880');
   const sales = await dbSales(page);
   assert.deepEqual(sales.map((s) => [s.payMethod, s.paid, s.change, s.total]), [['轉帳', 880, 0, 880]]);
-  // 下一筆：回到現金、鍵都可以按、沒有留著上一筆打的金額。
+  // 下一筆：回到現金、鍵都可以按、沒有留著上一筆打的金額，是這一筆的剛好。
   await page.locator('#btnPayNext').click();
   await waitHidden(page, '#dlgPay');
   await scan(page, TOTE.barcode);
   await page.locator('#btnPay').click();
   await waitVisible(page, '#dlgPay');
-  await waitText(page, '#payPaid', '$0');
+  await waitText(page, '#payPaid', '$350');
   const again = await payLayout(page);
-  assert.deepEqual([again.faded, again.usable], [1, 17]);
+  assert.deepEqual([again.faded, again.usable], [[1, 1, 1], 16]);
   assert.equal(await page.locator('#payMethods [aria-pressed="true"]').textContent(), '現金');
   noErrors(page);
 });
@@ -1431,7 +1443,7 @@ test('轉帳結帳的完成畫面寫「轉帳收款」', async () => {
   await waitText(page, '#payDoneLabel', '轉帳收款');
 });
 
-test('「剛好」鍵是黃色粗體，寬度大約是旁邊加值鍵的兩倍，還在同一排；窄手機上結帳視窗一樣放得下', async () => {
+test('「剛好」鍵是黃色粗體，寬度大約是旁邊金額鍵的兩倍，還在同一排；窄手機上結帳視窗一樣放得下', async () => {
   for (const vp of [PHONE, { width: 360, height: 640 }]) {
     const page = await h.open(vp, ALL);
     await scan(page, POUCH.barcode);
@@ -1456,10 +1468,36 @@ test('「剛好」鍵是黃色粗體，寬度大約是旁邊加值鍵的兩倍�
       };
     });
     assert.equal(look.bg, 'rgb(255, 210, 63)', '剛好鍵要是價格貼紙的黃色');
-    assert.equal(look.plusBg, 'rgb(238, 243, 238)', '加值鍵維持淡色');
+    assert.equal(look.plusBg, 'rgb(238, 243, 238)', '旁邊的金額鍵是淡色');
     assert.ok(look.ratio >= 1.8 && look.ratio <= 2.2, '寬度比 ' + look.ratio);
     assert.deepEqual([look.bold, look.plusEqual, look.sameRow, look.first, look.inView, look.noScroll], [true, true, true, true, true, true], JSON.stringify(look));
     assert.equal(await textFitsIn('#payQuick button')(page), true);
+  }
+});
+
+test('客人給多少：剛好之外，列湊到整百、整五百、整千的金額；窄手機也放得下；選到的是黃的', async () => {
+  const want = { 90: ['$100', '$500', '$1,000'], 350: ['$400', '$500', '$1,000'], 880: ['$900', '$1,000'], 1000: [], 1580: ['$1,600', '$2,000'], 12340: ['$12,400', '$12,500', '$13,000'] };
+  const goods = Object.keys(want).map((price, i) => priced(20 + i, Number(price)));
+  for (const vp of [{ width: 360, height: 640 }, { width: 320, height: 640 }]) {
+    const page = await h.open(vp, goods);
+    const places = new Set();
+    for (const g of goods) {
+      await scan(page, g.barcode);
+      await page.locator('#btnPay').click();
+      await waitVisible(page, '#dlgPay');
+      assert.deepEqual(await page.locator('#payQuick button').allTextContents(), ['剛好'].concat(want[g.price]));
+      assert.equal(await textFitsIn('#payQuick button')(page), true, vp.width + ' ' + g.price);
+      places.add(JSON.stringify((await payLayout(page)).pad));
+      const last = page.locator('#payQuick button').last();
+      await last.click();
+      assert.equal(await page.locator('#payQuick [aria-pressed="true"]').count(), 1);
+      assert.equal(await last.evaluate((b) => getComputedStyle(b).backgroundColor), 'rgb(255, 210, 63)');
+      await page.locator('#btnPayCancel').click();
+      await page.locator('#btnClear').click();
+      await page.locator('#btnConfirmOk').click();
+    }
+    assert.equal(places.size, 1, '有沒有金額鍵，數字鍵都在同一個位置');
+    noErrors(page);
   }
 });
 
