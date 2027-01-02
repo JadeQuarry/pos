@@ -320,7 +320,7 @@
           <ul>
             <li>零售結帳：刷條碼，或點「選商品」加入，再按「結帳」。沒有條碼的商品也在「選商品」裡。</li>
             <li>單價照牌價，有優惠的時候會自動折。</li>
-            <li>客人殺價：按「結帳」，點最上面的「應收」，打講好的價錢，折讓多少會自動算。再點「實收」就回來打收到的錢。打錯了再點一次「應收」重打，按「清除」就是原價。</li>
+            <li>客人殺價：按「結帳」，點最上面的「要收」，打講好的價錢，折讓多少會自動算。按「改好了」回來收錢。打錯了再點一次「要收」重打，按「清除」就是原價。</li>
             <li>「紀錄」看得到今天的零售：「這台」是自己結的，「各台」是每一台的，點一筆可以看品項、金額和時間。別台的要同步之後才看得到。</li>
             <li>最上面的「今日」只算這台的，可以拿來對手邊的錢。</li>
             <li>過了今天，紀錄就會從這台清掉；還沒上傳的會留到傳完。結錯了要修改或作廢，請找管理的裝置。</li>
@@ -363,7 +363,7 @@
             <li class="admin-only">想把常賣的商品放前面：在「選商品」按「調整位置」，按住商品拖到想放的位置，排好後按「排好了」。常用款固定在最前面，位置是在常用款之間、其他商品之間各自排。排好的位置，連結的每一台裝置都一樣；之後新增的商品排在最後面；按「照品名排」可以排回原樣。</li>
             <li class="admin-only">想自己貼標籤的話，建檔時按「自動產生」會給一組店內條碼，再用標籤機印出來即可。</li>
             <li class="admin-only">臨時的客製品項用「自訂品項」，直接輸入金額。</li>
-            <li class="admin-only">零售被殺價：按「結帳」，點最上面的「應收」，打講好的價錢，折讓多少會自動算。再點「實收」就回來打收到的錢。紀錄會寫原價和折讓多少，營業額照實際收的金額算。打錯了再點一次「應收」重打，按「清除」就是原價。</li>
+            <li class="admin-only">零售被殺價：按「結帳」，點最上面的「要收」，打講好的價錢，折讓多少會自動算。按「改好了」回來收錢。紀錄會寫原價和折讓多少，營業額照實際收的金額算。打錯了再點一次「要收」重打，按「清除」就是原價。</li>
           </ul>
         </details>
         <details id="promoHelp" class="admin-only">
@@ -378,7 +378,7 @@
         <details class="admin-only">
           <summary>修改或作廢交易</summary>
           <ul>
-            <li>結錯了：到「紀錄」點那一筆（批發的先把最上面切到批發），按「修改內容」。收銀頁會帶出一樣的內容，可以改品項、數量、單價，零售還可以改付款方式、實收和折讓，改好按「儲存修改」。收銀頁原本結到一半的清單會先收著，改完放回來。</li>
+            <li>結錯了：到「紀錄」點那一筆（批發的先把最上面切到批發），按「修改內容」。收銀頁會帶出一樣的內容，可以改品項、數量、單價，零售還可以改付款方式、客人給的錢和折讓，改好按「儲存修改」。收銀頁原本結到一半的清單會先收著，改完放回來。</li>
             <li>存好之後，原單會作廢並註明改成哪一張，新單的單號後面多「改1」，再改一次就是「改2」。營業額算在原本那一天，庫存照新的數量。</li>
             <li>改到一半不想改了，按「不改了」，原單完全不會動。</li>
             <li>單價照當初的，不會跟著現在的牌價或專案價變；改的時候才加進來的商品照現在的價錢。當初有套用優惠的，照那個優惠重新算；優惠後來改過或刪掉了，會提醒你合計不一樣。</li>
@@ -586,12 +586,12 @@
 <dialog id="dlgPay" class="dlg" tabindex="-1" aria-labelledby="payTitle">
   <div id="payForm">
     <h2 id="payTitle" class="dlg-title">結帳</h2>
-    <button id="btnPayPrice" type="button" class="amount-row amount-total pay-field" aria-pressed="false"><span>應收</span><b id="payTotal" class="num">$0</b></button>
+    <button id="btnPayPrice" type="button" class="amount-row amount-total pay-field" aria-pressed="false"><span>要收</span><b id="payTotal" class="num">$0</b></button>
     <div class="pay-note-box"><p id="payNote" class="pay-note" hidden></p></div>
     <div id="payMethods" class="segments" role="group" aria-label="付款方式"></div>
     <div id="payCash">
-      <button id="btnPayPaid" type="button" class="amount-row pay-field" aria-pressed="true"><span>實收</span><b id="payPaid" class="num">$0</b></button>
-      <div id="payQuick" class="quick" role="group" aria-label="快速輸入實收">
+      <button id="btnPayPaid" type="button" class="amount-row pay-field" aria-pressed="true"><span>客人給</span><b id="payPaid" class="num">$0</b></button>
+      <div id="payQuick" class="quick" role="group" aria-label="快速輸入客人給的錢">
         <button type="button" data-quick="exact">剛好</button>
         <button type="button" data-quick="100">+100</button>
         <button type="button" data-quick="500">+500</button>

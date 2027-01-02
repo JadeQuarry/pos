@@ -11,11 +11,12 @@ const shot = (page, name) => process.env.SHOTS ? page.screenshot({ path: process
 // 數字鍵在畫面上的位置：打的時候不能跑掉。
 const padTop = async (page) => (await page.locator('#payPad').boundingBox()).y;
 
-test('點應收打成交價：折讓、找零自己算，紀錄寫原價和折讓多少', async () => {
+test('點要收打成交價：折讓、找零自己算，紀錄寫原價和折讓多少', async () => {
   const page = await h.open(PHONE, [TOTE, COASTER]);
   await scan(page, TOTE.barcode);
   await page.locator('#btnPay').click();
   await waitVisible(page, '#dlgPay');
+  await waitText(page, '#payChange', '$0');   // 還沒打客人給多少，不先說還差
   await shot(page, '1');
   const top = await padTop(page);
   await page.locator('#btnPayPrice').click();
@@ -29,6 +30,20 @@ test('點應收打成交價：折讓、找零自己算，紀錄寫原價和折�
   await waitText(page, '#payNote', '原價 $350 折讓 \u2212$50');
   assert.equal(await padTop(page), top, '數字鍵不能上下跑');
   await shot(page, '2');
+  await waitText(page, '#btnPayDone', '改好了');
+  assert.equal(await page.locator('#payMethods button:not([disabled]), #payQuick button:not([disabled])').count(), 0);
+  await page.locator('#btnPayDone').click();
+  await waitText(page, '#btnPayDone', '完成結帳');
+  // 再改一次，按「取消」：回到剛才的 $300，視窗還開著。
+  await page.locator('#btnPayPrice').click();
+  await tapPad(page, '#payPad', '100');
+  await waitText(page, '#payTotal', '$100');
+  await page.locator('#btnPayCancel').click();
+  await waitText(page, '#payTotal', '$300');
+  await waitVisible(page, '#dlgPay');
+  await tapPad(page, '#payPad', '200');
+  await waitText(page, '#payChange', '還差 $100');
+  await page.locator('#payPad [data-pad="clear"]').click();
   await page.locator('#payQuick [data-quick="500"]').click();
   await waitText(page, '#payChange', '$200');
   await shot(page, '3');
@@ -60,6 +75,9 @@ test('優惠折完再減；關掉結帳視窗，折讓就歸零；轉帳也能�
   await shot(page, '5');
   const box = await page.locator('#btnPayDone').boundingBox();
   assert.ok(box.y + box.height <= 640, '小手機上「完成結帳」要看得到');
+  await page.locator('#btnPayDone').click();
+  assert.equal(await page.locator('#payMethods [aria-pressed="true"]').textContent(), '轉帳');
+  await waitText(page, '#payPaid', '$300');
   await page.locator('#btnPayCancel').click();
   await page.locator('#btnPay').click();
   await waitText(page, '#payTotal', '$315');
@@ -69,7 +87,7 @@ test('優惠折完再減；關掉結帳視窗，折讓就歸零；轉帳也能�
 test('修改有折讓的交易：折讓照原本的帶出來，可以改；沒有改就不存', async () => {
   const page = await h.open(PHONE, [TOTE, COASTER]);
   const pay = async () => { await page.locator('#btnPay').click(); await waitVisible(page, '#dlgPay'); };
-  const setPrice = async (n) => { await page.locator('#btnPayPrice').click(); await tapPad(page, '#payPad', n); };
+  const setPrice = async (n) => { await page.locator('#btnPayPrice').click(); await tapPad(page, '#payPad', n); await page.locator('#btnPayDone').click(); };
   await scan(page, TOTE.barcode);
   await scan(page, TOTE.barcode);
   await pay();

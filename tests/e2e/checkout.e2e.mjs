@@ -1358,10 +1358,10 @@ test('選轉帳、LINE Pay、台灣Pay：結帳視窗和選現金時一樣大，
     await scan(page, POUCH.barcode);
     await page.locator('#btnPay').click();
     await waitVisible(page, '#dlgPay');
-    // 現金、還沒輸入：還差 $880（紅字）。
-    await waitText(page, '#payChange', '還差 $880');
+    // 現金、還沒輸入：先寫 $0，不出現紅字。
+    await waitText(page, '#payChange', '$0');
     const cash = await payLayout(page);
-    assert.deepEqual([cash.faded, cash.usable, cash.keys, cash.short, cash.inView], [1, 17, 17, true, true]);
+    assert.deepEqual([cash.faded, cash.usable, cash.keys, cash.short, cash.inView], [1, 17, 17, false, true]);
     for (const m of ['轉帳', 'LINE Pay', '台灣Pay']) {
       await page.locator('#payMethods [data-method="' + m + '"]').click();
       await page.waitForFunction(() => document.querySelector('#payCash').classList.contains('off'));
@@ -1381,9 +1381,9 @@ test('選轉帳、LINE Pay、台灣Pay：結帳視窗和選現金時一樣大，
     await waitText(page, '#payPaid', '$880');
     // 切回現金：鍵恢復、不再變淡，還是還沒輸入的樣子。
     await page.locator('#payMethods [data-method="現金"]').click();
-    await waitText(page, '#payChange', '還差 $880');
+    await waitText(page, '#payChange', '$0');
     const back = await payLayout(page);
-    assert.deepEqual([back.dialog, back.done, back.faded, back.usable, back.short], [cash.dialog, cash.done, 1, 17, true]);
+    assert.deepEqual([back.dialog, back.done, back.faded, back.usable, back.short], [cash.dialog, cash.done, 1, 17, false]);
     noErrors(page);
   }
 });

@@ -362,7 +362,7 @@ export function initSales(ctx) {
     pay.appendChild(h('span', { text: sale.payMethod }));
     if (sale.payMethod === '現金') {
       pay.appendChild(document.createTextNode(' '));
-      pay.appendChild(h('span', { text: '實收 ' + money(sale.paid) }));
+      pay.appendChild(h('span', { text: '客人給 ' + money(sale.paid) }));
       pay.appendChild(document.createTextNode(' '));
       pay.appendChild(h('span', { text: '找零 ' + money(sale.change) }));
     }

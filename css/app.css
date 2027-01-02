@@ -794,16 +794,19 @@ html:not([data-ready]) #app { visibility: hidden; }
 .pay-note.bad { color: var(--alert); font-weight: 700; }
 /* 固定留一行：打成交價時才多出來的話，數字鍵會往下跑。 */
 .pay-note-box { min-height: 30px; padding: 2px 0 6px; }
-/* 應收、實收都能點，黃框的是數字鍵現在打的那一格。 */
+/* 要收、客人給都能點，黃框的是數字鍵現在打的那一格。 */
 .pay-field { width: 100%; align-items: center; padding: 0 10px; border: 2px solid transparent; border-radius: 6px; background: none; text-align: left; }
 #btnPayPrice { border-color: var(--rule); }
 .pay-field[aria-pressed="true"], #btnPayPrice[aria-pressed="true"] { border-color: var(--sticker); background: rgba(255, 210, 63, .12); }
 .amount-change b.short { color: var(--alert); }
-/* 結帳時選的不是現金：實收、數字鍵、找零那一塊留著（視窗大小不變，下面的按鍵才不會跑掉），但變淡、不能按。 */
+/* 結帳時選的不是現金：客人給、數字鍵、找零那一塊留著（視窗大小不變，下面的按鍵才不會跑掉），但變淡、不能按。 */
 #payCash.off { opacity: .38; pointer-events: none; }
 /* 正在打成交價：數字鍵要能按，其他的照樣變淡。 */
 #payCash.off.price { opacity: 1; pointer-events: auto; }
-#payCash.off.price > :not(#payPad) { opacity: .38; pointer-events: none; }
+/* 改價的時候只留要收和數字鍵，其他的變淡、不能按；找零先藏起來，位置留著，按鍵才不會跑掉。 */
+.pricing #payMethods, .pricing #btnPayPaid, .pricing #payQuick { opacity: .3; pointer-events: none; }
+.pricing .amount-change { visibility: hidden; }
+#btnPayDone { min-width: 104px; }
 
 .segments { display: flex; margin: 8px 0 10px; border: 1px solid var(--ink); border-radius: 4px; overflow: hidden; }
 .segments button {

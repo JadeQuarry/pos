@@ -1,4 +1,4 @@
-// 結帳對話框：選付款方式、輸入實收、算找零、寫入交易。
+// 結帳對話框：選付款方式、輸入客人給多少、算找零、寫入交易。
 
 import { PAY_METHODS, calcChange } from './core.js';
 import { priceCart } from './promo.js';
@@ -14,10 +14,11 @@ export function initPayDialog(ctx) {
   let cart = null;
   let promoIn = { promo: null, markedIds: {} };   // 開啟結帳視窗當下的優惠，畫面與寫入都用這一份
   let total = 0;
-  let cut = 0;             // 零售被殺價，另外減多少（原本的應收 − 講好的價錢）
+  let cut = 0;             // 零售被殺價，另外減多少（原本要收的 − 講好的價錢）
   let paid = 0;            // 收到的現金
-  let typing = 'paid';     // 數字鍵現在打的是哪一格：'paid' 實收、'price' 應收（講好的價錢）
-  let over = 0;            // 打的價錢比原本的應收還高：那個數字；沒有就是 0
+  let typing = 'paid';     // 數字鍵現在打的是哪一格：'paid' 客人給、'price' 要收（講好的價錢）
+  let cutWas = 0;          // 這次改價之前的折讓，按「取消」就回到這裡
+  let over = 0;            // 打的價錢比原本要收的還高：那個數字；沒有就是 0
   let method = '現金';
   let busy = false;
   let finished = false;
@@ -48,7 +49,6 @@ export function initPayDialog(ctx) {
 
   // 換打另一格：接下來按的第一個數字會取代那一格現在的金額。
   function typeIn(field) {
-    if (over) { over = 0; showTotal(); }   // 打太高的不算，回到原價
     typing = field;
     pad.set(field === 'price' ? total : paid, true);
   }
@@ -60,28 +60,32 @@ export function initPayDialog(ctx) {
     $all('button', methodsBox).forEach(function (b) {
       b.setAttribute('aria-pressed', b.getAttribute('data-method') === method ? 'true' : 'false');
     });
-    // 不是收現金（轉帳、LINE Pay、台灣Pay）：實收、數字鍵、找零那一塊留著，只是變淡、不能按。
+    // 不是收現金（轉帳、LINE Pay、台灣Pay）：客人給、數字鍵、找零那一塊留著，只是變淡、不能按。
     // 以前是整塊收起來，視窗會縮小、下面的「取消」「完成結帳」跟著往上跑，手指容易按錯。
     const cashBox = $('#payCash');
     if (cash) cashBox.classList.remove('off');
     else cashBox.classList.add('off');
-    cashBox.classList.toggle('price', price);   // 正在打成交價：不是收現金也要能按數字鍵
-    $all('button', cashBox).forEach(function (b) { b.disabled = !cash; });
+    cashBox.classList.toggle('price', price);   // 正在改價：不是收現金也要能按數字鍵
+    $('#payForm').classList.toggle('pricing', price);
+    $all('button', methodsBox).forEach(function (b) { b.disabled = price; });
+    $all('button', cashBox).forEach(function (b) { b.disabled = !cash || price; });
     $all('button', $('#payPad')).forEach(function (b) { b.disabled = !cash && !price; });
     btnPrice.setAttribute('aria-pressed', price ? 'true' : 'false');
     btnPaid.setAttribute('aria-pressed', cash && !price ? 'true' : 'false');
-    // 這時實收就是應收的金額、沒有找零（打到一半的現金金額留在數字鍵裡，切回現金還在）。
+    // 這時客人給的就是要收的金額、沒有找零（打到一半的現金金額留在數字鍵裡，切回現金還在）。
     $('#payPaid').textContent = money(cash ? paid : total);
     const change = $('#payChange');
     const short = cash && !c.ok;
-    change.textContent = short ? '還差 ' + money(c.short) : money(cash ? c.change : 0);
-    if (short) change.classList.add('short');
+    const few = short && paid > 0;   // 還沒打客人給多少時，不先說還差
+    change.textContent = few ? '還差 ' + money(c.short) : money(cash ? c.change : 0);
+    if (few) change.classList.add('short');
     else change.classList.remove('short');
-    btnDone.disabled = busy || short || over > 0;
+    btnDone.textContent = price ? '改好了' : edit ? '儲存修改' : '完成結帳';
+    btnDone.disabled = busy || over > 0 || (short && !price);
     btnPrice.disabled = busy;
   }
 
-  // 應收的金額；有優惠或折讓時註明原價與各折了多少。
+  // 要收的金額；有優惠或折讓時註明原價與各折了多少。
   function showTotal() {
     const pricing = priceCart(cart, promoIn.promo, promoIn.markedIds, cut);
     total = pricing.total;
@@ -114,7 +118,7 @@ export function initPayDialog(ctx) {
   }
 
   // onDone(sale)：交易寫入後呼叫，讓收銀頁清空清單。
-  // editing：修改交易才有，{ promoIn, payMethod, paid, cut, save }。付款方式、實收和折讓先帶原本的，
+  // editing：修改交易才有，{ promoIn, payMethod, paid, cut, save }。付款方式、客人給的和折讓先帶原本的，
   // 按下去改呼叫 save({ payMethod, paid, cut })，存好就關掉，不顯示「結帳完成」。
   function open(currentCart, onDone, editing) {
     cart = currentCart;
@@ -122,7 +126,6 @@ export function initPayDialog(ctx) {
     promoIn = edit ? edit.promoIn : ctx.promoInput();
     drawMethods(edit ? edit.payMethod : '');
     $('#payTitle').textContent = edit ? '修改交易' : '結帳';
-    btnDone.textContent = edit ? '儲存修改' : '完成結帳';
     cut = edit ? edit.cut : 0;
     method = edit ? edit.payMethod : '現金';
     busy = false;
@@ -186,35 +189,45 @@ export function initPayDialog(ctx) {
 
   methodsBox.addEventListener('click', function (e) {
     const btn = e.target.closest('[data-method]');
-    if (!btn || busy) return;
+    if (!btn || busy || typing === 'price') return;
     method = btn.getAttribute('data-method');
-    typeIn('paid');
     update();
   });
 
   $('#payQuick').addEventListener('click', function (e) {
     const btn = e.target.closest('[data-quick]');
-    if (!btn || busy) return;
+    if (!btn || busy || typing === 'price') return;
     const q = btn.getAttribute('data-quick');
-    if (over) return;
     paid = q === 'exact' ? total : Math.min(9999999, paid + parseInt(q, 10));
     typeIn('paid');
     update();
   });
 
   btnPrice.addEventListener('click', function () {
-    if (busy) return;
+    if (busy || typing === 'price') return;
+    cutWas = cut;
     typeIn('price');
     update();
   });
-  btnPaid.addEventListener('click', function () {
-    if (busy) return;
+
+  // 改價的時候，「改好了」和「取消」都只是回來收錢。
+  function endPrice(next) {
+    cut = next;
+    over = 0;
+    showTotal();
     typeIn('paid');
     update();
-  });
+  }
 
-  btnDone.addEventListener('click', complete);
-  $('#btnPayCancel').addEventListener('click', function () { if (!busy) closeDialog(dlg); });
+  btnDone.addEventListener('click', function () {
+    if (typing === 'price') { if (!over) endPrice(cut); }
+    else complete();
+  });
+  $('#btnPayCancel').addEventListener('click', function () {
+    if (busy) return;
+    if (typing === 'price') endPrice(cutWas);
+    else closeDialog(dlg);
+  });
   $('#btnPayNext').addEventListener('click', function () { closeDialog(dlg); });
 
   // 交易寫入途中不讓返回鍵或 Esc 關掉視窗。
