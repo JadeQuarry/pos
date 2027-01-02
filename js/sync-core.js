@@ -126,7 +126,7 @@ function dollars(n) {
 function wholesaleText(sale) {
   const bill = wholesaleBill(sale);
   return (isReturn(sale) ? ' 退貨 ' : ' 出貨 ') + sale.wholesale.vendorName + (bill.backTotal > 0 ? ' 單裡退貨 $' + bill.backTotal : '') +
-    ' ' + stageName(stageOf(sale)) + (isSettled(sale) ? '' : ' ' + dollars(bill.left));
+    ' ' + stageName(stageOf(sale), isReturn(sale)) + (isSettled(sale) ? '' : ' ' + dollars(bill.left));
 }
 
 // 兩份收款紀錄（sale.settle），x 是不是比 y 晚改。同一時間改的以已結清的為準，再一樣就比內容：各台都會選到同一份。

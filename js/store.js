@@ -376,7 +376,7 @@ function makeStore(db) {
       });
     },
 
-    // 批發改狀態（stage 見 core.js 的 STAGES）。作廢的不能改。
+    // 批發改狀態（stage 見 core.js 的 stagesOf）。作廢的不能改。
     // from：畫面上看到的狀態。畫面還沒換新、別台其實已經結清的，不讓它不知不覺被改回來。
     settleSale: function (id, stage, time, from) {
       return write(async function (tx) {

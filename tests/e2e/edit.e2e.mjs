@@ -26,15 +26,15 @@ async function openFirst(page, list) {
   await page.locator(list + ' .row:not(.voided) .row-main').first().click();
   await waitVisible(page, '#dlgSale');
 }
-async function seedShip(page, settled) {
-  await page.evaluate(async (paid) => {
+async function seedShip(page, settled, back) {
+  await page.evaluate(async ([paid, isReturn]) => {
     const store = await (await import('./js/store.js')).openStore();
     const core = await import('./js/core.js');
     await store.saveVendor({ id: 'v1', name: '阿明商行' }, 1);
     const tote = (await store.getAllProducts()).find((p) => p.barcode === '4710000000001');
     const cart = core.addProduct(core.emptyCart(), Object.assign({}, tote, { price: 200 }), 3);
-    await store.createSale({ cart, time: Date.now(), wholesale: { vendorId: 'v1', vendorName: '阿明商行', shipDay: '2026-12-25', stage: paid ? 'paid' : 'asking' } });
-  }, settled);
+    await store.createSale({ cart, time: Date.now(), wholesale: { vendorId: 'v1', vendorName: '阿明商行', shipDay: '2026-12-25', isReturn, stage: paid ? 'paid' : 'asking' } });
+  }, [settled, !!back]);
   await page.reload();
   await ready(page);
   await tab(page, 'sales');
@@ -140,6 +140,26 @@ test('修改已結清的出貨單：先提醒，改了金額就不先選已結�
   await waitText(page, '#wsOwed', '$450');
   const now = (await dbSales(page)).find((s) => !s.voided);
   assert.deepEqual([now.total, now.wholesale.vendorName, now.wholesale.shipDay, now.settle.paidAt], [450, '阿明商行', '2026-12-25', null]);
+  noErrors(page);
+});
+
+test('修改退貨單：狀態只有未結清、已結清，先照原單的', async () => {
+  const page = await h.open(PHONE, [TOTE]);
+  await seedShip(page, true, true);
+  await openFirst(page, '#wsList');
+  await waitText(page, '#btnSaleDay', '改退貨日');
+  await page.locator('#btnSaleEdit').click();
+  await page.locator('#btnConfirmOk').click();
+  await waitHidden(page, '#btnShip');
+  await page.locator('.line-minus').click();
+  await page.locator('#btnReturn').click();
+  await waitVisible(page, '#dlgConfirm');
+  assert.deepEqual(await page.locator('#confirmChoices label').allTextContents(), ['未結清', '已結清']);
+  assert.equal(await page.locator('#confirmChoices input:checked').inputValue(), 'todo');
+  await page.locator('#btnConfirmOk').click();
+  await waitVisible(page, '#view-sales');
+  const now = (await dbSales(page)).find((s) => !s.voided);
+  assert.deepEqual([now.total, now.settle.paidAt], [-400, null]);
   noErrors(page);
 });
 

@@ -93,11 +93,14 @@ test('修改失敗（實收不足、已經作廢、找不到、清單空的）�
 test('修改批發：公司、日期、出貨或退貨照原單；金額一樣時結清時間留著，金額變了是新的時間', async () => {
   const store = await device();
   const old = await sell(store, { wholesale: Object.assign({ isReturn: true, stage: 'paid' }, WS) });
-  const open = await change(store, old, 2, { stage: 'asking' });
+  const open = await change(store, old, 2, { stage: 'todo' });
   assert.deepEqual(open.wholesale, WS);
-  assert.deepEqual([open.total, open.qty, stageOf(open)], [-700, -2, 'asking']);
+  assert.deepEqual([open.total, open.qty, stageOf(open)], [-700, -2, 'todo']);
   const kept = await change(store, open, 3, { time: T + DAY + 1 });
-  assert.equal(stageOf(kept), 'asking', '沒有另外選就照原單');
+  assert.equal(stageOf(kept), 'todo', '沒有另外選就照原單');
+  const asking = await sell(store, { wholesale: Object.assign({ stage: 'asking' }, WS) });
+  assert.equal(stageOf(await change(store, asking, 3)), 'asking', '請款中也留著');
+  await store.voidSale((await store.getAllSales()).find((s) => s.from && s.from.id === asking.id).id, T + 2 * DAY);
   const paid = await change(store, kept, 1, { stage: 'paid', time: T + 2 * DAY });
   assert.equal(paid.settle.paidAt, T + 2 * DAY);
   const same = await store.replaceSale(paid.id, { cart: setPrice(setQty(cartOfSale(paid), 'p:a', 2), 'p:a', 175), time: T + 3 * DAY, stage: 'paid' });
