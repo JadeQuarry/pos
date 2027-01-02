@@ -334,6 +334,20 @@ export async function tapPad(page, padSelector, digits) {
   }
 }
 
+// 結帳視窗：按「其他金額」打客人給多少。
+export async function payOther(page, n) {
+  await page.locator('#payQuick [data-quick="other"]').click();
+  await tapPad(page, '#padKeys', n);
+  await page.locator('#btnPadOk').click();
+}
+
+// 結帳視窗：按「改價」打講好的價錢。
+export async function setPrice(page, n) {
+  await page.locator('#btnPayPrice').click();
+  await tapPad(page, '#padKeys', n);
+  await page.locator('#btnPadOk').click();
+}
+
 export async function toastTexts(page) {
   return page.locator('#toasts .toast').allTextContents();
 }

@@ -785,29 +785,29 @@ html:not([data-ready]) #app { visibility: hidden; }
 
 .amount-row { display: flex; align-items: baseline; justify-content: space-between; padding: 2px 0; }
 .amount-row b { font-size: 32px; line-height: 1.2; }
-.amount-change { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--rule); }
+.amount-change { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; border-radius: 6px; background: var(--ink); color: #fff; }
+.amount-change b { font-size: 32px; line-height: 1.2; }
 .amount-small { color: var(--ink-soft); }
 .amount-small b { color: var(--ink); font-size: 21px; }
 .pay-note { margin: 0; padding-left: 12px; line-height: 22px; color: var(--ink-soft); font-size: 15px; }
 .pay-note span + span { margin-left: 10px; }
-.pay-note.bad { color: var(--alert); font-weight: 700; }
-/* 固定留一行：打成交價時才多出來的話，數字鍵會往下跑。 */
+/* 固定留一行：改價以後才多出來的話，下面的按鍵會往下跑。 */
 .pay-note-box { min-height: 30px; padding: 2px 0 6px; }
-/* 應收、實收左右並排，兩個金額一眼就能比；都能點，黃框的是數字鍵現在打的那一格。 */
+/* 應收、實收左右並排，兩個金額一眼就能比。 */
 .pay-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.pay-field { display: block; min-width: 0; padding: 4px 10px; border: 2px solid var(--rule); border-radius: 6px; background: none; text-align: left; }
-.pay-field span { display: block; }
+.pay-field { display: block; min-width: 0; padding: 4px 10px; border: 2px solid var(--sticker); border-radius: 6px; background: rgba(255, 210, 63, .12); text-align: left; }
+.pay-due { border-color: transparent; background: var(--paper-shade); }
+.pay-field-top { display: flex; align-items: center; justify-content: space-between; min-height: 36px; }
 .pay-field b { display: block; font-size: 40px; line-height: 1.1; text-align: right; }
 .pay-field b.long { font-size: 27px; line-height: 44px; }
-.pay-field[aria-pressed="true"] { border-color: var(--sticker); background: rgba(255, 210, 63, .12); }
-.amount-change b.short { color: var(--alert); }
-/* 結帳時選的不是現金：實收、數字鍵、找零那一塊留著（視窗大小不變，下面的按鍵才不會跑掉），但變淡、不能按。 */
+#btnPayPrice { position: relative; min-height: 34px; margin-right: -4px; padding: 0 14px; border: 1px solid var(--ink); border-radius: 4px; background: var(--paper); font-weight: 700; font-size: 16px; }
+/* 按得到的範圍比看到的大一點。 */
+#btnPayPrice::after { content: ''; position: absolute; top: -7px; right: -7px; bottom: -5px; left: -10px; }
+/* 錢不夠：那一條換成紅底，寫「還差」多少。 */
+.amount-change.short { background: var(--alert); }
+/* 結帳時選的不是現金：實收、找零、客人給多少留著（視窗大小不變，下面的按鍵才不會跑掉），但變淡、不能按。 */
 #payCash.off, #btnPayPaid.off { opacity: .38; pointer-events: none; }
-/* 正在打成交價：數字鍵要能按，其他的照樣變淡。 */
-#payCash.off.price { opacity: 1; pointer-events: auto; }
-/* 改價的時候只留應收和數字鍵，其他的變淡、不能按；找零先藏起來，位置留著，按鍵才不會跑掉。 */
-.pricing #payMethods, .pricing #btnPayPaid, .pricing #payQuick { opacity: .3; pointer-events: none; }
-.pricing .amount-change { visibility: hidden; }
+.pay-ask { margin: 10px 0 6px; }
 #btnPayDone { min-width: 104px; }
 
 .segments { display: flex; margin: 8px 0 10px; border: 1px solid var(--ink); border-radius: 4px; overflow: hidden; }
@@ -826,30 +826,12 @@ html:not([data-ready]) #app { visibility: hidden; }
 .segments button:first-child { border-left: 0; }
 .segments button[aria-pressed="true"] { background: var(--ink); color: #fff; font-weight: 700; }
 
-.quick { display: flex; margin: 6px -4px 10px; }
-.quick button {
-  flex: 1;
-  min-height: 44px;
-  margin: 0 4px;
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  background: var(--paper-shade);
-  color: var(--ink);
-  font-family: var(--num);
-  font-weight: 600;
-  font-size: 21px;
-}
-.quick button:active { background: var(--rule); }
-/* 「剛好」最常用：價格貼紙的黃色、粗體，寬度是旁邊加值鍵的兩倍。 */
-.quick button[data-quick="exact"] {
-  flex: 2;
-  border-color: var(--sticker);
-  background: var(--sticker);
-  font-family: var(--sans);
-  font-weight: 700;
-  font-size: 18px;
-}
-.quick button[data-quick="exact"]:active { border-color: var(--sticker-press); background: var(--sticker-press); }
+.quick { display: grid; grid-template-columns: 1fr 1fr; grid-gap: 8px; }
+.quick button { min-height: 56px; border: 1px solid var(--rule); border-radius: 4px; background: var(--paper); color: var(--ink); font-weight: 700; font-size: 20px; }
+.quick button:active { background: var(--paper-shade); }
+.quick button.wide { grid-column: 1 / -1; }
+/* 現在選的金額：價格貼紙的黃色。 */
+.quick button[aria-pressed="true"] { border-color: var(--sticker); background: var(--sticker); }
 
 .pad { display: grid; grid-template-columns: repeat(3, 1fr); grid-gap: 8px; }
 .pad button {
@@ -871,6 +853,8 @@ html:not([data-ready]) #app { visibility: hidden; }
   color: var(--ink-soft);
 }
 .pad-value { padding: 0 4px 10px; text-align: right; font-size: 50px; line-height: 1.1; }
+.pad-hint { margin: -6px 4px 10px; text-align: right; color: var(--ink-soft); }
+.pad-hint.bad { color: var(--alert); font-weight: 700; }
 
 .pay-done { text-align: center; }
 .done-no { color: var(--ink-soft); }
@@ -1234,16 +1218,12 @@ html:not([data-ready]) #app { visibility: hidden; }
   .dlg-title { margin-bottom: 6px; }
   .dlg-actions { padding-top: 8px; }
   .dlg-actions .btn { min-height: 46px; }
-  .pay-field b { font-size: 36px; }
-  .pay-field b.long { font-size: 27px; line-height: 39.6px; }
-  .amount-row b { line-height: 1.1; }
   .segments { margin: 4px 0 6px; }
   .segments button { min-height: 40px; }
-  .quick { margin: 4px -4px 8px; }
-  .quick button { min-height: 40px; }
   .pad { grid-gap: 6px; }
   .pad button { min-height: 44px; font-size: 26px; }
-  .amount-change { margin-top: 8px; padding-top: 4px; }
+  .amount-row b { line-height: 1.1; }
+  .quick button { min-height: 48px; }
   .pad-value { font-size: 42px; padding-bottom: 6px; }
 }
 

@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   startHarness, PHONE, TABLET, TOTE, POUCH, COASTER, B2G1, NINETY, marked,
-  scan, tapPad, seedPromos, dbPromos, dbProducts, dbSales, dbMeta,
+  scan, tapPad, payOther, seedPromos, dbPromos, dbProducts, dbSales, dbMeta,
   waitText, waitCount, waitVisible, waitHidden, noErrors
 } from './helpers.mjs';
 
@@ -556,7 +556,7 @@ test('結帳：應收是折扣後金額並註明原價；寫入的交易與畫�
   await waitVisible(page, '#dlgPay');
   await waitText(page, '#payTotal', '$700');
   await waitText(page, '#payNote', '原價 $850 買二送一 ' + MINUS + '$150');
-  await tapPad(page, '#payPad', '1000');
+  await payOther(page, '1000');
   await waitText(page, '#payChange', '$300');
   await page.locator('#btnPayDone').click();
   await waitVisible(page, '#payDone');

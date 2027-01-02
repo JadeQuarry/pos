@@ -200,9 +200,10 @@ export function createPad(container, options) {
 }
 
 let sharedPad = null;
-let sharedPadPrefix = '';
+let sharedPadShow = null;
 
 // 開啟數字鍵盤對話框。回傳輸入的整數；取消回 null。
+// opts.hint(n)：金額下面那一行字，回傳 { text, bad }；bad 是這個數字不行，不能按「確定」。
 export function numberPad(opts) {
   return new Promise(function (resolve) {
     const dlg = $('#dlgPad');
@@ -210,12 +211,19 @@ export function numberPad(opts) {
     const cancel = $('#btnPadCancel');
     const display = $('#padValue');
     let result = null;
-    const show = function (n) { display.textContent = sharedPadPrefix + formatMoney(n); };
-    if (!sharedPad) sharedPad = createPad($('#padKeys'), { maxDigits: 7, onChange: function (n) { show(n); } });
-    sharedPadPrefix = opts.prefix || '';
+    const hint = $('#padHint');
+    sharedPadShow = function (n) {
+      display.textContent = (opts.prefix || '') + formatMoney(n);
+      const say = opts.hint ? opts.hint(n) : null;
+      hint.hidden = !say;
+      hint.textContent = say ? say.text : '';
+      hint.classList.toggle('bad', !!say && !!say.bad);
+      ok.disabled = !!say && !!say.bad;
+    };
+    if (!sharedPad) sharedPad = createPad($('#padKeys'), { maxDigits: 7, onChange: function (n) { sharedPadShow(n); } });
     $('#padTitle').textContent = opts.title;
     sharedPad.set(opts.value || 0, true);
-    show(opts.value || 0);
+    sharedPadShow(opts.value || 0);
     function onOk() { result = sharedPad.get(); closeDialog(dlg); }
     function onCancel() { closeDialog(dlg); }
     function onClose() {

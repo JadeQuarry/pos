@@ -1,8 +1,8 @@
-// 結帳對話框：選付款方式、輸入實收、算找零、寫入交易。
+// 結帳對話框：選付款方式、點實收的金額、算找零、寫入交易。
 
 import { PAY_METHODS, calcChange } from './core.js';
 import { priceCart } from './promo.js';
-import { $, $all, h, clear, money, toast, beep, openDialog, closeDialog, createPad } from './ui.js';
+import { $, $all, h, clear, money, toast, beep, openDialog, closeDialog, numberPad } from './ui.js';
 
 export function initPayDialog(ctx) {
   const dlg = $('#dlgPay');
@@ -15,10 +15,7 @@ export function initPayDialog(ctx) {
   let promoIn = { promo: null, markedIds: {} };   // 開啟結帳視窗當下的優惠，畫面與寫入都用這一份
   let total = 0;
   let cut = 0;             // 零售被殺價，另外減多少（原本的應收 − 講好的價錢）
-  let paid = 0;            // 收到的現金
-  let typing = 'paid';     // 數字鍵現在打的是哪一格：'paid' 實收、'price' 應收（講好的價錢）
-  let cutWas = 0;          // 這次改價之前的折讓，按「取消」就回到這裡
-  let over = 0;            // 打的價錢比原本的應收還高：那個數字；沒有就是 0
+  let given = null;        // 客人給的現金；null 是剛好（應收改了跟著改）
   let method = '現金';
   let busy = false;
   let finished = false;
@@ -33,24 +30,28 @@ export function initPayDialog(ctx) {
     });
   }
 
-  const pad = createPad($('#payPad'), { maxDigits: 7, onChange: typed });
+  const cashPaid = function () { return given === null ? total : given; };
 
-  function typed(n) {
-    if (typing === 'paid') paid = n;
-    else {
-      // 打 0（或清除）是回到原價，不是算 $0。
-      const most = total + cut;
-      over = n > most ? n : 0;
-      cut = n === 0 || over ? 0 : most - n;
-      showTotal();
-    }
-    update();
+  // 客人可能會給的金額：湊到整百、整五百、整千，比應收多的才列，最多兩個。
+  // 例如 350 是 500、1000；880 是 900、1000；1580 是 1600、2000。
+  function likely() {
+    return [100, 500, 1000].map(function (n) { return Math.ceil(total / n) * n; })
+      .filter(function (n, i, all) { return n > total && all.indexOf(n) === i; }).slice(-2);
   }
 
-  // 換打另一格：接下來按的第一個數字會取代那一格現在的金額。
-  function typeIn(field) {
-    typing = field;
-    pad.set(field === 'price' ? total : paid, true);
+  // 客人給多少的按鍵固定兩排：剛好、常見的金額、其他金額；現在選的那一顆是黃的。
+  function drawQuick(cash) {
+    const box = $('#payQuick');
+    const near = likely();
+    const paid = cashPaid();
+    const known = paid === total || near.indexOf(paid) >= 0;
+    const key = function (value, text, on, wide) {
+      box.appendChild(h('button', { type: 'button', class: wide ? 'wide' : '', text: text, disabled: !cash, dataset: { quick: value }, 'aria-pressed': on ? 'true' : 'false' }));
+    };
+    clear(box);
+    key('exact', '剛好 ' + money(total), paid === total, near.length < 2);
+    near.forEach(function (n) { key(String(n), money(n), paid === n, false); });
+    key('other', '其他金額', !known, near.length === 0);
   }
 
   // 兩格並排只有半個畫面寬：十萬以上的金額字縮小，才放得下。
@@ -61,35 +62,23 @@ export function initPayDialog(ctx) {
 
   function update() {
     const cash = method === '現金';
-    const price = typing === 'price';
-    const c = calcChange(total, paid);
+    const c = calcChange(total, cashPaid());
     $all('button', methodsBox).forEach(function (b) {
       b.setAttribute('aria-pressed', b.getAttribute('data-method') === method ? 'true' : 'false');
     });
-    // 不是收現金（轉帳、LINE Pay、台灣Pay）：實收、數字鍵、找零那一塊留著，只是變淡、不能按。
-    // 以前是整塊收起來，視窗會縮小、下面的「取消」「完成結帳」跟著往上跑，手指容易按錯。
-    const cashBox = $('#payCash');
-    if (cash) cashBox.classList.remove('off');
-    else cashBox.classList.add('off');
+    // 不是收現金（轉帳、LINE Pay、台灣Pay）：實收、找零、客人給多少留著，只是變淡、不能按。
+    // 收起來的話視窗會縮小，下面的「取消」「完成結帳」跟著往上跑，手指容易按錯。
+    $('#payCash').classList.toggle('off', !cash);
     btnPaid.classList.toggle('off', !cash);
-    btnPaid.disabled = !cash || price;
-    cashBox.classList.toggle('price', price);   // 正在改價：不是收現金也要能按數字鍵
-    $('#payForm').classList.toggle('pricing', price);
-    $all('button', methodsBox).forEach(function (b) { b.disabled = price; });
-    $all('button', cashBox).forEach(function (b) { b.disabled = !cash || price; });
-    $all('button', $('#payPad')).forEach(function (b) { b.disabled = !cash && !price; });
-    btnPrice.setAttribute('aria-pressed', price ? 'true' : 'false');
-    btnPaid.setAttribute('aria-pressed', cash && !price ? 'true' : 'false');
-    // 這時實收就是應收的金額、沒有找零（打到一半的現金金額留在數字鍵裡，切回現金還在）。
-    amount($('#payPaid'), cash ? paid : total);
+    btnPaid.disabled = !cash;
+    drawQuick(cash);
+    // 這時實收就是應收的金額、沒有找零（現金選過的金額留著，切回現金還在）。
+    amount($('#payPaid'), cash ? cashPaid() : total);
     const change = $('#payChange');
     const short = cash && !c.ok;
-    const few = short && paid > 0;   // 還沒打實收時，不先說還差
-    change.textContent = few ? '還差 ' + money(c.short) : money(cash ? c.change : 0);
-    if (few) change.classList.add('short');
-    else change.classList.remove('short');
-    btnDone.textContent = price ? '改好了' : edit ? '儲存修改' : '完成結帳';
-    btnDone.disabled = busy || over > 0 || (short && !price);
+    change.textContent = short ? '還差 ' + money(c.short) : money(cash ? c.change : 0);
+    change.parentNode.classList.toggle('short', short);
+    btnDone.disabled = busy || short;
     btnPrice.disabled = busy;
   }
 
@@ -98,15 +87,9 @@ export function initPayDialog(ctx) {
     const pricing = priceCart(cart, promoIn.promo, promoIn.markedIds, cut);
     total = pricing.total;
     cut = pricing.cut;   // 修改交易時品項變少，原本的折讓可能比總額多：最多減到 0
-    amount($('#payTotal'), over || total);
+    amount($('#payTotal'), total);
     const note = $('#payNote');
     clear(note);
-    note.classList.toggle('bad', over > 0);
-    if (over) {
-      note.hidden = false;
-      note.textContent = '不能比原本的 ' + money(total) + ' 高';
-      return;
-    }
     note.hidden = pricing.discount === 0;
     if (note.hidden) return;
     const promoOff = pricing.discount - pricing.cut;
@@ -139,10 +122,9 @@ export function initPayDialog(ctx) {
     busy = false;
     finished = false;
     afterSale = onDone;
-    paid = edit && method === '現金' ? edit.paid : 0;
-    over = 0;
+    given = edit && method === '現金' ? edit.paid : null;
+    btnDone.textContent = edit ? '儲存修改' : '完成結帳';
     showTotal();
-    typeIn('paid');
     showForm();
     update();
     openDialog(dlg);
@@ -152,7 +134,8 @@ export function initPayDialog(ctx) {
     // 連點或掃描槍的 Enter 重複觸發時，只處理第一次。
     if (busy || finished) return;
     const cash = method === '現金';
-    if (over || (cash && !calcChange(total, paid).ok)) return;
+    const paid = cashPaid();
+    if (cash && !calcChange(total, paid).ok) return;
     busy = true;
     btnDone.disabled = true;
     let sale;
@@ -197,45 +180,57 @@ export function initPayDialog(ctx) {
 
   methodsBox.addEventListener('click', function (e) {
     const btn = e.target.closest('[data-method]');
-    if (!btn || busy || typing === 'price') return;
+    if (!btn || busy) return;
     method = btn.getAttribute('data-method');
     update();
   });
 
   $('#payQuick').addEventListener('click', function (e) {
     const btn = e.target.closest('[data-quick]');
-    if (!btn || busy || typing === 'price') return;
+    if (!btn || busy) return;
     const q = btn.getAttribute('data-quick');
-    paid = q === 'exact' ? total : Math.min(9999999, paid + parseInt(q, 10));
-    typeIn('paid');
+    if (q === 'other') { askPaid(); return; }
+    given = q === 'exact' ? null : parseInt(q, 10);
     update();
   });
 
-  btnPrice.addEventListener('click', function () {
-    if (busy || typing === 'price') return;
-    cutWas = cut;
-    typeIn('price');
-    update();
-  });
-
-  // 改價的時候，「改好了」和「取消」都只是回來收錢。
-  function endPrice(next) {
-    cut = next;
-    over = 0;
-    showTotal();
-    typeIn('paid');
+  // 自己打客人給的金額。打 0（或清除）是剛好。
+  async function askPaid() {
+    if (busy) return;
+    const n = await numberPad({
+      title: '實收：客人給多少？', prefix: '$', value: cashPaid(),
+      hint: function (v) {
+        if (v === 0) return { text: '按「確定」就是剛好 ' + money(total) };
+        return v < total ? { text: '還差 ' + money(total - v), bad: true } : { text: '找零 ' + money(v - total) };
+      }
+    });
+    if (n === null || !cart) return;
+    given = n === 0 || n === total ? null : n;
     update();
   }
 
-  btnDone.addEventListener('click', function () {
-    if (typing === 'price') { if (!over) endPrice(cut); }
-    else complete();
-  });
-  $('#btnPayCancel').addEventListener('click', function () {
+  // 改價：打講好的價錢，差多少就是折讓。打 0（或清除）是回到原價，不是算 $0。
+  async function askPrice() {
     if (busy) return;
-    if (typing === 'price') endPrice(cutWas);
-    else closeDialog(dlg);
-  });
+    const most = total + cut;
+    const was = (priceCart(cart, promoIn.promo, promoIn.markedIds, 0).discount > 0 ? '優惠後 ' : '原價 ') + money(most);
+    const n = await numberPad({
+      title: '改價：算客人多少？', prefix: '$', value: total,
+      hint: function (v) {
+        if (v === 0) return { text: '按「確定」就是' + was };
+        return v > most ? { text: '不能比' + was + ' 高', bad: true } : { text: was + (v < most ? '，折讓 ' + money(most - v) : '') };
+      }
+    });
+    if (n === null || !cart) return;
+    cut = n === 0 ? 0 : most - n;
+    showTotal();
+    update();
+  }
+
+  btnPrice.addEventListener('click', askPrice);
+  btnPaid.addEventListener('click', askPaid);
+  btnDone.addEventListener('click', complete);
+  $('#btnPayCancel').addEventListener('click', function () { if (!busy) closeDialog(dlg); });
   $('#btnPayNext').addEventListener('click', function () { closeDialog(dlg); });
 
   // 交易寫入途中不讓返回鍵或 Esc 關掉視窗。

@@ -320,7 +320,8 @@
           <ul>
             <li>零售結帳：刷條碼，或點「選商品」加入，再按「結帳」。沒有條碼的商品也在「選商品」裡。</li>
             <li>單價照牌價，有優惠的時候會自動折。</li>
-            <li>客人殺價：按「結帳」，點左上角的「應收」，打講好的價錢，折讓多少會自動算。按「改好了」回來收錢。打錯了再點一次「應收」重打，按「清除」就是原價。</li>
+            <li>收現金：結帳時「實收」先帶剛好的金額，客人給剛好就直接按「完成結帳」。給大鈔就點下面的金額，像「$500」「$1,000」；沒有的按「其他金額」自己打。找零會自動算。</li>
+            <li>客人殺價：按「結帳」，點「應收」旁邊的「改價」，打講好的價錢，折讓多少會自動算。打錯了再按一次「改價」重打，按「清除」再按「確定」就是原價。</li>
             <li>「紀錄」看得到今天的零售：「這台」是自己結的，「各台」是每一台的，點一筆可以看品項、金額和時間。別台的要同步之後才看得到。</li>
             <li>最上面的「今日」只算這台的，可以拿來對手邊的錢。</li>
             <li>過了今天，紀錄就會從這台清掉；還沒上傳的會留到傳完。結錯了要修改或作廢，請找管理的裝置。</li>
@@ -363,7 +364,8 @@
             <li class="admin-only">想把常賣的商品放前面：在「選商品」按「調整位置」，按住商品拖到想放的位置，排好後按「排好了」。常用款固定在最前面，位置是在常用款之間、其他商品之間各自排。排好的位置，連結的每一台裝置都一樣；之後新增的商品排在最後面；按「照品名排」可以排回原樣。</li>
             <li class="admin-only">想自己貼標籤的話，建檔時按「自動產生」會給一組店內條碼，再用標籤機印出來即可。</li>
             <li class="admin-only">臨時的客製品項用「自訂品項」，直接輸入金額。</li>
-            <li class="admin-only">零售被殺價：按「結帳」，點左上角的「應收」，打講好的價錢，折讓多少會自動算。按「改好了」回來收錢。紀錄會寫原價和折讓多少，營業額照實際收的金額算。打錯了再點一次「應收」重打，按「清除」就是原價。</li>
+            <li class="admin-only">零售收現金：結帳時「實收」先帶剛好的金額，客人給剛好就直接按「完成結帳」。給大鈔就點下面的金額，像「$500」「$1,000」；沒有的按「其他金額」自己打。找零會自動算。</li>
+            <li class="admin-only">零售被殺價：按「結帳」，點「應收」旁邊的「改價」，打講好的價錢，折讓多少會自動算。紀錄會寫原價和折讓多少，營業額照實際收的金額算。打錯了再按一次「改價」重打，按「清除」再按「確定」就是原價。</li>
           </ul>
         </details>
         <details id="promoHelp" class="admin-only">
@@ -586,21 +588,16 @@
 <dialog id="dlgPay" class="dlg" tabindex="-1" aria-labelledby="payTitle">
   <div id="payForm">
     <h2 id="payTitle" class="dlg-title">結帳</h2>
+    <div id="payMethods" class="segments" role="group" aria-label="付款方式"></div>
     <div class="pay-pair">
-      <button id="btnPayPrice" type="button" class="pay-field" aria-pressed="false"><span>應收</span><b id="payTotal" class="num">$0</b></button>
-      <button id="btnPayPaid" type="button" class="pay-field" aria-pressed="true"><span>實收</span><b id="payPaid" class="num">$0</b></button>
+      <div class="pay-field pay-due"><div class="pay-field-top"><span>應收</span><button id="btnPayPrice" type="button">改價</button></div><b id="payTotal" class="num">$0</b></div>
+      <button id="btnPayPaid" type="button" class="pay-field"><span class="pay-field-top">實收</span><b id="payPaid" class="num">$0</b></button>
     </div>
     <div class="pay-note-box"><p id="payNote" class="pay-note" hidden></p></div>
-    <div id="payMethods" class="segments" role="group" aria-label="付款方式"></div>
     <div id="payCash">
-      <div id="payQuick" class="quick" role="group" aria-label="快速輸入實收">
-        <button type="button" data-quick="exact">剛好</button>
-        <button type="button" data-quick="100">+100</button>
-        <button type="button" data-quick="500">+500</button>
-        <button type="button" data-quick="1000">+1000</button>
-      </div>
-      <div id="payPad" class="pad"></div>
-      <div class="amount-row amount-change"><span>找零</span><b id="payChange" class="num">$0</b></div>
+      <div class="amount-change"><span>找零</span><b id="payChange" class="num">$0</b></div>
+      <p id="payAsk" class="pay-ask">客人給多少？</p>
+      <div id="payQuick" class="quick" role="group" aria-labelledby="payAsk"></div>
     </div>
     <div class="dlg-actions">
       <button id="btnPayCancel" type="button" class="btn">取消</button>
@@ -991,6 +988,7 @@
 <dialog id="dlgPad" class="dlg dlg-narrow" tabindex="-1" aria-labelledby="padTitle">
   <h2 id="padTitle" class="dlg-title"></h2>
   <div id="padValue" class="pad-value num">0</div>
+  <p id="padHint" class="pad-hint" hidden></p>
   <div id="padKeys" class="pad"></div>
   <div class="dlg-actions">
     <button id="btnPadCancel" type="button" class="btn">取消</button>
