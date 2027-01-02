@@ -309,6 +309,9 @@ async function main() {
       ctx.emit('sales');
     },
 
+    // 修改一筆交易：到收銀頁，帶出一樣的內容。
+    editSale: function (sale) { return views.checkout.startEdit(sale); },
+
     switchTab: switchTab,
     applySettings: applySettings
   };

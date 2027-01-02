@@ -13,6 +13,7 @@ export const MAX_AMOUNT = 9999999;
 export const MAX_QTY = 9999;
 export const CART_STORAGE_KEY = 'pos.cart.v1';   // 結帳清單暫存在 localStorage 的名稱
 export const MODE_STORAGE_KEY = 'pos.saleMode.v1';   // 收銀模式（零售或批發）也是，這台自己記
+export const EDIT_STORAGE_KEY = 'pos.edit.v1';   // 正在修改哪一筆交易，以及修改之前的清單
 const MAX_STOCK = 999999;
 
 // ---------- 小工具 ----------
@@ -396,9 +397,9 @@ export function repriceCart(cart, products, priceFor) {
   return { lines: lines };
 }
 
-// 這筆是不是代號 code 的裝置開的（單號是「日期-代號流水號」）。
+// 這筆是不是代號 code 的裝置開的（單號是「日期-代號流水號」，改過的後面有「改1」）。
 export function madeBy(sale, code) {
-  return new RegExp('-' + code + '\\d+$').test(str(sale.no));
+  return new RegExp('-' + code + '\\d+(改\\d+)?$').test(str(sale.no));
 }
 
 // 裝置變成「收銀」時的清單：不能有自己打的金額。自訂品項拿掉；手動改過的單價回到牌價，商品已經不在、查不到牌價的也拿掉。
@@ -450,6 +451,79 @@ export function stageName(stage, back) {
 // 還沒結清的批發（作廢的不算）。
 export function isOwed(sale) {
   return isWholesale(sale) && !sale.voided && !isSettled(sale);
+}
+
+// ---------- 修改交易（管理） ----------
+//
+// 改品項、數量、金額、付款方式：原單作廢，另外存成新的一筆（store.js 的 replaceSale），不會直接蓋掉原本的金額。
+// 新單的 from：{ id, no 原單, time 最早那一張的結帳時間, at 什麼時候改的, by 哪一台改的 }。
+// 新單的 day 和最早那一張同一天，營業額才會留在那一天；time 是修改的時間，庫存和作廢原單一起從那時候算。
+// 改批發的出貨日、退貨日：直接改 wholesale.shipDay，經過記在 wholesale.days：[{ at, by, from 原本的日期, to }]。
+
+// 這筆是什麼時候賣的：改過的單，是最早那一張的時間。
+export function soldAt(sale) {
+  return sale.from ? sale.from.time : sale.time;
+}
+
+// 修改之後的單號：0001 → 0001改1 → 0001改2。
+export function editedNo(no) {
+  const m = /^(.*)改(\d+)$/.exec(no);
+  return m ? m[1] + '改' + (parseInt(m[2], 10) + 1) : no + '改1';
+}
+
+// 把一筆交易變回清單。單價固定成當初的，不跟著現在的牌價、專案價變；退貨單的數量變回正的。
+export function cartOfSale(sale) {
+  return {
+    lines: sale.items.map(function (it, n) {
+      const line = {
+        key: it.productId ? 'p:' + it.productId : 'c:edit' + n,
+        productId: it.productId || null, barcode: it.barcode || '', name: it.name, category: it.category || '',
+        price: it.price, qty: Math.abs(it.qty), fixed: true
+      };
+      const loc = cleanLoc(it.loc);
+      if (loc) line.loc = loc;
+      return line;
+    })
+  };
+}
+
+// 不能修改內容的原因；可以改是空白。1.8.0 在單裡退過貨、只收一部分、少收的，帳記在單裡，搬不到新的一筆。
+export function editBlock(sale) {
+  if (sale.voided) return '這筆已經作廢，不能修改。';
+  if (!isWholesale(sale)) return '';
+  const bill = wholesaleBill(sale);
+  return bill.backQty !== 0 || bill.waived !== 0 || (bill.paid !== 0 && !isSettled(sale))
+    ? '這張單以前在單裡退過貨或只收了一部分，不能直接修改。請作廢之後重開。' : '';
+}
+
+// 批發的日期改過幾次：[{ at, by, from, to }]。
+export function shipDayLog(sale) {
+  return isWholesale(sale) && Array.isArray(sale.wholesale.days) ? sale.wholesale.days : [];
+}
+
+// 這些交易之間誰改成誰。next(sale)：這筆改成了哪幾筆；
+// twice(sale)：兩台在同步之前各自改了同一張單，兩張都還在算錢，要作廢其中一張。
+export function editsOf(sales) {
+  const byId = Object.create(null);
+  const after = Object.create(null);
+  const alive = Object.create(null);
+  sales.forEach(function (s) {
+    byId[s.id] = s;
+    if (s.from) (after[s.from.id] = after[s.from.id] || []).push(s);
+  });
+  function rootOf(sale) {
+    const seen = Object.create(null);
+    let id = sale.id;
+    while (byId[id] && byId[id].from && !seen[id]) { seen[id] = true; id = byId[id].from.id; }
+    return id;
+  }
+  sales.forEach(function (s) {
+    if (s.from && !s.voided) { const root = rootOf(s); alive[root] = (alive[root] || 0) + 1; }
+  });
+  return {
+    next: function (sale) { return after[sale.id] || []; },
+    twice: function (sale) { return !!sale.from && !sale.voided && alive[rootOf(sale)] > 1; }
+  };
 }
 
 // ---------- 批發的結清 ----------

@@ -16,10 +16,15 @@ export function initPayDialog(ctx) {
   let busy = false;
   let finished = false;
   let afterSale = null;
+  let edit = null;         // 正在修改交易，見 open
 
-  PAY_METHODS.forEach(function (m) {
-    methodsBox.appendChild(h('button', { type: 'button', text: m, dataset: { method: m } }));
-  });
+  // 修改交易時，原本是用現在不再提供的付款方式付的，多列那一種。
+  function drawMethods(extra) {
+    clear(methodsBox);
+    PAY_METHODS.concat(extra && PAY_METHODS.indexOf(extra) < 0 ? [extra] : []).forEach(function (m) {
+      methodsBox.appendChild(h('button', { type: 'button', text: m, dataset: { method: m } }));
+    });
+  }
 
   const pad = createPad($('#payPad'), { maxDigits: 7, onChange: update });
 
@@ -52,16 +57,22 @@ export function initPayDialog(ctx) {
   }
 
   // onDone(sale)：交易寫入後呼叫，讓收銀頁清空清單。
-  function open(currentCart, onDone) {
+  // editing：修改交易才有，{ promoIn, payMethod, paid, save }。付款方式和實收先帶原本的，
+  // 按下去改呼叫 save({ payMethod, paid })，存好就關掉，不顯示「結帳完成」。
+  function open(currentCart, onDone, editing) {
     cart = currentCart;
-    promoIn = ctx.promoInput();
+    edit = editing || null;
+    promoIn = edit ? edit.promoIn : ctx.promoInput();
+    drawMethods(edit ? edit.payMethod : '');
+    $('#payTitle').textContent = edit ? '修改交易' : '結帳';
+    btnDone.textContent = edit ? '儲存修改' : '完成結帳';
     const pricing = priceCart(cart, promoIn.promo, promoIn.markedIds);
     total = pricing.total;
-    method = '現金';
+    method = edit ? edit.payMethod : '現金';
     busy = false;
     finished = false;
     afterSale = onDone;
-    pad.set(0, false);
+    pad.set(edit && method === '現金' ? edit.paid : 0, true);
     $('#payTotal').textContent = money(total);
     // 有折扣時註明原價與折了多少。
     const note = $('#payNote');
@@ -86,7 +97,7 @@ export function initPayDialog(ctx) {
     btnDone.disabled = true;
     let sale;
     try {
-      sale = await ctx.store.createSale({
+      sale = edit ? await edit.save({ payMethod: method, paid: cash ? pad.get() : null }) : await ctx.store.createSale({
         cart: cart,
         payMethod: method,
         paid: cash ? pad.get() : null,
@@ -101,10 +112,17 @@ export function initPayDialog(ctx) {
       busy = false;
       update();
       beep('error');
-      toast('結帳失敗：' + e.message, 'error');
+      toast((edit ? '沒有存成：' : '結帳失敗：') + e.message, 'error');
       return;
     }
     busy = false;
+    if (edit) {
+      const done = afterSale;
+      closeDialog(dlg);
+      beep('ok');
+      done(sale);
+      return;
+    }
     finished = true;
     $('#payDoneNo').textContent = sale.no;
     // 名稱是英文結尾的（LINE Pay、台灣Pay），和「收款」之間空一格比較好讀。
@@ -140,6 +158,7 @@ export function initPayDialog(ctx) {
   dlg.addEventListener('close', function () {
     cart = null;
     afterSale = null;
+    edit = null;
     finished = false;
     showForm();
   });

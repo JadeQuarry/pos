@@ -1,6 +1,6 @@
 // CSV 的編碼與解析、各種匯出、商品匯入對應、每日彙總、備份格式。純邏輯，不碰畫面。
 
-import { PAY_METHODS, OLD_PAY_METHODS, ALL_PAY_METHODS, isDay, isWholesale, isReturn, isSettled, wholesaleBill, payMethodOf, dayKey, timeText, dateTimeText, monthStart, validateProduct, toHalfWidth, cleanLoc, cleanDeviceName } from './core.js';
+import { PAY_METHODS, OLD_PAY_METHODS, ALL_PAY_METHODS, isDay, isWholesale, isReturn, isSettled, wholesaleBill, payMethodOf, dayKey, timeText, dateTimeText, monthStart, validateProduct, toHalfWidth, cleanLoc, cleanDeviceName, soldAt } from './core.js';
 import { isPromo } from './promo.js';
 
 const BOM = '\uFEFF';
@@ -171,7 +171,7 @@ export function salesDetailCsv(sales) {
     s.items.forEach(function (it, n) {
       const off = discountOf(it);
       rows.push([
-        s.no, dayKey(s.time), timeText(s.time), statusText(s), s.payMethod,
+        s.no, dayKey(soldAt(s)), timeText(soldAt(s)), statusText(s), s.payMethod,
         excelSafeCode(it.barcode), it.name, it.category, it.price, it.qty, it.subtotal,
         off, it.subtotal - off, off > 0 ? promoNameOf(s) : ''
       ].concat(locCells(it.loc), [deviceCell(s)], inside ? [isWholesale(s) ? back[n] : ''] : []));
@@ -189,7 +189,7 @@ export function salesListCsv(sales) {
   sales.forEach(function (s) {
     const off = discountOf(s);
     rows.push([
-      s.no, dayKey(s.time), timeText(s.time), statusText(s), s.payMethod,
+      s.no, dayKey(soldAt(s)), timeText(soldAt(s)), statusText(s), s.payMethod,
       s.items.length, s.qty, s.total, isWholesale(s) ? wholesaleBill(s).paid : s.paid, s.change,
       s.total + off, off, off > 0 ? promoNameOf(s) : ''
     ].concat(locCells(s.loc), [deviceCell(s)], ws ? wholesaleCells(s, inside) : []));
@@ -402,6 +402,19 @@ export function isProductRecord(p) {
     (p.vendorPrices === undefined || (!!p.vendorPrices && typeof p.vendorPrices === 'object' && !Array.isArray(p.vendorPrices)));
 }
 
+// 改過日期的經過（1.17.0 起）：沒改過的沒有。
+function daysOk(days) {
+  return days === undefined || (Array.isArray(days) && days.every(function (one) {
+    return !!one && Number.isInteger(one.at) && one.at >= 1 && isDay(one.from) && isDay(one.to);
+  }));
+}
+
+// 改過的交易是從哪一筆改來的（1.17.0 起）：沒改過的沒有。
+function fromOk(from) {
+  return absent(from) || (typeof from === 'object' && typeof from.id === 'string' && typeof from.no === 'string' &&
+    Number.isInteger(from.time) && Number.isInteger(from.at));
+}
+
 // 批發的欄位（1.8.0 起）：零售的交易沒有；有的話要完整。
 function wholesaleOk(s) {
   if (s.wholesale === undefined && s.settle === undefined) return true;
@@ -410,7 +423,7 @@ function wholesaleOk(s) {
   const whole = function (v) { return Number.isInteger(v); };
   const shaped = !!w && typeof w === 'object' && typeof w.vendorId === 'string' && typeof w.vendorName === 'string' && isDay(w.shipDay) &&
     !!p && typeof p === 'object' && whole(p.at) && p.at >= 1 && (p.paidAt === null || whole(p.paidAt)) &&
-    Array.isArray(p.log) && p.log.every(function (one) {
+    daysOk(w.days) && Array.isArray(p.log) && p.log.every(function (one) {
       return !!one && whole(one.at) && one.at >= 1 && whole(one.paid) &&
         Array.isArray(one.back) && one.back.every(function (b) { return !!b && whole(b.n) && whole(b.q) && !!s.items[b.n]; });
     });
@@ -426,7 +439,7 @@ function wholesaleOk(s) {
 export function isSaleRecord(s) {
   return !!s && typeof s === 'object' && typeof s.id === 'string' && Array.isArray(s.items) && s.items.length > 0 &&
     typeof s.total === 'number' && typeof s.time === 'number' && typeof s.day === 'string' &&
-    amountOk(s.discount) && amountOk(isReturn(s) ? -s.subtotal : s.subtotal) && locOk(s.loc) && wholesaleOk(s) &&
+    amountOk(s.discount) && amountOk(isReturn(s) ? -s.subtotal : s.subtotal) && locOk(s.loc) && wholesaleOk(s) && fromOk(s.from) &&
     (absent(s.promo) || (typeof s.promo === 'object' && typeof s.promo.name === 'string')) &&
     s.items.every(function (it) {
       return !!it && amountOk(it.discount) && amountOk(it.gift) && locOk(it.loc);

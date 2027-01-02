@@ -45,6 +45,10 @@
     <section id="view-checkout" class="view checkout" aria-label="收銀">
       <div id="pickerPane" class="picker-pane"></div>
       <div class="cart-pane">
+        <div id="editBar" class="edit-bar" role="status" hidden>
+          <span><b>正在修改</b> <span id="editWhat"></span></span>
+          <button id="btnEditCancel" type="button" class="btn">不改了</button>
+        </div>
         <div id="wsBar" class="ws-bar" hidden>
           <label class="ws-vendor">公司<select id="wsVendor"></select></label>
           <label class="ws-day">日期<input id="wsShipDay" type="date" required></label>
@@ -69,7 +73,7 @@
           <button id="btnClear" type="button" class="btn on-leaf quiet">清空</button>
         </div>
         <button id="btnPay" type="button" class="pay" disabled>
-          <span class="pay-label">結帳</span>
+          <span id="payLabel" class="pay-label">結帳</span>
           <span id="cartQty" class="pay-qty">0 件</span>
           <span id="cartTotal" class="pay-total num">$0</span>
         </button>
@@ -334,7 +338,7 @@
             <li>單價照牌價，有優惠的時候會自動折。</li>
             <li>「紀錄」看得到今天的零售：「這台」是自己結的，「各台」是每一台的，點一筆可以看品項、金額和時間。別台的要同步之後才看得到。</li>
             <li>最上面的「今日」只算這台的，可以拿來對手邊的錢。</li>
-            <li>過了今天，紀錄就會從這台清掉；還沒上傳的會留到傳完。結錯了要作廢，請找管理的裝置。</li>
+            <li>過了今天，紀錄就會從這台清掉；還沒上傳的會留到傳完。結錯了要修改或作廢，請找管理的裝置。</li>
             <li>沒有網路也能結帳，有網路時會自動上傳。「更多 → 多台共用」的「上次同步」寫著是多久前。</li>
           </ul>
         </details>
@@ -386,6 +390,20 @@
           </ul>
         </details>
         <details class="admin-only">
+          <summary>修改或作廢交易</summary>
+          <ul>
+            <li>結錯了：到「紀錄」點那一筆（批發的先把最上面切到批發），按「修改內容」。收銀頁會帶出一樣的內容，可以改品項、數量、單價，零售還可以改付款方式和實收，改好按「儲存修改」。收銀頁原本結到一半的清單會先收著，改完放回來。</li>
+            <li>存好之後，原單會作廢並註明改成哪一張，新單的單號後面多「改1」，再改一次就是「改2」。營業額算在原本那一天，庫存照新的數量。</li>
+            <li>改到一半不想改了，按「不改了」，原單完全不會動。</li>
+            <li>單價照當初的，不會跟著現在的牌價或專案價變；改的時候才加進來的商品照現在的價錢。當初有套用優惠的，照那個優惠重新算；優惠後來改過或刪掉了，會提醒你合計不一樣。</li>
+            <li>批發的出貨日、退貨日填錯：點那一筆，按「改出貨日」或「改退貨日」。單號不變，明細會寫什麼時候、哪一台改的、原本是哪一天。</li>
+            <li>已經結清的批發單，改內容之前會先提醒。金額沒變就照原本的狀態；金額變了，差額算清楚了再選「已結清」。還沒結清的會留著原本的狀態。公司選錯不能用改的，請作廢之後重開。</li>
+            <li>整筆都不要：按「作廢這筆交易」，不能復原。</li>
+            <li>清單上出現「重複修改」：兩台在同步之前各自改了同一張單，兩張都算進金額了。請留一張，把另一張作廢。</li>
+            <li>只有「管理」的裝置可以修改和作廢。</li>
+          </ul>
+        </details>
+        <details class="admin-only">
           <summary>批發</summary>
           <ul>
             <li>每一頁的最上面都會顯示現在是零售還是批發，點它就可以直接選另一種。這一頁最上面的「收銀模式」也可以切換。</li>
@@ -420,7 +438,7 @@
             <li>第一次要在電腦上做一次 Google 設定（約 5 分鐘）：建一份試算表、貼上小程式、部署。步驟見 <a href="https://github.com/JadeQuarry/pos/blob/main/docs/Google%E8%A8%AD%E5%AE%9A%E6%AD%A5%E9%A9%9F.md" target="_blank" rel="noopener">Google 設定步驟</a>（要有網路）。</li>
             <li>設定好之後，從試算表的選單「POS 共用 → 顯示連結碼」開啟 POS，先替這台取個名稱，再按「申請連結」。</li>
             <li>每一台都要擁有人核准：申請之後，這台會顯示四位數的核對碼。擁有人打開那份 Google 試算表的「裝置-POS」分頁，找到同一個核對碼，在那一列的「核准」打勾，這台才連得上。手機的 Google 試算表 App 也可以勾。核准一次就好，之後不用再確認。</li>
-            <li>每一台有「權限」：擁有人在同一個分頁的「權限」欄選「管理」或「收銀」，新裝置預設是「收銀」，改了之後那台下一次同步就會跟著變。管理可以做全部的事；收銀只能零售結帳，不能自己打金額，只看得到今天的零售（可以看這台或各台的），不能作廢、不能改商品、牌價、優惠，也看不到庫存、批發、公司和專案價。雲端只給它今天的零售，以前的銷售和庫存都不給。給員工用的手機選「收銀」。</li>
+            <li>每一台有「權限」：擁有人在同一個分頁的「權限」欄選「管理」或「收銀」，新裝置預設是「收銀」，改了之後那台下一次同步就會跟著變。管理可以做全部的事；收銀只能零售結帳，不能自己打金額，只看得到今天的零售（可以看這台或各台的），不能修改或作廢交易、不能改商品、牌價、優惠，也看不到庫存、批發、公司和專案價。雲端只給它今天的零售，以前的銷售和庫存都不給。給員工用的手機選「收銀」。</li>
             <li>把用過的裝置從管理改成收銀：那台下一次同步時，會自己清掉以前的交易、批發、庫存、公司名單和專案價，只留今天的零售。還沒上傳的改價、庫存、優惠會作廢，所以先讓「還沒上傳」變成 0 筆再改。改回管理會自動重新下載，不用重新連結。</li>
             <li>等待核准的時候照常結帳，資料先留在這台。這時它讀不到雲端的資料。</li>
             <li>每一台有自己的名稱：申請連結時一定要先取名（例如「櫃台平板」），沒取不能申請。連結後就固定，顯示在畫面左上角，「更多 → 多台共用」也看得到，App 裡不能改。真的要改，由擁有人在試算表「裝置-POS」分頁改「裝置名稱」那一格，那一台下一次同步會跟著變。名稱最多 20 個字，不影響連線。</li>
@@ -939,6 +957,7 @@
       <div><span>實收</span><b id="saleGot" class="num">$0</b></div>
     </div>
     <p id="saleState" class="sale-state"></p>
+    <ul id="saleDays" class="sale-log" aria-label="日期改過的經過" hidden></ul>
     <div id="saleStage" class="segments" role="group" aria-label="狀態"></div>
   </div>
   <ul id="saleItems" class="sale-items"></ul>
@@ -951,11 +970,31 @@
   <p id="salePay" class="sale-pay"></p>
   <p id="saleDevice" class="sale-device" hidden></p>
   <p id="saleLoc" class="sale-loc" hidden></p>
+  <p id="saleFrom" class="sale-device" hidden></p>
+  <p id="saleTwice" class="sale-void-note" hidden></p>
   <p id="saleVoidNote" class="sale-void-note" hidden></p>
+  <div id="saleEdit" class="sale-edit admin-only">
+    <button id="btnSaleEdit" type="button" class="btn">修改內容</button>
+    <button id="btnSaleDay" type="button" class="btn">改出貨日</button>
+  </div>
   <div class="dlg-actions">
     <button id="btnSaleVoid" type="button" class="btn danger admin-only">作廢這筆交易</button>
     <span class="spacer"></span>
     <button id="btnSaleClose" type="button" class="btn">關閉</button>
+  </div>
+</dialog>
+
+<!-- 改批發的出貨日、退貨日 -->
+<dialog id="dlgShipDay" class="dlg dlg-narrow" tabindex="-1" aria-labelledby="shipDayTitle">
+  <h2 id="shipDayTitle" class="dlg-title">改出貨日</h2>
+  <div class="field">
+    <label for="shipDayInput">日期</label>
+    <input id="shipDayInput" type="date" required>
+  </div>
+  <p class="note">金額和庫存不變，會記下是什麼時候、哪一台改的。</p>
+  <div class="dlg-actions">
+    <button id="btnShipDayCancel" type="button" class="btn">取消</button>
+    <button id="btnShipDayOk" type="button" class="btn primary">儲存</button>
   </div>
 </dialog>
 
