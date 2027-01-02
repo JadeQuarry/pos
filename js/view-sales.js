@@ -1,13 +1,10 @@
 // 紀錄頁，跟著最上面的模式走。零售：選日期、看當日的營業額與每筆交易、作廢；批發：各公司的出貨與退貨，以及待請款、請款中還是已結清。
 
-import { ALL_PAY_METHODS, isWholesale, isReturn, isSettled, stagesOf, stageOf, stageName, findWholesale, shipRange, monthStart, wholesaleBill, saleNet, soldAt, editBlock, editsOf, isDay, shipDayLog, dayKey, shiftDay, timeText, dateTimeText, cleanLoc, distanceMeters, cleanDeviceName, cutOf } from './core.js';
-import { dailySummary } from './csv.js';
+import { ALL_PAY_METHODS, isWholesale, isReturn, isSettled, stagesOf, stageOf, stageName, findWholesale, wholesaleBill, saleNet, soldAt, editBlock, editsOf, isDay, shipDayLog, timeText, dateTimeText, cleanLoc, distanceMeters, cleanDeviceName, cutOf } from './core.js';
+import { dailySummary, periodSummary } from './csv.js';
 import { lineTag } from './promo.js';
+import { datePicker } from './date-picker.js';
 import { $, $all, h, clear, money, toast, openDialog, closeDialog, confirmBox } from './ui.js';
-
-function today() {
-  return dayKey(Date.now());
-}
 
 // 清單上的一行摘要：「帆布提袋 等 3 項」或「帆布提袋 × 2」。
 // 品項的位置和整筆交易的位置差超過這個距離，才在明細裡另外標出來。
@@ -60,11 +57,12 @@ function describe(sale) {
 }
 
 export function initSales(ctx) {
-  const dayInput = $('#salesDay');
+  const MAX_ROWS = 200;
   const dlgSale = $('#dlgSale');
 
-  let day = today();
-  let followToday = true;   // 沒有特別選日期時，跨日後自動跟著換到新的一天
+  const dates = datePicker($('#salesDates'), ['today', 'yesterday', 'month', 'last'], false, function () { render(); });
+  const wsDates = datePicker($('#wsDates'), ['all', 'today', 'month', 'last'], true, function () { drawWholesale(); });
+
   let sales = [];
   let who = 'mine';        // 收銀在看哪一台的：'mine' 這台、'all' 各台
   let viewing = null;
@@ -80,17 +78,19 @@ export function initSales(ctx) {
 
   async function render() {
     const mine = ++ticket;
-    const list = (await ctx.store.getSalesByDay(day)).filter(function (s) { return !isWholesale(s); });   // 批發的切到批發看
+    dates.refresh();
+    const range = dates.range();
+    const oneDay = range.from === range.to;
+    const list = (await ctx.store.getSalesInRange(range.from, range.to))
+      .filter(function (s) { return !isWholesale(s); })   // 批發的切到批發看
+      .sort(function (a, b) { return a.day < b.day ? -1 : a.day > b.day ? 1 : 0; });   // 改過的單算在原本那一天，同一天的維持時間順序
     if (mine !== ticket) return;   // 期間又換了日期，丟掉舊結果
     const mineOnly = ctx.isCashier() && who === 'mine';
     sales = mineOnly ? list.filter(ctx.madeHere) : list;
     links = editsOf(sales);
     $('#salesTodayOnly').textContent = mineOnly ? '這台今天的零售。' : '每一台今天的零售，別台的要同步之後才看得到。';
 
-    dayInput.value = day;
-    $('#btnDayNext').disabled = day >= today();
-
-    const s = dailySummary(sales)[0] || { count: 0, qty: 0, total: 0, byMethod: {}, voidCount: 0, discount: 0 };
+    const s = periodSummary(sales) || { count: 0, qty: 0, total: 0, byMethod: {}, voidCount: 0, discount: 0 };
     $('#sumTotal').textContent = money(s.total);
     $('#sumCount').textContent = s.count + ' 筆';
     $('#sumQty').textContent = s.qty + ' 件';
@@ -107,7 +107,15 @@ export function initSales(ctx) {
 
     const box = $('#salesList');
     clear(box);
-    sales.slice().reverse().forEach(function (sale) {
+    const days = dailySummary(sales);
+    let heading = '';
+    sales.slice().reverse().slice(0, oneDay ? sales.length : MAX_ROWS).forEach(function (sale) {
+      // 看好幾天：每一天前面寫日期和那天的合計。
+      if (!oneDay && sale.day !== heading) {
+        heading = sale.day;
+        const d = days.filter(function (one) { return one.day === heading; })[0];
+        box.appendChild(h('li', { class: 'rows-day' }, [h('span', { text: heading + '，' + d.count + ' 筆' }), ' ', h('b', { class: 'num', text: money(d.total) })]));
+      }
       const meta = [
         h('span', { class: 'row-code num', text: sale.no }),
         h('span', { class: 'row-cat', text: sale.payMethod })
@@ -128,22 +136,23 @@ export function initSales(ctx) {
         ])
       ]));
     });
+    if (!oneDay && sales.length > MAX_ROWS) {
+      box.appendChild(h('li', { class: 'rows-more', text: '還有 ' + (sales.length - MAX_ROWS) + ' 筆沒列出，合計有算進去。請把日期選短一點。' }));
+    }
     $('#salesEmpty').hidden = sales.length > 0;
+    $('#salesEmpty').textContent = oneDay ? '這一天沒有零售交易。' : '這段期間沒有零售交易。';
   }
 
   // ---------- 公司（批發） ----------
 
-  const MAX_ROWS = 200;
   const wsSearch = $('#wsSearch');
-  const shipKind = $('#wsDate');
-  const shipFrom = $('#wsFrom');
-  const shipTo = $('#wsTo');
   let filter = 'all';
   let wsSales = [];
   let wsTicket = 0;
 
   function drawWholesale() {
-    const found = findWholesale(wsSales, wsSearch.value, filter, shipRange(shipKind.value, today(), shipFrom.value, shipTo.value));
+    wsDates.refresh();
+    const found = findWholesale(wsSales, wsSearch.value, filter, wsDates.range());
     $('#wsOwed').textContent = money(found.owed);
     $('#wsOwedCount').textContent = found.count + ' 筆';
     $('#wsOwedParts').hidden = found.back === 0;
@@ -195,10 +204,7 @@ export function initSales(ctx) {
   }
 
   function renderPane() {
-    if (ctx.isCashier()) {       // 收銀：只看今天的零售
-      day = today();
-      followToday = true;
-    }
+    if (ctx.isCashier()) dates.reset();       // 收銀：只看今天的零售
     const wholesale = ctx.state.mode.wholesale && !ctx.isCashier();
     $('#salesDayPane').hidden = wholesale;
     $('#salesWsPane').hidden = !wholesale;
@@ -213,17 +219,6 @@ export function initSales(ctx) {
     render();
   });
   wsSearch.addEventListener('input', drawWholesale);
-  shipKind.addEventListener('change', function () {
-    const custom = shipKind.value === 'custom';
-    if (custom && !shipFrom.value && !shipTo.value) {
-      shipFrom.value = monthStart(today());
-      shipTo.value = today();
-    }
-    $('#wsCustom').hidden = !custom;
-    drawWholesale();
-  });
-  shipFrom.addEventListener('change', drawWholesale);
-  shipTo.addEventListener('change', drawWholesale);
   $('#wsFilter').addEventListener('click', function (e) {
     const btn = e.target.closest('[data-filter]');
     if (!btn) return;
@@ -319,23 +314,6 @@ export function initSales(ctx) {
     const by = cleanDeviceName(name);
     return by === '' ? '' : '（' + by + '）';
   }
-
-  function setDay(value, follow) {
-    day = value;
-    followToday = follow;
-    render();
-  }
-
-  $('#btnDayPrev').addEventListener('click', function () { setDay(shiftDay(day, -1), false); });
-  $('#btnDayNext').addEventListener('click', function () {
-    const next = shiftDay(day, 1);
-    setDay(next, next === today());
-  });
-  $('#btnDayToday').addEventListener('click', function () { setDay(today(), true); });
-  dayInput.addEventListener('change', function () {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(dayInput.value)) setDay(dayInput.value, dayInput.value === today());
-    else dayInput.value = day;
-  });
 
   // ---------- 明細與作廢 ----------
 
@@ -513,9 +491,6 @@ export function initSales(ctx) {
   });
 
   return {
-    show: function () {
-      if (followToday) day = today();
-      renderPane();
-    }
+    show: renderPane
   };
 }

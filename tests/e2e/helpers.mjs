@@ -341,3 +341,15 @@ export async function toastTexts(page) {
 export function noErrors(page) {
   assert.deepEqual(page.errors, [], '頁面不應該有錯誤訊息');
 }
+
+// 紀錄頁的日期（box：'#salesDates' 零售、'#wsDates' 批發）：翻到 from 那個月，點開始和結束兩天。月曆要先打開。
+export async function pickDays(page, box, from, to) {
+  for (const day of [from, to]) {
+    const cell = page.locator(box + ' [data-day="' + day + '"]');
+    for (let n = 0; n < 60 && (await cell.count()) === 0; n++) {
+      const shown = (await page.locator(box + ' [data-day]').first().getAttribute('data-day')).slice(0, 7);
+      await page.locator(box + ' [data-month="' + (day.slice(0, 7) < shown ? '-1' : '1') + '"]').click();
+    }
+    await cell.click();
+  }
+}

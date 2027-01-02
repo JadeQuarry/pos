@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   excelSafeCode, toCsv, parseCsv, decodeCsvBytes, normalizeBarcode,
-  productsCsv, salesDetailCsv, salesListCsv, dailySummary, dailySummaryCsv,
+  productsCsv, salesDetailCsv, salesListCsv, dailySummary, periodSummary, dailySummaryCsv,
   productTemplateCsv, mapImportRows, buildBackup, validateBackup,
   resolveRange, exportFileName, backupFileName, backupDue
 } from '../js/csv.js';
@@ -248,6 +248,17 @@ test('dailySummary 加總當天的折扣，作廢的交易不算', () => {
   assert.equal(summary[0].discount, 250);
   assert.equal(summary[0].total, 700 + 750);
   assert.equal(summary[0].voidTotal, 800);
+});
+
+test('periodSummary：好幾天合成一份，各項等於每一天加起來；不會動到原本的交易', () => {
+  const sales = [SALE_3_VOID, SALE_2, SALE_1];
+  const days = dailySummary(sales);
+  const all = periodSummary(sales);
+  assert.ok(days.length > 1);
+  for (const key of ['count', 'qty', 'total', 'voidCount', 'voidTotal', 'discount']) assert.equal(all[key], days.reduce((n, d) => n + d[key], 0), key);
+  for (const m of Object.keys(all.byMethod)) assert.equal(all.byMethod[m], days.reduce((n, d) => n + d.byMethod[m], 0), m);
+  assert.deepEqual(dailySummary(sales), days);
+  assert.equal(periodSummary([]), undefined);
 });
 
 test('dailySummary 沒有交易時回空陣列', () => {

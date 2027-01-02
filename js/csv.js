@@ -222,6 +222,11 @@ export function dailySummary(sales) {
   return Object.keys(byDay).sort().map(function (k) { return byDay[k]; });
 }
 
+// 整段期間合成一份，欄位和一天的一樣；沒有零售交易是 undefined。
+export function periodSummary(sales) {
+  return dailySummary(sales.map(function (s) { return Object.assign({}, s, { day: '' }); }))[0];
+}
+
 export function dailySummaryCsv(sales) {
   const days = dailySummary(sales);
   // 以前的付款方式：匯出的期間裡有金額才列出那一欄，這樣各欄加起來一定等於營業額。

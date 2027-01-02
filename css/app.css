@@ -1039,6 +1039,8 @@ html:not([data-ready]) #app { visibility: hidden; }
 .row-price { display: block; font-size: 25px; line-height: 1.2; }
 .row-stock { display: block; font-size: 13px; color: var(--ink-soft); }
 .row-stock.out { color: var(--alert); font-weight: 700; }
+.rows-day { display: flex; justify-content: space-between; padding: 8px 14px; background: var(--paper-shade); color: var(--ink-soft); font-size: 15px; }
+.rows-day b { color: var(--ink); }
 .rows-more { padding: 12px 14px; color: var(--ink-soft); font-size: 15px; }
 
 .import-file { color: var(--ink-soft); font-size: 14px; word-break: break-all; }
@@ -1049,19 +1051,26 @@ html:not([data-ready]) #app { visibility: hidden; }
 
 /* ---------- 紀錄 ---------- */
 
-.day-nav { display: flex; align-items: center; margin-bottom: 10px; }
-.day-nav .btn { flex: none; padding: 0 12px; }
-.daybox {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 44px;
-  margin: 0 8px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 4px;
-  background: var(--paper);
-  color: var(--ink);
-}
+.date-title { margin: 0 0 4px; color: var(--stem); font-size: 14px; }
+.dates { margin-bottom: 10px; }
+.date-kinds { display: flex; }
+.date-kinds button { flex: 1 1 0; min-width: 0; min-height: 44px; padding: 0; border: 1px solid var(--leaf-line); border-radius: 999px; background: transparent; color: #fff; font-size: 16px; white-space: nowrap; }
+.date-kinds button + button { margin-left: 6px; }
+.date-kinds button[aria-pressed="true"] { border-color: var(--sticker); background: var(--sticker); color: var(--ink); font-weight: 700; }
+.date-line { display: flex; align-items: center; min-height: 44px; margin-top: 8px; color: #fff; }
+.date-line .btn { flex: none; width: 52px; min-height: 44px; padding: 0; font-size: 24px; line-height: 1; }
+.date-text { flex: 1; min-width: 0; padding: 0 6px; font-size: 18px; font-weight: 700; text-align: center; }
+.date-cal { margin-top: 10px; padding: 8px; border-radius: 4px; background: var(--paper); color: var(--ink); }
+.date-cal button { border: 0; border-radius: 6px; background: transparent; color: inherit; font-size: 17px; }
+.date-cal button:disabled { opacity: .3; }
+.date-month { display: flex; align-items: center; justify-content: space-between; font-size: 18px; }
+.date-month button { width: 52px; height: 44px; font-size: 24px; line-height: 1; }
+.date-grid { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 3px; text-align: center; }
+.date-grid small { padding: 2px 0 4px; color: var(--ink-soft); font-size: 13px; }
+.date-grid button { min-width: 0; height: 42px; padding: 0; }
+.date-grid .in { border-radius: 0; background: #FFF0B8; }
+.date-grid .end { background: var(--sticker); font-weight: 700; }
+.date-tip { margin: 6px 0 2px; color: var(--ink-soft); font-size: 14px; text-align: center; }
 
 .summary-main { display: flex; align-items: baseline; justify-content: space-between; }
 .summary-main b { font-size: 46px; line-height: 1.1; }
@@ -1210,7 +1219,7 @@ html:not([data-ready]) #app { visibility: hidden; }
   #btnPick + .btn { margin-left: 0; }
 
   .sheet-view { padding: 2px 20px 24px; }
-  .sheet-view > .sheet, .sheet-view > .view-head, .sheet-view > .chips, .sheet-view > .view-foot, .sheet-view > .day-nav, #salesWsPane > .ws-bar { max-width: 760px; }
+  .sheet-view > .sheet, .sheet-view > .view-head, .sheet-view > .chips, .sheet-view > .view-foot, .dates { max-width: 760px; }
   #toasts { bottom: 24px; left: 116px; }
 }
 

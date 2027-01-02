@@ -120,19 +120,8 @@
           <button type="button" data-filter="asking" aria-pressed="false">請款中</button>
           <button type="button" data-filter="paid" aria-pressed="false">已結清</button>
         </div>
-        <div class="ws-bar">
-          <label>出貨、退貨日期<select id="wsDate">
-            <option value="all">全部日期</option>
-            <option value="today">今天</option>
-            <option value="month">本月</option>
-            <option value="last">上個月</option>
-            <option value="custom">自己選日期</option>
-          </select></label>
-        </div>
-        <div id="wsCustom" class="ws-bar" hidden>
-          <label>從<input id="wsFrom" type="date"></label>
-          <label>到<input id="wsTo" type="date"></label>
-        </div>
+        <p class="date-title">出貨、退貨日期</p>
+        <div id="wsDates" class="dates"></div>
         <div class="sheet">
           <div class="summary-main"><span>未結清 <span id="wsOwedCount">0 筆</span></span><b id="wsOwed" class="num">$0</b></div>
           <p id="wsOwedParts" class="ws-parts" hidden></p>
@@ -148,12 +137,7 @@
         <button type="button" data-who="all" aria-pressed="false">各台</button>
       </div>
       <p id="salesTodayOnly" class="note leaf-note cashier-only"></p>
-      <div class="day-nav admin-only">
-        <button id="btnDayPrev" type="button" class="btn on-leaf">前一天</button>
-        <input id="salesDay" class="daybox" type="date" aria-label="日期" required>
-        <button id="btnDayNext" type="button" class="btn on-leaf">後一天</button>
-        <button id="btnDayToday" type="button" class="btn on-leaf quiet">今天</button>
-      </div>
+      <div id="salesDates" class="dates admin-only"></div>
       <div class="sheet">
         <div class="summary-main"><span>營業額</span><b id="sumTotal" class="num">$0</b></div>
         <div class="summary-facts">
@@ -418,8 +402,8 @@
             <li>店面庫存：這一頁的「公司名單」按「管理」，點公司名稱，就看得到它每個品項出貨、退貨各幾個，店面還有幾個。店面庫存是出貨減退貨，店家賣掉的還沒有扣；作廢的單和「自訂品項」不算。</li>
             <li>同一頁最上面可以看出賣得好不好：退貨率越高、越久沒出貨，通常賣得越差。退貨率和每月賣出都以金額為主，高單價的影響比較大；下面的小字是照件數算的。金額照每張單上的單價。「估計每月賣出」是當作再次補貨時前面的貨大致賣完了，用出貨減退貨推估的；店裡還剩很多就先補貨，會估得偏高。出貨滿 3 天、前後滿 28 天才會估。</li>
             <li>公司的地區：新增、修改公司時選縣市，可以不選。名單和選公司的選單會照地區分組，由北到南；名單上方可以只看一個地區。</li>
-            <li>切到批發時，「紀錄」列的是各公司的出貨、退貨，可以搜尋公司，也可以只看一種狀態（「未結清」是待請款、請款中加上未結清的退貨），或用日期選單只看今天、本月、上個月，或自己選從哪天到哪天；日期是出貨、退貨時選的那一天。最上面是列出來的這些還沒結清的總額（出貨減掉退貨）。</li>
-            <li>切到零售時，「紀錄」只有零售，看不到公司。最上面的「今日」和匯出的「每日彙總」也都只算零售。</li>
+            <li>切到批發時，「紀錄」列的是各公司的出貨、退貨，可以搜尋公司，也可以只看一種狀態（「未結清」是待請款、請款中加上未結清的退貨），或按日期的按鈕只看今天、本月、上個月；按「自選」會出現月曆，點開始和結束兩天。日期是出貨、退貨時選的那一天。最上面是列出來的這些還沒結清的總額（出貨減掉退貨）。</li>
+            <li>切到零售時，「紀錄」只有零售，看不到公司。上面按一下就能看今天、昨天、本月、上個月，左右的箭頭換前一天、後一天（看整個月時是換月）；按「自選」會出現月曆，點開始和結束兩天，只看一天就點一下。看好幾天的時候，最上面是整段期間的合計，清單照日期分開，每一天也有合計。最上面的「今日」和匯出的「每日彙總」也都只算零售。</li>
             <li>連結多台共用之後，試算表「商品」分頁的「牌價」右邊會多出每家公司一欄，可以整批填專案價；填完一樣要按「把修改送到各台」。</li>
           </ul>
         </details>

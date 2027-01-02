@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   startHarness, PHONE, TOTE, POUCH, COASTER, ready, seedSales,
-  scan, dbSales, dbProducts, waitText, waitCount, waitVisible, waitHidden, noErrors
+  scan, dbSales, dbProducts, waitText, waitCount, waitVisible, waitHidden, noErrors, pickDays
 } from './helpers.mjs';
 
 let h;
@@ -147,23 +147,29 @@ test('已作廢的交易明細標示作廢，且不能再作廢', async () => {
   assert.equal(await page.locator('#btnSaleVoid').isVisible(), false);
 });
 
-test('切到前一天顯示沒有交易，按「今天」回來', async () => {
+const prevDay = (page) => page.locator('#salesDates [data-step="-1"]').click();
+const pressed = (page) => page.locator('#salesDates .date-kinds [aria-pressed="true"]').allTextContents();
+
+test('切到前一天顯示沒有交易，按鈕跟著換成「昨天」，按「今天」回來', async () => {
   const page = await h.open(PHONE, ALL);
   await sell(page, [POUCH.barcode]);
   await openSales(page);
   await waitCount(page, '#salesList .row', 1);
-  const today = await page.locator('#salesDay').inputValue();
-  assert.match(today, /^\d{4}-\d{2}-\d{2}$/);
-  assert.equal(await page.locator('#btnDayNext').isDisabled(), true);
-  await page.locator('#btnDayPrev').click();
+  const today = await page.locator('#salesDates .date-text').textContent();
+  assert.match(today, /^\d+ 月 \d+ 日 週.$/);
+  const next = page.locator('#salesDates [data-step="1"]');
+  assert.deepEqual([await pressed(page), await next.isDisabled()], [['今天'], true]);
+  await prevDay(page);
   await waitCount(page, '#salesList .row', 0);
   await waitVisible(page, '#salesEmpty');
   await waitText(page, '#sumTotal', '$0');
-  assert.notEqual(await page.locator('#salesDay').inputValue(), today);
-  assert.equal(await page.locator('#btnDayNext').isDisabled(), false);
-  await page.locator('#btnDayToday').click();
+  assert.notEqual(await page.locator('#salesDates .date-text').textContent(), today);
+  assert.deepEqual([await pressed(page), await next.isDisabled()], [['昨天'], false]);
+  await prevDay(page);
+  assert.deepEqual(await pressed(page), ['自選']);
+  await page.locator('#salesDates [data-date="today"]').click();
   await waitCount(page, '#salesList .row', 1);
-  assert.equal(await page.locator('#salesDay').inputValue(), today);
+  await waitText(page, '#salesDates .date-text', today);
 });
 
 test('可查看過去某一天的交易', async () => {
@@ -180,11 +186,79 @@ test('可查看過去某一天的交易', async () => {
   await waitText(page, '#todayTotal', '$0');
   await openSales(page);
   await waitCount(page, '#salesList .row', 0);
-  await page.locator('#btnDayPrev').click();
-  await page.locator('#btnDayPrev').click();
-  await page.locator('#btnDayPrev').click();
+  await prevDay(page);
+  await prevDay(page);
+  await prevDay(page);
   await waitCount(page, '#salesList .row', 1);
   await waitText(page, '#sumTotal', '$880');
+});
+
+test('零售的紀錄選日期區間：整段期間的合計，清單照日期分開；超過 200 筆只列 200 筆，合計照算；切回看一天就和原本一樣', async () => {
+  const page = await h.open(PHONE, ALL, process.env.SHOTS ? { deviceScaleFactor: 2 } : {});
+  await page.evaluate(async ({ tote, pouch }) => {
+    const store = await (await import('./js/store.js')).openStore();
+    const core = await import('./js/core.js');
+    const sell = (p, day, clock, payMethod) => store.createSale({ cart: core.addProduct(core.emptyCart(), p), payMethod, paid: 1000, time: new Date(day + 'T' + clock).getTime() });
+    await sell(tote, '2026-11-30', '10:00', '現金');
+    await sell(pouch, '2026-12-01', '11:00', '現金');
+    await sell(tote, '2026-12-01', '15:00', '轉帳');
+    await sell(tote, '2026-12-03', '09:30', '現金');
+    await store.voidSale((await sell(pouch, '2026-12-03', '12:00', '現金')).id, Date.now());
+    await store.saveVendor({ id: 'v1', name: '阿明商行' }, 1);
+    await store.createSale({ cart: core.addProduct(core.emptyCart(), tote), time: new Date('2026-12-02T10:00').getTime(), wholesale: { vendorId: 'v1', vendorName: '阿明商行', shipDay: '2026-12-02' } });
+  }, { tote: TOTE, pouch: POUCH });
+  await openSales(page);
+  const shot = async (name) => { if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/' + name + '.png' }); };
+  const date = (kind) => page.locator('#salesDates [data-date="' + kind + '"]').click();
+  await waitHidden(page, '#salesDates .date-cal');
+  await waitCount(page, '.rows-day', 0);
+  await shot('零售今天');
+  await date('custom');
+  await waitVisible(page, '#salesDates .date-cal');
+  assert.equal(await page.locator('#salesDates [data-month="1"]').isDisabled(), true, '零售不能翻到以後');
+  await pickDays(page, '#salesDates', '2026-12-03', '2026-12-01');     // 先點後面那一天也可以
+  assert.deepEqual([await pressed(page), await page.locator('#salesDates .date-grid .in').allTextContents()], [['自選'], ['2']]);
+  assert.match(await page.locator('#salesDates .date-text').textContent(), /12 月 1 日 – 12 月 3 日，3 天$/);
+  await waitHidden(page, '#salesDates [data-step="-1"]');
+  await waitText(page, '#sumTotal', '$1,580');
+  await waitText(page, '#sumCount', '3 筆');
+  await waitText(page, '#sumVoid', '1 筆');
+  await waitText(page, '#sumMethods', '現金 $1,230轉帳 $350');
+  assert.deepEqual(await page.locator('.rows-day').allTextContents(), ['2026-12-03，1 筆 $350', '2026-12-01，2 筆 $1,230'], '批發那天不列');
+  assert.deepEqual(await page.locator('#salesList .row-price').allTextContents(), ['$880', '$350', '$350', '$880']);
+  await shot('零售自選');
+  await date('custom');                                  // 再按一次收起月曆，日期留著
+  await waitHidden(page, '#salesDates .date-cal');
+  await waitText(page, '#sumTotal', '$1,580');
+  await shot('零售區間');
+  await page.locator('#salesList .row-main').last().click();
+  await waitVisible(page, '#dlgSale');
+  await waitText(page, '#saleTotal', '$880');
+  await page.locator('#btnSaleClose').click();
+  await date('custom');
+  await pickDays(page, '#salesDates', '2026-11-01', '2026-11-30');     // 剛好一個月：箭頭換月
+  await waitText(page, '#sumTotal', '$350');
+  await waitText(page, '#salesDates .date-tip', '點開始和結束兩天。');
+  await date('custom');
+  await page.locator('#salesDates [data-step="1"]').click();
+  await waitText(page, '#sumTotal', '$1,580');
+
+  await page.evaluate(async (tote) => {
+    const store = await (await import('./js/store.js')).openStore();
+    const core = await import('./js/core.js');
+    for (let n = 0; n < 200; n++) await store.createSale({ cart: core.addProduct(core.emptyCart(), tote), payMethod: '現金', paid: 1000, time: new Date('2026-10-01T10:00').getTime() + n * 1000 });
+  }, TOTE);
+  await date('custom');
+  await pickDays(page, '#salesDates', '2026-10-01', '2026-12-31');
+  await waitText(page, '#sumCount', '204 筆');
+  await waitCount(page, '#salesList .row', 200);
+  await waitText(page, '.rows-more', '還有 5 筆沒列出，合計有算進去。請把日期選短一點。');
+  await pickDays(page, '#salesDates', '2026-09-01', '2026-09-02');
+  await waitText(page, '#salesEmpty', '這段期間沒有零售交易。');
+  await date('today');
+  await waitHidden(page, '#salesDates .date-cal');
+  await waitText(page, '#salesEmpty', '這一天沒有零售交易。');
+  noErrors(page);
 });
 
 test('點頁首的今日金額會切到紀錄頁', async () => {

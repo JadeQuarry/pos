@@ -3,7 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   startHarness, PHONE, TABLET, TOTE, POUCH, COASTER, B2G1, marked, ready,
-  scan, tapPad, seedPromos, dbSales, dbProducts, waitText, waitCount, waitVisible, waitHidden, noErrors
+  scan, tapPad, seedPromos, dbSales, dbProducts, waitText, waitCount, waitVisible, waitHidden, noErrors, pickDays
 } from './helpers.mjs';
 
 let h;
@@ -663,23 +663,24 @@ test('退貨：選商品按「退貨」自己記一張單，庫存加回來、�
   await shot(page, '紀錄');
   // 照出貨、退貨時選的日期篩選，未結清的總額跟著變。
   const only = async (kind, rows, owed) => {
-    await page.locator('#wsDate').selectOption(kind);
+    await page.locator('#wsDates [data-date="' + kind + '"]').click();
     await waitText(page, '#wsOwed', owed);
     assert.deepEqual(await rowsOf(page, '.row-ship'), rows);
   };
-  await waitHidden(page, '#wsCustom');
+  await waitHidden(page, '#wsDates .date-cal');
+  await waitHidden(page, '#wsDates .date-line');         // 「全部」沒有前後
   await only('today', ['退貨 ' + today], '−$400');
-  await page.locator('#wsDate').selectOption('custom');
-  await waitVisible(page, '#wsCustom');
-  await page.locator('#wsFrom').fill('2026-12-20');
-  await page.locator('#wsTo').fill('2026-12-25');
+  await page.locator('#wsDates [data-date="custom"]').click();
+  await waitVisible(page, '#wsDates .date-cal');
+  assert.equal(await page.locator('#wsDates [data-month="1"]').isDisabled(), false, '出貨日可以選以後的');
+  await pickDays(page, '#wsDates', '2026-12-20', '2026-12-25');
   await waitText(page, '#wsOwed', '$780');
   assert.deepEqual(await rowsOf(page, '.row-ship'), ['出貨 2026-12-25']);
   await shot(page, '篩選日期');
-  await page.locator('#wsTo').fill('2026-12-24');
+  await pickDays(page, '#wsDates', '2026-12-20', '2026-12-24');
   await waitText(page, '#wsEmpty', '沒有符合的紀錄。');
   await only('all', ['退貨 ' + today, '出貨 2026-12-25'], '$380');
-  await waitHidden(page, '#wsCustom');
+  await waitHidden(page, '#wsDates .date-cal');
   await stageAt(page).selectOption('paid');
   await lastToast(page, '「阿明商行」退貨 $400 已結清');
   await waitText(page, '#wsOwed', '$780');
