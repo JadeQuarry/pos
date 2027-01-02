@@ -109,7 +109,7 @@ export function initPayDialog(ctx) {
     btnPrice.disabled = busy;
   }
 
-  // 應收的金額；有優惠或折讓時劃掉原價，下面寫各折了多少。
+  // 應收的金額；有優惠或折讓時劃掉原價，下面寫原價多少、各折了多少。
   function showTotal() {
     const pricing = priceCart(cart, promoIn.promo, promoIn.markedIds, cut);
     total = pricing.total;
@@ -122,7 +122,8 @@ export function initPayDialog(ctx) {
     if (old) was.appendChild(old);
     was.classList.toggle('long', pricing.subtotal >= 100000);
     const promoOff = pricing.discount - pricing.cut;
-    const say = over ? ['不能比 ' + money(total) + ' 高'] : [
+    const say = over ? ['不能比原本的 ' + money(total) + ' 高'] : [
+      old ? '原價 ' + money(pricing.subtotal) : '',
       promoOff > 0 ? pricing.promo.name + ' \u2212' + money(promoOff) : '',
       pricing.cut > 0 ? '折讓 \u2212' + money(pricing.cut) : ''
     ].filter(Boolean);
@@ -134,6 +135,19 @@ export function initPayDialog(ctx) {
       if (i > 0) note.appendChild(document.createTextNode(' '));
       note.appendChild(h('span', { text: text }));
     });
+  }
+
+  // 改價以後，兩格下面那行字會變長（原價、優惠、折讓），窄手機可能變成兩行。
+  // 一打開就照最長的樣子留好高度，數字鍵才不會在打到一半時往下跑。
+  function reserveNote() {
+    const box = $('#payNote').parentNode;
+    const now = cut;
+    box.style.minHeight = '';
+    cut = total + cut;
+    showTotal();
+    box.style.minHeight = box.offsetHeight + 'px';
+    cut = now;
+    showTotal();
   }
 
   function showForm() {
@@ -163,6 +177,7 @@ export function initPayDialog(ctx) {
     showForm();
     update();
     openDialog(dlg);
+    reserveNote();
   }
 
   async function complete() {
