@@ -787,14 +787,24 @@ html:not([data-ready]) #app { visibility: hidden; }
 .amount-row b { font-size: 32px; line-height: 1.2; }
 .amount-total b { font-size: 46px; line-height: 1.1; }
 .amount-change { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--rule); }
-.pay-cut { margin-left: 8px; }
 .amount-small { color: var(--ink-soft); }
 .amount-small b { color: var(--ink); font-size: 21px; }
-.pay-note { margin: -2px 0 6px; text-align: right; color: var(--ink-soft); font-size: 15px; }
+.pay-note { margin: 0; line-height: 22px; text-align: right; color: var(--ink-soft); font-size: 15px; }
 .pay-note span + span { margin-left: 10px; }
+.pay-note.bad { color: var(--alert); font-weight: 700; }
+/* 固定留一行：打成交價時才多出來的話，數字鍵會往下跑。 */
+.pay-note-box { min-height: 30px; padding: 2px 0 6px; }
+/* 應收、實收都能點，黃框的是數字鍵現在打的那一格。 */
+.pay-field { width: 100%; align-items: center; padding: 0 10px; border: 2px solid transparent; border-radius: 6px; background: none; text-align: left; }
+#btnPayPrice { border-color: var(--rule); }
+.pay-field[aria-pressed="true"], #btnPayPrice[aria-pressed="true"] { border-color: var(--sticker); background: rgba(255, 210, 63, .12); }
+.pay-field small { margin-left: 4px; color: var(--ink-soft); font-size: 15px; }
 .amount-change b.short { color: var(--alert); }
 /* 結帳時選的不是現金：實收、數字鍵、找零那一塊留著（視窗大小不變，下面的按鍵才不會跑掉），但變淡、不能按。 */
 #payCash.off { opacity: .38; pointer-events: none; }
+/* 正在打成交價：數字鍵要能按，其他的照樣變淡。 */
+#payCash.off.price { opacity: 1; pointer-events: auto; }
+#payCash.off.price > :not(#payPad) { opacity: .38; pointer-events: none; }
 
 .segments { display: flex; margin: 8px 0 10px; border: 1px solid var(--ink); border-radius: 4px; overflow: hidden; }
 .segments button {
@@ -857,7 +867,6 @@ html:not([data-ready]) #app { visibility: hidden; }
   color: var(--ink-soft);
 }
 .pad-value { padding: 0 4px 10px; text-align: right; font-size: 50px; line-height: 1.1; }
-.pad-note { margin: -4px 4px 10px; text-align: right; font-size: 20px; }
 
 .pay-done { text-align: center; }
 .done-no { color: var(--ink-soft); }
