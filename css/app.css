@@ -785,7 +785,6 @@ html:not([data-ready]) #app { visibility: hidden; }
 
 .amount-row { display: flex; align-items: baseline; justify-content: space-between; padding: 2px 0; }
 .amount-row b { font-size: 32px; line-height: 1.2; }
-.amount-total b { font-size: 46px; line-height: 1.1; }
 .amount-change { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--rule); }
 .amount-small { color: var(--ink-soft); }
 .amount-small b { color: var(--ink); font-size: 21px; }
@@ -794,16 +793,19 @@ html:not([data-ready]) #app { visibility: hidden; }
 .pay-note.bad { color: var(--alert); font-weight: 700; }
 /* 固定留一行：打成交價時才多出來的話，數字鍵會往下跑。 */
 .pay-note-box { min-height: 30px; padding: 2px 0 6px; }
-/* 要收、客人給都能點，黃框的是數字鍵現在打的那一格。 */
-.pay-field { width: 100%; align-items: center; padding: 0 10px; border: 2px solid transparent; border-radius: 6px; background: none; text-align: left; }
-#btnPayPrice { border-color: var(--rule); }
-.pay-field[aria-pressed="true"], #btnPayPrice[aria-pressed="true"] { border-color: var(--sticker); background: rgba(255, 210, 63, .12); }
+/* 應收、實收左右並排，兩個金額一眼就能比；都能點，黃框的是數字鍵現在打的那一格。 */
+.pay-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pay-field { display: block; min-width: 0; padding: 4px 10px; border: 2px solid var(--rule); border-radius: 6px; background: none; text-align: left; }
+.pay-field span { display: block; }
+.pay-field b { display: block; font-size: 40px; line-height: 1.1; text-align: right; }
+.pay-field b.long { font-size: 27px; line-height: 44px; }
+.pay-field[aria-pressed="true"] { border-color: var(--sticker); background: rgba(255, 210, 63, .12); }
 .amount-change b.short { color: var(--alert); }
-/* 結帳時選的不是現金：客人給、數字鍵、找零那一塊留著（視窗大小不變，下面的按鍵才不會跑掉），但變淡、不能按。 */
-#payCash.off { opacity: .38; pointer-events: none; }
+/* 結帳時選的不是現金：實收、數字鍵、找零那一塊留著（視窗大小不變，下面的按鍵才不會跑掉），但變淡、不能按。 */
+#payCash.off, #btnPayPaid.off { opacity: .38; pointer-events: none; }
 /* 正在打成交價：數字鍵要能按，其他的照樣變淡。 */
 #payCash.off.price { opacity: 1; pointer-events: auto; }
-/* 改價的時候只留要收和數字鍵，其他的變淡、不能按；找零先藏起來，位置留著，按鍵才不會跑掉。 */
+/* 改價的時候只留應收和數字鍵，其他的變淡、不能按；找零先藏起來，位置留著，按鍵才不會跑掉。 */
 .pricing #payMethods, .pricing #btnPayPaid, .pricing #payQuick { opacity: .3; pointer-events: none; }
 .pricing .amount-change { visibility: hidden; }
 #btnPayDone { min-width: 104px; }
@@ -1232,7 +1234,8 @@ html:not([data-ready]) #app { visibility: hidden; }
   .dlg-title { margin-bottom: 6px; }
   .dlg-actions { padding-top: 8px; }
   .dlg-actions .btn { min-height: 46px; }
-  .amount-total b { font-size: 38px; }
+  .pay-field b { font-size: 36px; }
+  .pay-field b.long { font-size: 27px; line-height: 39.6px; }
   .amount-row b { line-height: 1.1; }
   .segments { margin: 4px 0 6px; }
   .segments button { min-height: 40px; }

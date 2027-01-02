@@ -11,12 +11,12 @@ const shot = (page, name) => process.env.SHOTS ? page.screenshot({ path: process
 // 數字鍵在畫面上的位置：打的時候不能跑掉。
 const padTop = async (page) => (await page.locator('#payPad').boundingBox()).y;
 
-test('點要收打成交價：折讓、找零自己算，紀錄寫原價和折讓多少', async () => {
+test('點應收打成交價：折讓、找零自己算，紀錄寫原價和折讓多少', async () => {
   const page = await h.open(PHONE, [TOTE, COASTER]);
   await scan(page, TOTE.barcode);
   await page.locator('#btnPay').click();
   await waitVisible(page, '#dlgPay');
-  await waitText(page, '#payChange', '$0');   // 還沒打客人給多少，不先說還差
+  await waitText(page, '#payChange', '$0');   // 還沒打實收，不先說還差
   await shot(page, '1');
   const top = await padTop(page);
   await page.locator('#btnPayPrice').click();
@@ -78,6 +78,13 @@ test('優惠折完再減；關掉結帳視窗，折讓就歸零；轉帳也能�
   await page.locator('#btnPayDone').click();
   assert.equal(await page.locator('#payMethods [aria-pressed="true"]').textContent(), '轉帳');
   await waitText(page, '#payPaid', '$300');
+  // 打到最大的金額也放得下，數字鍵不會跑掉。
+  await page.locator('#payMethods [data-method="現金"]').click();
+  const top = await padTop(page);
+  await tapPad(page, '#payPad', '9999999');
+  await waitText(page, '#payPaid', '$9,999,999');
+  assert.ok(await page.locator('#payPaid').evaluate((el) => el.scrollWidth <= el.clientWidth), '金額不能超出那一格');
+  assert.equal(await padTop(page), top);
   await page.locator('#btnPayCancel').click();
   await page.locator('#btnPay').click();
   await waitText(page, '#payTotal', '$315');

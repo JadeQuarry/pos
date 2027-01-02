@@ -1358,17 +1358,20 @@ test('選轉帳、LINE Pay、台灣Pay：結帳視窗和選現金時一樣大，
     await scan(page, POUCH.barcode);
     await page.locator('#btnPay').click();
     await waitVisible(page, '#dlgPay');
+    // 應收、實收左右並排，一樣大。
+    const [due, got] = await page.evaluate(() => ['#btnPayPrice', '#btnPayPaid'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return { x: r.left, right: r.right, y: r.top, w: Math.round(r.width), h: r.height }; }));
+    assert.deepEqual([due.y, due.w, due.h, due.right < got.x], [got.y, got.w, got.h, true]);
     // 現金、還沒輸入：先寫 $0，不出現紅字。
     await waitText(page, '#payChange', '$0');
     const cash = await payLayout(page);
-    assert.deepEqual([cash.faded, cash.usable, cash.keys, cash.short, cash.inView], [1, 17, 17, false, true]);
+    assert.deepEqual([cash.faded, cash.usable, cash.keys, cash.short, cash.inView], [1, 16, 16, false, true]);
     for (const m of ['轉帳', 'LINE Pay', '台灣Pay']) {
       await page.locator('#payMethods [data-method="' + m + '"]').click();
       await page.waitForFunction(() => document.querySelector('#payCash').classList.contains('off'));
       const other = await payLayout(page);
       assert.deepEqual([other.dialog, other.cancel, other.done, other.pad], [cash.dialog, cash.cancel, cash.done, cash.pad], vp.width + ' ' + m + '：視窗與按鍵的位置、大小都不變');
       assert.ok(other.faded > 0.2 && other.faded < 0.6, m + '：那一塊要變淡（' + other.faded + '）');
-      assert.deepEqual([other.usable, other.keys, other.inView], [0, 17, true], m + '：17 顆鍵都還在，但都不能按');
+      assert.deepEqual([other.usable, other.keys, other.inView], [0, 16, true], m + '：16 顆鍵都還在，但都不能按');
       // 不是收現金：實收就是應收的金額、沒有找零；不會留著紅色的「還差」。
       await waitText(page, '#payPaid', '$880');
       await waitText(page, '#payChange', '$0');
@@ -1383,7 +1386,7 @@ test('選轉帳、LINE Pay、台灣Pay：結帳視窗和選現金時一樣大，
     await page.locator('#payMethods [data-method="現金"]').click();
     await waitText(page, '#payChange', '$0');
     const back = await payLayout(page);
-    assert.deepEqual([back.dialog, back.done, back.faded, back.usable, back.short], [cash.dialog, cash.done, 1, 17, false]);
+    assert.deepEqual([back.dialog, back.done, back.faded, back.usable, back.short], [cash.dialog, cash.done, 1, 16, false]);
     noErrors(page);
   }
 });
@@ -1416,7 +1419,7 @@ test('現金打到一半改成轉帳再改回來：打過的金額還在；改�
   await waitVisible(page, '#dlgPay');
   await waitText(page, '#payPaid', '$0');
   const again = await payLayout(page);
-  assert.deepEqual([again.faded, again.usable], [1, 17]);
+  assert.deepEqual([again.faded, again.usable], [1, 16]);
   assert.equal(await page.locator('#payMethods [aria-pressed="true"]').textContent(), '現金');
   noErrors(page);
 });

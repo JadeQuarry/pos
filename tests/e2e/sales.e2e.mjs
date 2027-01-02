@@ -94,7 +94,7 @@ test('點一筆交易可看明細：品項、合計、實收與找零', async ()
   await waitText(page, '#saleItems li:nth-child(1) .item-calc', '$350 × 2');
   await waitText(page, '#saleItems li:nth-child(1) .item-subtotal', '$700');
   await waitText(page, '#saleTotal', '$1,580');
-  await waitText(page, '#salePay', '現金 客人給 $2,000 找零 $420');
+  await waitText(page, '#salePay', '現金 實收 $2,000 找零 $420');
   await page.locator('#btnSaleClose').click();
   await waitHidden(page, '#dlgSale');
 });
