@@ -275,11 +275,11 @@ function makeStore(db) {
     // 配發當日流水號、寫入交易、扣庫存，三件事同進同退。
     // input.wholesale：批發才有，內容見 core.js 的 buildSale；批發不套用優惠。退貨單的數量是負的，扣庫存就變成加回去。
     // input：{ cart, payMethod, paid, time, promo, markedIds, cut, loc, deviceName }（deviceName：這台當下的名稱，記下是哪一台結帳的）
-    // cut：結帳時另外減多少（可省略），只有管理、零售可以用。
+    // cut：結帳時另外減多少（可省略），只有零售可以用。
     // promo 是目前開著的優惠（沒有就省略），markedIds 是標記了它的商品編號；折扣在這裡重算，不信任畫面傳來的金額。
     createSale: function (input) {
-      // 收銀只能零售，也不能自己打金額（自訂品項、改過的單價）。
-      if (cashier && (input.wholesale || input.cut || input.cart.lines.some(function (l) { return !l.productId || l.fixed; }))) return Promise.reject(denied());
+      // 收銀只能零售，也不能自己打金額（自訂品項、改過的單價）；折讓可以（cut）。
+      if (cashier && (input.wholesale || input.cart.lines.some(function (l) { return !l.productId || l.fixed; }))) return Promise.reject(denied());
       return write(async function (tx) {
         const meta = tx.objectStore('meta');
         const seqKey = 'seq:' + dayKey(input.time);

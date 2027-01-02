@@ -58,11 +58,13 @@ test('存進紀錄：營業額照實收，找零照減完的算；沒有折讓�
   assert.deepEqual(detail.slice(1, 3).map((r) => r[detail[0].indexOf('優惠')]), ['', '買一送一']);
 });
 
-test('減得比總額多、不是整數的不存；收銀不能折讓', async () => {
+test('減得比總額多、不是整數的不存；收銀也能折讓，批發不行', async () => {
   const store = await fresh();
   const input = { cart, payMethod: '轉帳', paid: null, time: T };
   for (const cut of [441, -1, 1.5]) await assert.rejects(store.createSale(Object.assign({ cut }, input)));
   assert.equal((await store.createSale(Object.assign({ cut: 440 }, input))).total, 0);
+  const wholesale = { vendorId: 'v1', vendorName: '阿明商行', shipDay: '2026-12-29' };
+  await assert.rejects(store.createSale(Object.assign({ cut: 1, wholesale }, input)));
   store.setRole('cashier');
-  await assert.rejects(store.createSale(Object.assign({ cut: 1 }, input)));
+  assert.equal((await store.createSale(Object.assign({ cut: 40 }, input))).total, 400);
 });

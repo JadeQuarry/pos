@@ -13,7 +13,7 @@ export function initPayDialog(ctx) {
   let cart = null;
   let promoIn = { promo: null, markedIds: {} };   // 開啟結帳視窗當下的優惠，畫面與寫入都用這一份
   let total = 0;
-  let cut = 0;             // 零售被殺價，另外減多少（只有管理可以）
+  let cut = 0;             // 零售被殺價，另外減多少
   let method = '現金';
   let busy = false;
   let finished = false;
