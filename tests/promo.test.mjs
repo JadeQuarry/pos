@@ -198,7 +198,7 @@ test('沒有開優惠：折扣為 0，promo 為 null', () => {
 
 test('空清單', () => {
   assert.deepEqual(priceCart({ lines: [] }, B2G1, {}), {
-    subtotal: 0, discount: 0, total: 0, qty: 0, count: 0,
+    subtotal: 0, discount: 0, cut: 0, total: 0, qty: 0, count: 0,
     promo: { id: 'p1', name: '買二送一', type: 'bxgy', text: '買 2 送 1' }, lines: []
   });
 });

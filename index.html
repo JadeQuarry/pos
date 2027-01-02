@@ -374,6 +374,7 @@
             <li class="admin-only">想把常賣的商品放前面：在「選商品」按「調整位置」，按住商品拖到想放的位置，排好後按「排好了」。常用款固定在最前面，位置是在常用款之間、其他商品之間各自排。排好的位置，連結的每一台裝置都一樣；之後新增的商品排在最後面；按「照品名排」可以排回原樣。</li>
             <li class="admin-only">想自己貼標籤的話，建檔時按「自動產生」會給一組店內條碼，再用標籤機印出來即可。</li>
             <li class="admin-only">臨時的客製品項用「自訂品項」，直接輸入金額。</li>
+            <li class="admin-only">零售被殺價：按「結帳」，點「應收」旁邊的「折讓」，打要減多少，會從整筆的總額扣掉。紀錄會寫原價和減了多少，營業額照實際收的金額算。打錯了再點一次「折讓」重打，打 0 就是不減。</li>
           </ul>
         </details>
         <details id="promoHelp" class="admin-only">
@@ -420,7 +421,7 @@
             <li>第一次要在電腦上做一次 Google 設定（約 5 分鐘）：建一份試算表、貼上小程式、部署。步驟見 <a href="https://github.com/JadeQuarry/pos/blob/main/docs/Google%E8%A8%AD%E5%AE%9A%E6%AD%A5%E9%A9%9F.md" target="_blank" rel="noopener">Google 設定步驟</a>（要有網路）。</li>
             <li>設定好之後，從試算表的選單「POS 共用 → 顯示連結碼」開啟 POS，先替這台取個名稱，再按「申請連結」。</li>
             <li>每一台都要擁有人核准：申請之後，這台會顯示四位數的核對碼。擁有人打開那份 Google 試算表的「裝置-POS」分頁，找到同一個核對碼，在那一列的「核准」打勾，這台才連得上。手機的 Google 試算表 App 也可以勾。核准一次就好，之後不用再確認。</li>
-            <li>每一台有「權限」：擁有人在同一個分頁的「權限」欄選「管理」或「收銀」，新裝置預設是「收銀」，改了之後那台下一次同步就會跟著變。管理可以做全部的事；收銀只能零售結帳，不能自己打金額，只看得到今天的零售（可以看這台或各台的），不能作廢、不能改商品、牌價、優惠，也看不到庫存、批發、公司和專案價。雲端只給它今天的零售，以前的銷售和庫存都不給。給員工用的手機選「收銀」。</li>
+            <li>每一台有「權限」：擁有人在同一個分頁的「權限」欄選「管理」或「收銀」，新裝置預設是「收銀」，改了之後那台下一次同步就會跟著變。管理可以做全部的事；收銀只能零售結帳，不能自己打金額、不能折讓，只看得到今天的零售（可以看這台或各台的），不能作廢、不能改商品、牌價、優惠，也看不到庫存、批發、公司和專案價。雲端只給它今天的零售，以前的銷售和庫存都不給。給員工用的手機選「收銀」。</li>
             <li>把用過的裝置從管理改成收銀：那台下一次同步時，會自己清掉以前的交易、批發、庫存、公司名單和專案價，只留今天的零售。還沒上傳的改價、庫存、優惠會作廢，所以先讓「還沒上傳」變成 0 筆再改。改回管理會自動重新下載，不用重新連結。</li>
             <li>等待核准的時候照常結帳，資料先留在這台。這時它讀不到雲端的資料。</li>
             <li>每一台有自己的名稱：申請連結時一定要先取名（例如「櫃台平板」），沒取不能申請。連結後就固定，顯示在畫面左上角，「更多 → 多台共用」也看得到，App 裡不能改。真的要改，由擁有人在試算表「裝置-POS」分頁改「裝置名稱」那一格，那一台下一次同步會跟著變。名稱最多 20 個字，不影響連線。</li>
@@ -582,7 +583,7 @@
 <dialog id="dlgPay" class="dlg" tabindex="-1" aria-labelledby="payTitle">
   <div id="payForm">
     <h2 id="payTitle" class="dlg-title">結帳</h2>
-    <div class="amount-row amount-total"><span>應收</span><b id="payTotal" class="num">$0</b></div>
+    <div class="amount-row amount-total"><span>應收 <button id="btnPayCut" type="button" class="btn pay-cut admin-only">折讓</button></span><b id="payTotal" class="num">$0</b></div>
     <p id="payNote" class="pay-note" hidden></p>
     <div id="payMethods" class="segments" role="group" aria-label="付款方式"></div>
     <div id="payCash">
@@ -945,7 +946,8 @@
   <ul id="saleLog" class="sale-log" aria-label="收款、退貨的經過" hidden></ul>
   <div id="saleBreakdown" hidden>
     <div class="amount-row amount-small"><span>原價</span><b id="saleSubtotal" class="num">$0</b></div>
-    <div class="amount-row amount-small"><span id="salePromoName">優惠</span><b id="saleDiscount" class="num">$0</b></div>
+    <div id="salePromoRow" class="amount-row amount-small"><span id="salePromoName">優惠</span><b id="saleDiscount" class="num">$0</b></div>
+    <div id="saleCutRow" class="amount-row amount-small" hidden><span>折讓</span><b id="saleCut" class="num">$0</b></div>
   </div>
   <div id="saleTotalRow" class="amount-row"><span>合計</span><b id="saleTotal" class="num">$0</b></div>
   <p id="salePay" class="sale-pay"></p>
@@ -963,6 +965,7 @@
 <dialog id="dlgPad" class="dlg dlg-narrow" tabindex="-1" aria-labelledby="padTitle">
   <h2 id="padTitle" class="dlg-title"></h2>
   <div id="padValue" class="pad-value num">0</div>
+  <p id="padNote" class="pad-note num" role="status" hidden></p>
   <div id="padKeys" class="pad"></div>
   <div class="dlg-actions">
     <button id="btnPadCancel" type="button" class="btn">取消</button>

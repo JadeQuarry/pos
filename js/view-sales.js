@@ -1,6 +1,6 @@
 // 紀錄頁，跟著最上面的模式走。零售：選日期、看當日的營業額與每筆交易、作廢；批發：各公司的出貨與退貨，以及待請款、請款中還是已結清。
 
-import { ALL_PAY_METHODS, isWholesale, isReturn, isSettled, stagesOf, stageOf, stageName, findWholesale, shipRange, monthStart, wholesaleBill, saleNet, dayKey, shiftDay, timeText, dateTimeText, cleanLoc, distanceMeters, cleanDeviceName } from './core.js';
+import { ALL_PAY_METHODS, isWholesale, isReturn, isSettled, stagesOf, stageOf, stageName, findWholesale, shipRange, monthStart, wholesaleBill, saleNet, dayKey, shiftDay, timeText, dateTimeText, cleanLoc, distanceMeters, cleanDeviceName, cutOf } from './core.js';
 import { dailySummary } from './csv.js';
 import { lineTag } from './promo.js';
 import { $, $all, h, clear, money, toast, openDialog, closeDialog, confirmBox } from './ui.js';
@@ -30,6 +30,11 @@ function discountOf(record) {
 
 function promoNameOf(sale) {
   return sale.promo && typeof sale.promo.name === 'string' ? sale.promo.name : '優惠';
+}
+
+// 折讓多少。只有折讓、沒有優惠的交易，折扣就全部是折讓：雲端給收銀的那一份沒有 cut，也認得出來。
+function saleCut(sale) {
+  return sale.promo ? cutOf(sale) : discountOf(sale);
 }
 
 // 批發現在的狀態。作廢的、零售的不標。
@@ -94,7 +99,8 @@ export function initSales(ctx) {
         h('span', { class: 'row-code num', text: sale.no }),
         h('span', { class: 'row-cat', text: sale.payMethod })
       ];
-      if (discountOf(sale) > 0) meta.push(h('span', { class: 'row-promo', text: promoNameOf(sale) }));
+      if (discountOf(sale) > saleCut(sale)) meta.push(h('span', { class: 'row-promo', text: promoNameOf(sale) }));
+      if (saleCut(sale) > 0) meta.push(h('span', { class: 'row-promo', text: '折讓' }));
       if (sale.voided) meta.push(h('span', { class: 'row-void', text: '作廢' }));
       // 哪一台結帳的（1.4.4 起直接寫在清單上）；沒有記名稱的舊交易不寫。
       const device = cleanDeviceName(sale.deviceName);
@@ -322,7 +328,7 @@ export function initSales(ctx) {
       const itemLoc = cleanLoc(it.loc);
       const moved = itemLoc && saleLoc && distanceMeters(itemLoc, saleLoc) > FAR_METERS;
       // 被送或被折的品項標出來（滿額折、打折這類整筆折扣不標在品項上）。
-      const tag = lineTag(promoType, { discount: discountOf(it), gift: Number.isInteger(it.gift) ? it.gift : 0 });
+      const tag = lineTag(promoType, { discount: discountOf(it) - cutOf(it), gift: Number.isInteger(it.gift) ? it.gift : 0 });
       items.appendChild(h('li', null, [
         h('span', { class: 'item-text' }, [
           h('span', { class: 'item-name', text: it.name }),
@@ -339,8 +345,12 @@ export function initSales(ctx) {
     const off = discountOf(sale);
     $('#saleBreakdown').hidden = off === 0;
     $('#saleSubtotal').textContent = money(sale.total + off);
+    const less = saleCut(sale);
+    $('#salePromoRow').hidden = off === less;
     $('#salePromoName').textContent = promoNameOf(sale);
-    $('#saleDiscount').textContent = '\u2212' + money(off);
+    $('#saleDiscount').textContent = '\u2212' + money(off - less);
+    $('#saleCutRow').hidden = less === 0;
+    $('#saleCut').textContent = '\u2212' + money(less);
     $('#saleTotal').textContent = money(sale.total);
     const pay = $('#salePay');
     clear(pay);

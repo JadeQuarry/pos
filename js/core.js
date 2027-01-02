@@ -248,6 +248,11 @@ function lastLineLoc(cart) {
   return null;
 }
 
+// 這筆（或這個品項）結帳時另外減了多少，已經算在 discount 裡。沒有折讓的不寫 cut。
+export function cutOf(record) {
+  return Number.isInteger(record.cut) && record.cut > 0 ? record.cut : 0;
+}
+
 // 付款方式的名稱：認得的（現在的與以前的）照原名，其餘歸到「其他」。
 export function payMethodOf(name) {
   return ALL_PAY_METHODS.indexOf(name) >= 0 ? name : '其他';
@@ -286,7 +291,7 @@ export function buildSale(input) {
     time: input.time,
     day: day,
     items: cart.lines.map(function (l, i) {
-      return {
+      const item = {
         productId: l.productId,
         barcode: l.barcode,
         name: l.name,
@@ -298,13 +303,16 @@ export function buildSale(input) {
         gift: pricing.lines[i].gift,
         loc: cleanLoc(l.loc) || saleLoc
       };
+      const less = cutOf(pricing.lines[i]);
+      if (less > 0) item.cut = less;
+      return item;
     }),
     subtotal: sign * pricing.subtotal,
     discount: pricing.discount,
     total: total,
     qty: sign * cartTotal(cart).qty,
     // 優惠開著但這一筆沒折到，就不記。
-    promo: pricing.discount > 0 && promo ? { id: promo.id, name: promo.name, type: promo.type, text: promo.text } : null,
+    promo: pricing.discount > cutOf(pricing) && promo ? { id: promo.id, name: promo.name, type: promo.type, text: promo.text } : null,
     payMethod: method,
     paid: paid,
     change: change,
@@ -312,6 +320,7 @@ export function buildSale(input) {
     voided: false,
     voidedAt: null
   };
+  if (cutOf(pricing) > 0) sale.cut = pricing.cut;   // 折讓（1.18.0 起）
   if (ws) {
     sale.wholesale = { vendorId: ws.vendorId, vendorName: cleanVendorName(ws.vendorName), shipDay: ws.shipDay };
     sale.settle = { paidAt: null, at: input.time, log: [] };   // 見下面「批發的結清」

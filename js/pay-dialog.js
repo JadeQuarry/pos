@@ -2,16 +2,18 @@
 
 import { PAY_METHODS, calcChange } from './core.js';
 import { priceCart } from './promo.js';
-import { $, $all, h, clear, money, toast, beep, openDialog, closeDialog, createPad } from './ui.js';
+import { $, $all, h, clear, money, toast, beep, openDialog, closeDialog, createPad, numberPad } from './ui.js';
 
 export function initPayDialog(ctx) {
   const dlg = $('#dlgPay');
   const btnDone = $('#btnPayDone');
+  const btnCut = $('#btnPayCut');
   const methodsBox = $('#payMethods');
 
   let cart = null;
   let promoIn = { promo: null, markedIds: {} };   // 開啟結帳視窗當下的優惠，畫面與寫入都用這一份
   let total = 0;
+  let cut = 0;             // 零售被殺價，另外減多少（只有管理可以）
   let method = '現金';
   let busy = false;
   let finished = false;
@@ -44,6 +46,27 @@ export function initPayDialog(ctx) {
     if (short) change.classList.add('short');
     else change.classList.remove('short');
     btnDone.disabled = busy || short;
+    btnCut.disabled = busy;
+  }
+
+  // 應收的金額；有優惠或折讓時註明原價與各折了多少。
+  function showTotal() {
+    const pricing = priceCart(cart, promoIn.promo, promoIn.markedIds, cut);
+    total = pricing.total;
+    $('#payTotal').textContent = money(total);
+    const note = $('#payNote');
+    clear(note);
+    note.hidden = pricing.discount === 0;
+    if (note.hidden) return;
+    const promoOff = pricing.discount - pricing.cut;
+    [
+      '原價 ' + money(pricing.subtotal),
+      promoOff > 0 ? pricing.promo.name + ' \u2212' + money(promoOff) : '',
+      pricing.cut > 0 ? '折讓 \u2212' + money(pricing.cut) : ''
+    ].filter(Boolean).forEach(function (text, i) {
+      if (i > 0) note.appendChild(document.createTextNode(' '));
+      note.appendChild(h('span', { text: text }));
+    });
   }
 
   function showForm() {
@@ -55,23 +78,13 @@ export function initPayDialog(ctx) {
   function open(currentCart, onDone) {
     cart = currentCart;
     promoIn = ctx.promoInput();
-    const pricing = priceCart(cart, promoIn.promo, promoIn.markedIds);
-    total = pricing.total;
+    cut = 0;
     method = '現金';
     busy = false;
     finished = false;
     afterSale = onDone;
     pad.set(0, false);
-    $('#payTotal').textContent = money(total);
-    // 有折扣時註明原價與折了多少。
-    const note = $('#payNote');
-    clear(note);
-    note.hidden = !(pricing.discount > 0);
-    if (pricing.discount > 0) {
-      note.appendChild(h('span', { text: '原價 ' + money(pricing.subtotal) }));
-      note.appendChild(document.createTextNode(' '));
-      note.appendChild(h('span', { text: pricing.promo.name + ' \u2212' + money(pricing.discount) }));
-    }
+    showTotal();
     showForm();
     update();
     openDialog(dlg);
@@ -93,6 +106,7 @@ export function initPayDialog(ctx) {
         time: Date.now(),
         promo: promoIn.promo,
         markedIds: promoIn.markedIds,
+        cut: cut,
         loc: ctx.currentLoc(),
         // 記下是哪一台結帳的：這台當下的名稱（申請連結時填的；沒有名稱就是空的，不會記）。
         deviceName: ctx.sync.access().name
@@ -128,6 +142,22 @@ export function initPayDialog(ctx) {
     if (!btn || busy) return;
     const q = btn.getAttribute('data-quick');
     pad.set(q === 'exact' ? total : Math.min(9999999, pad.get() + parseInt(q, 10)), true);
+    update();
+  });
+
+  // 折讓：打要減多少，下面會寫折讓後收多少。打 0 就是不減。
+  btnCut.addEventListener('click', async function () {
+    if (busy || !cart) return;
+    const most = total + cut;
+    const n = await numberPad({
+      title: '折讓（原本 ' + money(most) + '）', value: cut, prefix: '\u2212$',
+      check: function (v) {
+        return v > most ? { ok: false, text: '最多折讓 ' + money(most) } : { ok: true, text: '折讓後收 ' + money(most - v) };
+      }
+    });
+    if (n === null || !cart) return;
+    cut = n;
+    showTotal();
     update();
   });
 
