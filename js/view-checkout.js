@@ -135,7 +135,7 @@ export function initCheckout(ctx) {
     $('#wsBar').hidden = !mode.wholesale || !!edit;   // 修改時公司和日期照原單
     $('#btnPay').hidden = mode.wholesale;
     $('#editBar').hidden = !edit;
-    $('#editWhat').textContent = edit ? edit.no + (edit.ws ? '　' + edit.vendorName + ' ' + (edit.back ? '退貨' : '出貨') : '') + (edit.cut > 0 ? '　折讓 \u2212' + money(edit.cut) : '') : '';
+    $('#editWhat').textContent = edit ? edit.no + (edit.ws ? '　' + edit.vendorName + ' ' + (edit.back ? '退貨' : '出貨') : '') + (edit.cut > 0 ? '　折讓 ' + money(edit.cut) : '') : '';
     $('#payLabel').textContent = edit ? '儲存修改' : '結帳';
     $('#btnShip').hidden = !!edit && edit.back;
     $('#btnReturn').hidden = !!edit && !edit.back;

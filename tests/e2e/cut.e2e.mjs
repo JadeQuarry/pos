@@ -82,7 +82,7 @@ test('修改有折讓的交易：折讓照原本的帶出來，可以改；沒�
   await page.locator('#salesList .row-main').click();
   await page.locator('#btnSaleEdit').click();
   await waitVisible(page, '#editBar');
-  assert.match(await page.locator('#editWhat').textContent(), /折讓 \u2212\$50/);
+  assert.match(await page.locator('#editWhat').textContent(), /折讓 \$50/);
   await waitText(page, '#cartTotal', '$650');
   await shot(page, '6');
   await pay();
