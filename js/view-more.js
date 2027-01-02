@@ -1,6 +1,6 @@
 // 更多頁：匯出 CSV、備份與還原（沒連結多台共用時才顯示）、設定、資料與版本。
 
-import { dayKey, dateTimeText, monthStart, searchProducts, CART_STORAGE_KEY, EDIT_STORAGE_KEY, MODE_STORAGE_KEY } from './core.js';
+import { dayKey, dateTimeText, isWholesale, monthStart, searchProducts, CART_STORAGE_KEY, EDIT_STORAGE_KEY, MODE_STORAGE_KEY } from './core.js';
 import {
   productsCsv, salesDetailCsv, salesListCsv, dailySummaryCsv,
   resolveRange, exportFileName, backupFileName, buildBackup, validateBackup
@@ -89,6 +89,7 @@ export function initMore(ctx) {
     const range = currentRange();
     if (range.error) { toast(range.error, 'error'); return null; }
     const sales = range.from ? await store.getSalesInRange(range.from, range.to) : await store.getAllSales();
+    if (kind === 'daily' && sales.length > 0 && sales.every(isWholesale)) { toast('這段期間沒有零售交易，每日彙總只算零售', 'warn'); return null; }
     if (sales.length === 0) { toast('這段期間沒有交易，沒有東西可以匯出', 'warn'); return null; }
     return { name: exportFileName(EXPORTS[kind].title, range), text: EXPORTS[kind].build(sales) };
   }

@@ -6,7 +6,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openStore } from '../js/store.js';
-import { emptyCart, addProduct, addCustomItem, setPrice, wholesalePrice, repriceCart, AREAS, vendorsByArea, findVendors, findWholesale, wholesaleBill, vendorStock, isReturn, isOwed, isDay, stageOf } from '../js/core.js';
+import { emptyCart, addProduct, addCustomItem, setPrice, wholesalePrice, repriceCart, AREAS, vendorsByArea, findVendors, findWholesale, shipRange, saleNet, wholesaleBill, vendorStock, isReturn, isOwed, isDay, stageOf } from '../js/core.js';
 import { isSaleRecord, dailySummary, dailySummaryCsv, salesListCsv, salesDetailCsv, parseCsv } from '../js/csv.js';
 import { saleDoc, settingDoc, laterSettle } from '../js/sync-core.js';
 import { gs } from './mock-cloud.mjs';
@@ -74,10 +74,10 @@ test('出貨：記下公司與出貨日、狀態未結清、不套優惠、照�
   assert.deepEqual([sale.total, sale.discount, sale.paid, sale.payMethod], [600, 0, 0, '批發']);
   assert.ok(isOwed(sale) && isSaleRecord(sale));
   assert.equal((await store.getAllProducts())[0].stock, 2);
-  assert.equal(dailySummary([sale])[0].byMethod['批發'], 600);
+  assert.deepEqual(dailySummary([sale]), [], '每日只算零售');
 });
 
-test('退貨：自己是一張單，數量和金額記成負的；加回庫存，營業額從退貨那天扣；作廢就還原', async () => {
+test('退貨：自己是一張單，數量和金額記成負的；加回庫存；作廢就還原；都不算進每日營業額', async () => {
   const store = await fresh();
   const sale = await shipTwo(store);
   assert.deepEqual([await stockOf(store, 'a'), await stockOf(store, 'c')], [2, 8]);
@@ -87,11 +87,10 @@ test('退貨：自己是一張單，數量和金額記成負的；加回庫存�
   assert.deepEqual(back.items.map((it) => [it.name, it.price, it.qty, it.subtotal]), [['帆布提袋', 200, -2, -400], ['隨行杯', 90, -1, -90]]);
   assert.deepEqual([isReturn(sale), isReturn(back), isOwed(back), isSaleRecord(back)], [false, true, true, true]);
   assert.deepEqual([await stockOf(store, 'a'), await stockOf(store, 'c')], [4, 9]);
-  const days = dailySummary(await store.getAllSales());
-  assert.deepEqual(days.map((d) => [d.day, d.count, d.qty, d.total, d.byMethod['批發']]), [['2026-12-29', 1, 5, 780, 780], ['2026-12-30', 1, -3, -490, -490]]);
+  assert.deepEqual([saleNet(sale), saleNet(back)], [{ total: 780, qty: 5 }, { total: -490, qty: -3 }]);
+  assert.deepEqual(dailySummary(await store.getAllSales()), []);
   await store.voidSale(back.id, T + DAY + 1);
   assert.deepEqual([await stockOf(store, 'a'), await stockOf(store, 'c')], [2, 8]);
-  assert.equal(dailySummary(await store.getAllSales())[1].total, 0);
 });
 
 test('對方少付的差額：自訂品項按「退貨」，從未結清的總額扣掉，不會動到庫存', async () => {
@@ -196,15 +195,15 @@ test('1.8.0 記的單（單裡退貨、只收一部分、差額不收）照樣�
   const some = await old(300, [2, 0], false, T + 1000);      // 退 2 個提袋，先收 300
   assert.deepEqual(wholesaleBill(some), { back: [2, 0], backQty: 2, backTotal: 400, due: 380, paid: 300, left: 80, waived: 0 });
   assert.equal(await stockOf(store, 'a'), 4, '單裡退的也加回庫存');
-  const day = dailySummary([some])[0];
-  assert.deepEqual([day.total, day.qty, findWholesale([some], '', 'owed').owed], [380, 3, 80]);
+  const net = saleNet(some);
+  assert.deepEqual([net.total, net.qty, findWholesale([some], '', 'owed').owed], [380, 3, 80]);
   const done = await store.settleSale(sale.id, 'paid', T + 2000);
   assert.deepEqual([done.settle.paidAt, wholesaleBill(done).paid, wholesaleBill(done).left], [T + 2000, 380, 0]);
   const undone = await store.settleSale(sale.id, 'todo', T + 3000);
   assert.deepEqual([undone.settle.paidAt, wholesaleBill(undone).paid, wholesaleBill(undone).left], [null, 300, 80], '之前先收的還在');
   assert.deepEqual(undone.settle.log, some.settle.log);
   const waived = await old(300, [2, 0], true, T + 4000);
-  assert.deepEqual([wholesaleBill(waived).waived, wholesaleBill(waived).left, dailySummary([waived])[0].total], [80, 0, 300], '不收的差額不算營業額');
+  assert.deepEqual([wholesaleBill(waived).waived, wholesaleBill(waived).left, saleNet(waived).total], [80, 0, 300], '不收的差額不算');
   assert.equal(wholesaleBill(await store.settleSale(sale.id, 'todo', T + 5000)).left, 80);
   // 作廢：還沒退的那些才加回來，不會多加。
   await store.voidSale(sale.id, T + 6000);
@@ -242,7 +241,7 @@ test('別台傳來的批發紀錄不完整或對不起來就不收', () => {
 
 const table = (csv) => { const [head, ...rows] = parseCsv(csv); return rows.map((row) => Object.fromEntries(head.map((title, n) => [title, row[n]]))); };
 
-test('交易 CSV：批發多寫公司、單別、日期、結清時間；退貨的數量和金額是負的，每日彙總的營業額會扣掉', async () => {
+test('交易 CSV：批發多寫公司、單別、日期、結清時間；退貨的數量和金額是負的；每日彙總只算零售', async () => {
   const store = await fresh();
   const sale = await shipTwo(store);
   await store.settleSale(sale.id, 'paid', T + 60000);
@@ -260,18 +259,17 @@ test('交易 CSV：批發多寫公司、單別、日期、結清時間；退貨�
   const detail = table(salesDetailCsv(sales));
   assert.deepEqual(detail.map((row) => [row['數量'], row['小計'], row['折後小計'], row['退貨數量']]), [['3', '600', '600', undefined], ['2', '180', '180', undefined], ['-2', '-400', '-400', undefined], ['-1', '-90', '-90', undefined], ['1', '90', '90', undefined]]);
   const day = table(dailySummaryCsv(sales))[0];
-  assert.deepEqual([day['營業額'], day['批發'], day['轉帳']], ['380', '290', '90']);
-  assert.equal(table(dailySummaryCsv([back]))[0]['批發'], '-490', '只有退貨的那一天也列得出來，各欄加起來才等於營業額');
+  assert.deepEqual([day['交易筆數'], day['營業額'], day['批發'], day['轉帳']], ['1', '90', undefined, '90']);
+  assert.deepEqual(table(dailySummaryCsv([back])), []);
 });
 
-test('交易 CSV：有 1.8.0 在單裡退貨、少收的才多那幾欄；營業額＝合計−退貨−少收', async () => {
+test('交易 CSV：有 1.8.0 在單裡退貨、少收的才多那幾欄', async () => {
   const store = await device(1);
   const sale = await shipTwo(store);
   await store.applyRemote([doc180(sale, 500, [1, 0], true, T + 60000)]);
   const sales = await store.getAllSales();
   const row = table(salesListCsv(sales))[0];
   assert.deepEqual(['合計', '實收', '單別', '結清時間', '退貨金額', '少收'].map((k) => row[k]), ['780', '500', '出貨', '2026-12-29 10:01:00', '200', '80']);
-  assert.equal(table(dailySummaryCsv(sales))[0]['營業額'], '500');
   assert.deepEqual(table(salesDetailCsv(sales)).map((one) => one['退貨數量']), ['1', '0']);
 });
 
@@ -303,6 +301,17 @@ test('搜尋公司、只看未結清；未結清的總額是出貨減掉退貨�
   const ids = (filter) => findWholesale(all, '', filter).list.map((s) => s.id);
   assert.deepEqual([ids('owed'), ids('todo'), ids('asking')], [['5', '2', '1'], ['1'], ['2']], '作廢的都不列；待請款、請款中只有出貨');
   assert.equal(findWholesale(all.slice(4), '', 'owed').owed, -50, '只剩退貨就是負的');
+  const between = (from, to, filter) => findWholesale(all, '', filter || 'all', { from, to }).list.map((s) => s.id);
+  assert.deepEqual([between('2026-12-02', '2026-12-04'), between('2026-12-05', ''), between('', '2026-12-01'), between('', ''), between('2026-12-02', '2026-12-04', 'owed')],
+    [['4', '2', '3'], ['6', '5'], ['1'], ['6', '5', '4', '2', '3', '1'], ['2']], '頭尾兩天都算');
+  assert.equal(findWholesale(all, '', 'all', { from: '2026-12-02', to: '2026-12-31' }).owed, 150, '總額只算列出來的');
+});
+
+test('出貨日期的選單：今天、本月（算到月底）、上個月、自己選；留空一邊不限，起迄顛倒就對調', () => {
+  const on = (kind, from, to) => { const r = shipRange(kind, '2027-01-02', from, to); return [r.from, r.to]; };
+  assert.deepEqual([on('all', '2027-01-01', ''), on('today'), on('month'), on('last')], [['', ''], ['2027-01-02', '2027-01-02'], ['2027-01-01', '2027-01-31'], ['2026-12-01', '2026-12-31']]);
+  assert.deepEqual([on('custom', '2026-12-05', ''), on('custom', '', '2026-12-05'), on('custom', '2026-12-09', '2026-12-05'), on('custom', '', '')],
+    [['2026-12-05', ''], ['', '2026-12-05'], ['2026-12-05', '2026-12-09'], ['', '']]);
 });
 
 // ---------- 多台 ----------

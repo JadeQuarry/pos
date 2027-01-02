@@ -38,7 +38,8 @@ async function seedShip(page, settled, back) {
   await page.reload();
   await ready(page);
   await tab(page, 'sales');
-  await page.locator('#salesMode [data-mode="wholesale"]').click();
+  await page.locator('#modeChip').click();
+  await page.locator('#modeMenu [data-mode="wholesale"]').click();
 }
 
 test('修改零售：帶出一樣的內容，重新開啟還在修改；存好後原單註明改成哪一張，原本的清單放回來', async () => {

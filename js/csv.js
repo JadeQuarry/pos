@@ -1,6 +1,6 @@
 // CSV 的編碼與解析、各種匯出、商品匯入對應、每日彙總、備份格式。純邏輯，不碰畫面。
 
-import { PAY_METHODS, WHOLESALE_METHOD, OLD_PAY_METHODS, ALL_PAY_METHODS, isDay, isWholesale, isReturn, isSettled, wholesaleBill, saleNet, payMethodOf, dayKey, timeText, dateTimeText, monthStart, validateProduct, toHalfWidth, cleanLoc, cleanDeviceName, soldAt } from './core.js';
+import { PAY_METHODS, OLD_PAY_METHODS, ALL_PAY_METHODS, isDay, isWholesale, isReturn, isSettled, wholesaleBill, payMethodOf, dayKey, timeText, dateTimeText, monthStart, validateProduct, toHalfWidth, cleanLoc, cleanDeviceName, soldAt } from './core.js';
 import { isPromo } from './promo.js';
 
 const BOM = '\uFEFF';
@@ -145,7 +145,7 @@ export function productsCsv(products, promos) {
 
 // 批發的欄位：匯出的期間裡有批發才多出來，放在最後。零售的那幾列留空。退貨單的件數與金額是負的，加總就是淨額。
 const WHOLESALE_HEAD = ['公司', '單別', '出貨/退貨日', '結清時間'];
-// 1.8.0 可以在出貨單裡退貨、差額不收：匯出的期間裡有這種單才多這兩欄。營業額 ＝ 合計 − 退貨金額 − 少收。
+// 1.8.0 可以在出貨單裡退貨、差額不收：匯出的期間裡有這種單才多這兩欄。實際的金額 ＝ 合計 − 退貨金額 − 少收。
 const INSIDE_HEAD = ['退貨金額', '少收'];
 
 function hasInside(sale) {
@@ -197,33 +197,33 @@ export function salesListCsv(sales) {
   return toCsv(rows);
 }
 
+// 只算零售（1.16.0 起）：批發看的是出貨日，切到批發在紀錄頁看。
 export function dailySummary(sales) {
   const byDay = {};
-  sales.forEach(function (s) {
+  sales.filter(function (s) { return !isWholesale(s); }).forEach(function (s) {
     let d = byDay[s.day];
     if (!d) {
       d = byDay[s.day] = { day: s.day, count: 0, qty: 0, total: 0, byMethod: {}, voidCount: 0, voidTotal: 0, discount: 0 };
       ALL_PAY_METHODS.forEach(function (m) { d.byMethod[m] = 0; });
     }
-    const net = saleNet(s);      // 退貨單是負的，從退貨那一天扣
     if (s.voided) {
       d.voidCount += 1;
-      d.voidTotal += net.total;
+      d.voidTotal += s.total;
       return;
     }
     d.count += 1;
-    d.qty += net.qty;
-    d.total += net.total;
+    d.qty += s.qty;
+    d.total += s.total;
     d.discount += discountOf(s);
-    d.byMethod[payMethodOf(s.payMethod)] += net.total;
+    d.byMethod[payMethodOf(s.payMethod)] += s.total;
   });
   return Object.keys(byDay).sort().map(function (k) { return byDay[k]; });
 }
 
 export function dailySummaryCsv(sales) {
   const days = dailySummary(sales);
-  // 批發與以前的付款方式：匯出的期間裡有金額才列出那一欄，這樣各欄加起來一定等於營業額。
-  const methods = PAY_METHODS.concat([WHOLESALE_METHOD].concat(OLD_PAY_METHODS).filter(function (m) {
+  // 以前的付款方式：匯出的期間裡有金額才列出那一欄，這樣各欄加起來一定等於營業額。
+  const methods = PAY_METHODS.concat(OLD_PAY_METHODS.filter(function (m) {
     return days.some(function (d) { return d.byMethod[m] !== 0; });
   }));
   const rows = [['日期', '交易筆數', '銷售件數', '營業額'].concat(methods, ['作廢筆數', '作廢金額', '折扣合計'])];
@@ -402,14 +402,14 @@ export function isProductRecord(p) {
     (p.vendorPrices === undefined || (!!p.vendorPrices && typeof p.vendorPrices === 'object' && !Array.isArray(p.vendorPrices)));
 }
 
-// 改過日期的經過（1.15.0 起）：沒改過的沒有。
+// 改過日期的經過（1.17.0 起）：沒改過的沒有。
 function daysOk(days) {
   return days === undefined || (Array.isArray(days) && days.every(function (one) {
     return !!one && Number.isInteger(one.at) && one.at >= 1 && isDay(one.from) && isDay(one.to);
   }));
 }
 
-// 改過的交易是從哪一筆改來的（1.15.0 起）：沒改過的沒有。
+// 改過的交易是從哪一筆改來的（1.17.0 起）：沒改過的沒有。
 function fromOk(from) {
   return absent(from) || (typeof from === 'object' && typeof from.id === 'string' && typeof from.no === 'string' &&
     Number.isInteger(from.time) && Number.isInteger(from.at));
