@@ -798,7 +798,6 @@ html:not([data-ready]) #app { visibility: hidden; }
 .pay-field { width: 100%; align-items: center; padding: 0 10px; border: 2px solid transparent; border-radius: 6px; background: none; text-align: left; }
 #btnPayPrice { border-color: var(--rule); }
 .pay-field[aria-pressed="true"], #btnPayPrice[aria-pressed="true"] { border-color: var(--sticker); background: rgba(255, 210, 63, .12); }
-.pay-field small { margin-left: 4px; color: var(--ink-soft); font-size: 15px; }
 .amount-change b.short { color: var(--alert); }
 /* 結帳時選的不是現金：實收、數字鍵、找零那一塊留著（視窗大小不變，下面的按鍵才不會跑掉），但變淡、不能按。 */
 #payCash.off { opacity: .38; pointer-events: none; }
