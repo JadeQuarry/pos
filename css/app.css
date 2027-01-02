@@ -1030,6 +1030,8 @@ html:not([data-ready]) #app { visibility: hidden; }
 .row-price { display: block; font-size: 25px; line-height: 1.2; }
 .row-stock { display: block; font-size: 13px; color: var(--ink-soft); }
 .row-stock.out { color: var(--alert); font-weight: 700; }
+.rows-day { display: flex; justify-content: space-between; padding: 8px 14px; background: var(--paper-shade); color: var(--ink-soft); font-size: 15px; }
+.rows-day b { color: var(--ink); }
 .rows-more { padding: 12px 14px; color: var(--ink-soft); font-size: 15px; }
 
 .import-file { color: var(--ink-soft); font-size: 14px; word-break: break-all; }
@@ -1201,7 +1203,7 @@ html:not([data-ready]) #app { visibility: hidden; }
   #btnPick + .btn { margin-left: 0; }
 
   .sheet-view { padding: 2px 20px 24px; }
-  .sheet-view > .sheet, .sheet-view > .view-head, .sheet-view > .chips, .sheet-view > .view-foot, .sheet-view > .day-nav, #salesWsPane > .ws-bar { max-width: 760px; }
+  .sheet-view > .sheet, .sheet-view > .view-head, .sheet-view > .chips, .sheet-view > .view-foot, .sheet-view > .day-nav, #view-sales .ws-bar { max-width: 760px; }
   #toasts { bottom: 24px; left: 116px; }
 }
 

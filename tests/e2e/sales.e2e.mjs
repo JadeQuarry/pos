@@ -187,6 +187,64 @@ test('可查看過去某一天的交易', async () => {
   await waitText(page, '#sumTotal', '$880');
 });
 
+test('零售的紀錄選日期區間：整段期間的合計，清單照日期分開；超過 200 筆只列 200 筆，合計照算；切回看一天就和原本一樣', async () => {
+  const page = await h.open(PHONE, ALL, process.env.SHOTS ? { deviceScaleFactor: 2 } : {});
+  await page.evaluate(async ({ tote, pouch }) => {
+    const store = await (await import('./js/store.js')).openStore();
+    const core = await import('./js/core.js');
+    const sell = (p, day, clock, payMethod) => store.createSale({ cart: core.addProduct(core.emptyCart(), p), payMethod, paid: 1000, time: new Date(day + 'T' + clock).getTime() });
+    await sell(tote, '2026-11-30', '10:00', '現金');
+    await sell(pouch, '2026-12-01', '11:00', '現金');
+    await sell(tote, '2026-12-01', '15:00', '轉帳');
+    await sell(tote, '2026-12-03', '09:30', '現金');
+    await store.voidSale((await sell(pouch, '2026-12-03', '12:00', '現金')).id, Date.now());
+    await store.saveVendor({ id: 'v1', name: '阿明商行' }, 1);
+    await store.createSale({ cart: core.addProduct(core.emptyCart(), tote), time: new Date('2026-12-02T10:00').getTime(), wholesale: { vendorId: 'v1', vendorName: '阿明商行', shipDay: '2026-12-02' } });
+  }, { tote: TOTE, pouch: POUCH });
+  await openSales(page);
+  await waitHidden(page, '#salesCustom');
+  await waitCount(page, '.rows-day', 0);
+  await page.locator('#salesDate').selectOption('custom');
+  await waitVisible(page, '#salesCustom');
+  await waitHidden(page, '#salesDayNav');
+  await page.locator('#salesFrom').fill('2026-12-01');
+  await page.locator('#salesTo').fill('2026-12-03');
+  await waitText(page, '#sumTotal', '$1,580');
+  await waitText(page, '#sumCount', '3 筆');
+  await waitText(page, '#sumVoid', '1 筆');
+  await waitText(page, '#sumMethods', '現金 $1,230轉帳 $350');
+  assert.deepEqual(await page.locator('.rows-day').allTextContents(), ['2026-12-03，1 筆 $350', '2026-12-01，2 筆 $1,230'], '批發那天不列');
+  assert.deepEqual(await page.locator('#salesList .row-price').allTextContents(), ['$880', '$350', '$350', '$880']);
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/零售區間.png' });
+  await page.locator('#salesList .row-main').last().click();
+  await waitVisible(page, '#dlgSale');
+  await waitText(page, '#saleTotal', '$880');
+  await page.locator('#btnSaleClose').click();
+  await page.locator('#salesDate').selectOption('all');
+  await waitText(page, '#sumTotal', '$1,930');
+  await waitHidden(page, '#salesCustom');
+
+  await page.evaluate(async (tote) => {
+    const store = await (await import('./js/store.js')).openStore();
+    const core = await import('./js/core.js');
+    for (let n = 0; n < 200; n++) await store.createSale({ cart: core.addProduct(core.emptyCart(), tote), payMethod: '現金', paid: 1000, time: new Date('2026-10-01T10:00').getTime() + n * 1000 });
+  }, TOTE);
+  await page.locator('#salesDate').selectOption('last');
+  await page.locator('#salesDate').selectOption('all');
+  await waitText(page, '#sumCount', '204 筆');
+  await waitCount(page, '#salesList .row', 200);
+  await waitText(page, '.rows-more', '還有 5 筆沒列出，合計有算進去。請把日期選短一點。');
+  await page.locator('#salesDate').selectOption('custom');
+  await page.locator('#salesFrom').fill('2020-01-01');
+  await page.locator('#salesTo').fill('2020-01-02');
+  await waitText(page, '#salesEmpty', '這段期間沒有零售交易。');
+  await page.locator('#salesDate').selectOption('day');
+  await waitVisible(page, '#salesDayNav');
+  await waitHidden(page, '#salesCustom');
+  await waitText(page, '#salesEmpty', '這一天沒有零售交易。');
+  noErrors(page);
+});
+
 test('點頁首的今日金額會切到紀錄頁', async () => {
   const page = await h.open(PHONE, ALL);
   await page.locator('#todayChip').click();

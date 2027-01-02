@@ -595,7 +595,7 @@ export function saleNet(sale) {
   return { total: bill.due - bill.waived, qty: sale.qty - bill.backQty };
 }
 
-// 紀錄頁選的出貨日期 → { from, to }，空白是不限那一邊。kind：'all'、'today'、'month'、'last'（上個月）、'custom'（自己選）。
+// 紀錄頁選的日期（批發是出貨日、退貨日，零售是結帳那天）→ { from, to }，空白是不限那一邊。kind：'all'、'today'、'month'、'last'（上個月）、'custom'（自己選）。
 // 出貨日可以選以後的，所以「本月」算到月底；自己選的起日比迄日晚，就對調。
 export function shipRange(kind, today, from, to) {
   if (kind === 'today') return { from: today, to: today };

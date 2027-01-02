@@ -1,7 +1,7 @@
 // 紀錄頁，跟著最上面的模式走。零售：選日期、看當日的營業額與每筆交易、作廢；批發：各公司的出貨與退貨，以及待請款、請款中還是已結清。
 
 import { ALL_PAY_METHODS, isWholesale, isReturn, isSettled, stagesOf, stageOf, stageName, findWholesale, shipRange, monthStart, wholesaleBill, saleNet, soldAt, editBlock, editsOf, isDay, shipDayLog, dayKey, shiftDay, timeText, dateTimeText, cleanLoc, distanceMeters, cleanDeviceName, cutOf } from './core.js';
-import { dailySummary } from './csv.js';
+import { dailySummary, periodSummary } from './csv.js';
 import { lineTag } from './promo.js';
 import { $, $all, h, clear, money, toast, openDialog, closeDialog, confirmBox } from './ui.js';
 
@@ -59,9 +59,30 @@ function describe(sale) {
   return qty > 1 ? first.name + ' × ' + qty : first.name;
 }
 
+// 日期選單，選「自己選日期」才出現下面的起日、迄日（先填本月到今天）。回傳的函式給現在選的 { from, to }。
+function rangePicker(kind, from, to, customBox, draw) {
+  kind.addEventListener('change', function () {
+    const custom = kind.value === 'custom';
+    if (custom && !from.value && !to.value) {
+      from.value = monthStart(today());
+      to.value = today();
+    }
+    customBox.hidden = !custom;
+    draw();
+  });
+  from.addEventListener('change', draw);
+  to.addEventListener('change', draw);
+  return function () { return shipRange(kind.value, today(), from.value, to.value); };
+}
+
 export function initSales(ctx) {
+  const MAX_ROWS = 200;
   const dayInput = $('#salesDay');
   const dlgSale = $('#dlgSale');
+
+  const dateKind = $('#salesDate');
+  const retailRange = rangePicker(dateKind, $('#salesFrom'), $('#salesTo'), $('#salesCustom'), function () { render(); });
+  const shipRangeNow = rangePicker($('#wsDate'), $('#wsFrom'), $('#wsTo'), $('#wsCustom'), function () { drawWholesale(); });
 
   let day = today();
   let followToday = true;   // 沒有特別選日期時，跨日後自動跟著換到新的一天
@@ -80,7 +101,11 @@ export function initSales(ctx) {
 
   async function render() {
     const mine = ++ticket;
-    const list = (await ctx.store.getSalesByDay(day)).filter(function (s) { return !isWholesale(s); });   // 批發的切到批發看
+    const oneDay = dateKind.value === 'day';
+    const range = oneDay ? { from: day, to: day } : retailRange();
+    const list = (await ctx.store.getSalesInRange(range.from || '0000-00-00', range.to || '9999-12-31'))
+      .filter(function (s) { return !isWholesale(s); })   // 批發的切到批發看
+      .sort(function (a, b) { return a.day < b.day ? -1 : a.day > b.day ? 1 : 0; });   // 改過的單算在原本那一天，同一天的維持時間順序
     if (mine !== ticket) return;   // 期間又換了日期，丟掉舊結果
     const mineOnly = ctx.isCashier() && who === 'mine';
     sales = mineOnly ? list.filter(ctx.madeHere) : list;
@@ -88,9 +113,10 @@ export function initSales(ctx) {
     $('#salesTodayOnly').textContent = mineOnly ? '這台今天的零售。' : '每一台今天的零售，別台的要同步之後才看得到。';
 
     dayInput.value = day;
+    $('#salesDayNav').hidden = !oneDay;
     $('#btnDayNext').disabled = day >= today();
 
-    const s = dailySummary(sales)[0] || { count: 0, qty: 0, total: 0, byMethod: {}, voidCount: 0, discount: 0 };
+    const s = periodSummary(sales) || { count: 0, qty: 0, total: 0, byMethod: {}, voidCount: 0, discount: 0 };
     $('#sumTotal').textContent = money(s.total);
     $('#sumCount').textContent = s.count + ' 筆';
     $('#sumQty').textContent = s.qty + ' 件';
@@ -107,7 +133,15 @@ export function initSales(ctx) {
 
     const box = $('#salesList');
     clear(box);
-    sales.slice().reverse().forEach(function (sale) {
+    const days = dailySummary(sales);
+    let heading = '';
+    sales.slice().reverse().slice(0, oneDay ? sales.length : MAX_ROWS).forEach(function (sale) {
+      // 看好幾天：每一天前面寫日期和那天的合計。
+      if (!oneDay && sale.day !== heading) {
+        heading = sale.day;
+        const d = days.filter(function (one) { return one.day === heading; })[0];
+        box.appendChild(h('li', { class: 'rows-day' }, [h('span', { text: heading + '，' + d.count + ' 筆' }), ' ', h('b', { class: 'num', text: money(d.total) })]));
+      }
       const meta = [
         h('span', { class: 'row-code num', text: sale.no }),
         h('span', { class: 'row-cat', text: sale.payMethod })
@@ -128,22 +162,22 @@ export function initSales(ctx) {
         ])
       ]));
     });
+    if (!oneDay && sales.length > MAX_ROWS) {
+      box.appendChild(h('li', { class: 'rows-more', text: '還有 ' + (sales.length - MAX_ROWS) + ' 筆沒列出，合計有算進去。請把日期選短一點。' }));
+    }
     $('#salesEmpty').hidden = sales.length > 0;
+    $('#salesEmpty').textContent = oneDay ? '這一天沒有零售交易。' : '這段期間沒有零售交易。';
   }
 
   // ---------- 公司（批發） ----------
 
-  const MAX_ROWS = 200;
   const wsSearch = $('#wsSearch');
-  const shipKind = $('#wsDate');
-  const shipFrom = $('#wsFrom');
-  const shipTo = $('#wsTo');
   let filter = 'all';
   let wsSales = [];
   let wsTicket = 0;
 
   function drawWholesale() {
-    const found = findWholesale(wsSales, wsSearch.value, filter, shipRange(shipKind.value, today(), shipFrom.value, shipTo.value));
+    const found = findWholesale(wsSales, wsSearch.value, filter, shipRangeNow());
     $('#wsOwed').textContent = money(found.owed);
     $('#wsOwedCount').textContent = found.count + ' 筆';
     $('#wsOwedParts').hidden = found.back === 0;
@@ -198,6 +232,8 @@ export function initSales(ctx) {
     if (ctx.isCashier()) {       // 收銀：只看今天的零售
       day = today();
       followToday = true;
+      dateKind.value = 'day';
+      $('#salesCustom').hidden = true;
     }
     const wholesale = ctx.state.mode.wholesale && !ctx.isCashier();
     $('#salesDayPane').hidden = wholesale;
@@ -213,17 +249,6 @@ export function initSales(ctx) {
     render();
   });
   wsSearch.addEventListener('input', drawWholesale);
-  shipKind.addEventListener('change', function () {
-    const custom = shipKind.value === 'custom';
-    if (custom && !shipFrom.value && !shipTo.value) {
-      shipFrom.value = monthStart(today());
-      shipTo.value = today();
-    }
-    $('#wsCustom').hidden = !custom;
-    drawWholesale();
-  });
-  shipFrom.addEventListener('change', drawWholesale);
-  shipTo.addEventListener('change', drawWholesale);
   $('#wsFilter').addEventListener('click', function (e) {
     const btn = e.target.closest('[data-filter]');
     if (!btn) return;

@@ -143,7 +143,7 @@ test('收銀的手機：只有收銀、紀錄、更多；零售照常結帳、�
   assert.equal(await textOf(page, '#salesTodayOnly'), '這台今天的零售。');
   assert.equal(await textOf(page, '#sumTotal'), '$315');
   assert.equal(await textOf(page, '#todayTotal'), '$315');
-  for (const gone of ['#salesWsPane', '#btnDayPrev', '#salesDay']) assert.equal(await shown(page, gone), false, gone);
+  for (const gone of ['#salesWsPane', '#btnDayPrev', '#salesDay', '#salesDate', '#salesCustom']) assert.equal(await shown(page, gone), false, gone);
   await shot(page, '紀錄');
   await page.locator('#salesWho [data-who="all"]').click();
   await waitCount(page, '#salesList .row', 2);
