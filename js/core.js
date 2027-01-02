@@ -512,12 +512,28 @@ export function saleNet(sale) {
   return { total: bill.due - bill.waived, qty: sale.qty - bill.backQty };
 }
 
-// 紀錄頁的公司清單：名稱找得到 query、狀態符合 filter（'all'、'owed' 未結清、'paid' 已結清、'todo' 待請款、'asking' 請款中；後兩種只有出貨），日期新的在前。
+// 紀錄頁選的出貨日期 → { from, to }，空白是不限那一邊。kind：'all'、'today'、'month'、'last'（上個月）、'custom'（自己選）。
+// 出貨日可以選以後的，所以「本月」算到月底；自己選的起日比迄日晚，就對調。
+export function shipRange(kind, today, from, to) {
+  if (kind === 'today') return { from: today, to: today };
+  if (kind === 'month') return { from: monthStart(today), to: today.slice(0, 8) + '31' };   // 只拿來比大小，月底是幾號都可以
+  if (kind === 'last') {
+    const end = shiftDay(monthStart(today), -1);
+    return { from: monthStart(end), to: end };
+  }
+  if (kind !== 'custom') return { from: '', to: '' };
+  const a = isDay(from) ? from : '';
+  const b = isDay(to) ? to : '';
+  return a && b && a > b ? { from: b, to: a } : { from: a, to: b };
+}
+
+// 紀錄頁的公司清單：名稱找得到 query、狀態符合 filter（'all'、'owed' 未結清、'paid' 已結清、'todo' 待請款、'asking' 請款中；後兩種只有出貨）、出貨日或退貨日在 range 裡（沒給就不限），日期新的在前。
 // 作廢的只出現在「全部」。回傳 { list, count, owed, back }：owed 是列出來的這些未結清的金額（出貨減掉退貨），
 // back 是其中退貨的部分（負的），count 是筆數。
-export function findWholesale(sales, query, filter) {
+export function findWholesale(sales, query, filter, range) {
   const list = sales.filter(function (s) {
     if (!isWholesale(s) || !vendorNamed(s.wholesale.vendorName, query)) return false;
+    if (range && ((range.from && s.wholesale.shipDay < range.from) || (range.to && s.wholesale.shipDay > range.to))) return false;
     if (filter === 'owed') return isOwed(s);
     if (filter === 'paid') return !s.voided && isSettled(s);
     return filter === 'all' || (!s.voided && !isReturn(s) && stageOf(s) === filter);
