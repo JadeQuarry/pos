@@ -254,7 +254,7 @@ export function payMethodOf(name) {
 }
 
 // input：{ id, cart, payMethod, paid, time, seq, pricing, loc, wholesale }
-// wholesale：批發才有，{ vendorId, vendorName, shipDay, isReturn 是不是退貨, stage 現在的狀態（見 STAGES，沒有寫就是待請款） }。
+// wholesale：批發才有，{ vendorId, vendorName, shipDay, isReturn 是不是退貨, stage 現在的狀態（見 stagesOf，沒有寫就是第一個） }。
 // 這時不看付款方式與實收；清單上的數量一律是正的，退貨單存的時候才變成負的。
 // pricing 是 priceCart 的結果（沒開優惠可省略）；loc 是結帳當下的位置（沒有可省略）。
 export function buildSale(input) {
@@ -427,16 +427,24 @@ export function isSettled(sale) {
   return isWholesale(sale) && !!sale.settle && Number.isInteger(sale.settle.paidAt);
 }
 
-// 批發的狀態，照先後排：[代號, 名稱]。待請款和請款中都是「未結清」。
-export const STAGES = [['todo', '待請款'], ['asking', '請款中'], ['paid', '已結清']];
+// 批發的狀態，照先後排：[代號, 名稱]。出貨是跟公司請款；退貨沒有請款，只分結清了沒有。
+// 代號和存的資料兩種單共用；'paid' 以外的都是「未結清」。
+const SHIP_STAGES = [['todo', '待請款'], ['asking', '請款中'], ['paid', '已結清']];
+const BACK_STAGES = [['todo', '未結清'], ['paid', '已結清']];
 
-export function stageOf(sale) {
-  if (isSettled(sale)) return 'paid';
-  return sale.settle.asking === true ? 'asking' : 'todo';
+export function stagesOf(back) {
+  return back ? BACK_STAGES : SHIP_STAGES;
 }
 
-export function stageName(stage) {
-  return STAGES.filter(function (s) { return s[0] === stage; })[0][1];
+// 1.14.0 的退貨單可以存成請款中：當成未結清。
+export function stageOf(sale) {
+  if (isSettled(sale)) return 'paid';
+  return sale.settle.asking === true && !isReturn(sale) ? 'asking' : 'todo';
+}
+
+// back：是不是退貨。這種單沒有的狀態會出錯。
+export function stageName(stage, back) {
+  return stagesOf(back).filter(function (s) { return s[0] === stage; })[0][1];
 }
 
 // 還沒結清的批發（作廢的不算）。
@@ -476,7 +484,7 @@ export function wholesaleBill(sale) {
 // 改成 stage 這個狀態：算出新的收款紀錄。本來就是那個狀態，回傳原本的那一份。
 export function settleNext(sale, stage, time) {
   const was = sale.settle;
-  stageName(stage);   // 不認得的狀態在這裡就會出錯，不會存進去
+  stageName(stage, isReturn(sale));   // 不認得的狀態在這裡就會出錯，不會存進去
   if (stage === stageOf(sale)) return was;
   const closed = stage === 'paid';
   // 一定比上一次改的晚：這台的時鐘比別台慢時，各台還是會採用這一次。
@@ -519,7 +527,7 @@ export function shipRange(kind, today, from, to) {
   return a && b && a > b ? { from: b, to: a } : { from: a, to: b };
 }
 
-// 紀錄頁的公司清單：名稱找得到 query、狀態符合 filter（'all'、'owed' 未結清，或 STAGES 的代號）、出貨日或退貨日在 range 裡（沒給就不限），日期新的在前。
+// 紀錄頁的公司清單：名稱找得到 query、狀態符合 filter（'all'、'owed' 未結清、'paid' 已結清、'todo' 待請款、'asking' 請款中；後兩種只有出貨）、出貨日或退貨日在 range 裡（沒給就不限），日期新的在前。
 // 作廢的只出現在「全部」。回傳 { list, count, owed, back }：owed 是列出來的這些未結清的金額（出貨減掉退貨），
 // back 是其中退貨的部分（負的），count 是筆數。
 export function findWholesale(sales, query, filter, range) {
@@ -527,7 +535,8 @@ export function findWholesale(sales, query, filter, range) {
     if (!isWholesale(s) || !vendorNamed(s.wholesale.vendorName, query)) return false;
     if (range && ((range.from && s.wholesale.shipDay < range.from) || (range.to && s.wholesale.shipDay > range.to))) return false;
     if (filter === 'owed') return isOwed(s);
-    return filter === 'all' || (!s.voided && stageOf(s) === filter);
+    if (filter === 'paid') return !s.voided && isSettled(s);
+    return filter === 'all' || (!s.voided && !isReturn(s) && stageOf(s) === filter);
   }).sort(function (a, b) {
     return a.wholesale.shipDay === b.wholesale.shipDay ? b.time - a.time : (a.wholesale.shipDay < b.wholesale.shipDay ? 1 : -1);
   });
